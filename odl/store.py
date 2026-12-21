@@ -250,6 +250,17 @@ CREATE TABLE IF NOT EXISTS playground_jobs(
 CREATE INDEX IF NOT EXISTS idx_pg_status ON playground_jobs(status, created_at);
 CREATE INDEX IF NOT EXISTS idx_pg_cache ON playground_jobs(cache_key, status, created_at);
 
+CREATE TABLE IF NOT EXISTS playground_matrices(
+    id TEXT PRIMARY KEY,
+    mode TEXT NOT NULL DEFAULT 'matrix',
+    title TEXT NOT NULL DEFAULT '',
+    symbol TEXT NOT NULL,
+    lang TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL,
+    cells_json TEXT NOT NULL,
+    created_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_pg_mx_created ON playground_matrices(created_at);
+
 CREATE TABLE IF NOT EXISTS tried_notes(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     target_ref TEXT NOT NULL,
@@ -2081,7 +2092,7 @@ def submit_playground_job(
     conn: sqlite3.Connection,
     pg_req: dict[str, Any],
     *,
-    max_queued: int = 12,
+    max_queued: int = 40,
     skip_cache: bool = False,
 ) -> tuple[dict[str, Any], bool]:
     """Enqueue a clean-room A/B playground compile job or return a cached completed run."""
@@ -2127,10 +2138,10 @@ def submit_playground_job(
         (jid, ckey, want_tc, str(pg_req["isa_pack"]), str(pg_req["symbol"]), json.dumps(pg_req["probe"]), ts, ts),
     )
 
-    # Keep ephemeral table bounded to the newest 250 runs
+    # Keep ephemeral table bounded to the newest 500 runs
     conn.execute(
         "DELETE FROM playground_jobs WHERE status IN ('done','error') "
-        "AND id NOT IN (SELECT id FROM playground_jobs ORDER BY created_at DESC LIMIT 250)"
+        "AND id NOT IN (SELECT id FROM playground_jobs ORDER BY created_at DESC LIMIT 500)"
     )
     row = conn.execute("SELECT * FROM playground_jobs WHERE id = ?", (jid,)).fetchone()
     return _hydrate_pg_job(row), False
@@ -2206,3 +2217,124 @@ def get_playground_job(conn: sqlite3.Connection, job_id: str) -> dict[str, Any]:
     if row is None:
         raise StoreError(404, f"playground job {jid!r} not found")
     return _hydrate_pg_job(row)
+
+
+def submit_playground_matrix(
+    conn: sqlite3.Connection,
+    matrix_req: dict[str, Any],
+    *,
+    skip_cache: bool = False,
+) -> tuple[dict[str, Any], int]:
+    """Fan out a Multi-Compiler Matrix / Flag Bisector run into cached playground_jobs."""
+    _expire_stale_playground_jobs(conn)
+    cell_records: list[dict[str, Any]] = []
+    newly_queued = 0
+    ok_or_queued = 0
+    for c in matrix_req["cells"]:
+        rec: dict[str, Any] = {
+            "index": int(c["index"]),
+            "label": str(c["label"]),
+            "toolchain": str(c["toolchain"]),
+            "flags": str(c["flags"]),
+            "isa_pack": str(c["isa_pack"]),
+            "job_id": "",
+            "cached": False,
+            "error": "",
+        }
+        try:
+            job, was_cached = submit_playground_job(conn, c["pg_req"], skip_cache=skip_cache)
+            rec["job_id"] = job["id"]
+            rec["cached"] = bool(was_cached)
+            ok_or_queued += 1
+            if not was_cached:
+                newly_queued += 1
+        except StoreError as e:
+            if e.status == 429:
+                raise
+            rec["error"] = e.message
+        cell_records.append(rec)
+
+    if ok_or_queued == 0:
+        first_err = next((c["error"] for c in cell_records if c["error"]), "no requested toolchains are online")
+        raise StoreError(400, first_err)
+
+    mid = "mx_" + secrets.token_hex(6)
+    ts = utc_now()
+    conn.execute(
+        "INSERT INTO playground_matrices(id, mode, title, symbol, lang, source, cells_json, created_at) "
+        "VALUES(?,?,?,?,?,?,?,?)",
+        (
+            mid,
+            str(matrix_req.get("mode") or "matrix"),
+            str(matrix_req.get("title") or ""),
+            str(matrix_req["symbol"]),
+            str(matrix_req.get("lang") or ""),
+            str(matrix_req["source"]),
+            json.dumps(cell_records),
+            ts,
+        ),
+    )
+    conn.execute(
+        "DELETE FROM playground_matrices WHERE id NOT IN "
+        "(SELECT id FROM playground_matrices ORDER BY created_at DESC LIMIT 120)"
+    )
+    return get_playground_matrix(conn, mid), newly_queued
+
+
+def get_playground_matrix(conn: sqlite3.Connection, matrix_id: str) -> dict[str, Any]:
+    mid = str(matrix_id or "").strip()
+    if not re.match(r"^mx_[0-9a-f]{6,24}$", mid):
+        raise StoreError(404, f"playground matrix {mid!r} not found")
+    _expire_stale_playground_jobs(conn)
+    row = conn.execute("SELECT * FROM playground_matrices WHERE id = ?", (mid,)).fetchone()
+    if row is None:
+        raise StoreError(404, f"playground matrix {mid!r} not found")
+    raw_cells = json.loads(row["cells_json"] or "[]")
+    cells: list[dict[str, Any]] = []
+    statuses: list[str] = []
+    for c in raw_cells:
+        jid = str(c.get("job_id") or "")
+        entry = {
+            "index": int(c.get("index") or 0),
+            "label": str(c.get("label") or ""),
+            "toolchain": str(c.get("toolchain") or ""),
+            "flags": str(c.get("flags") or ""),
+            "isa_pack": str(c.get("isa_pack") or "base"),
+            "job_id": jid,
+            "cached": bool(c.get("cached")),
+            "status": "error",
+            "result": None,
+        }
+        if jid:
+            jrow = conn.execute("SELECT * FROM playground_jobs WHERE id = ?", (jid,)).fetchone()
+            if jrow is not None:
+                hyd = _hydrate_pg_job(jrow)
+                entry["status"] = hyd["status"]
+                entry["result"] = hyd["result"]
+            else:
+                entry["result"] = {"ok": False, "error": "compiled cell expired from cache"}
+        else:
+            entry["result"] = {"ok": False, "error": str(c.get("error") or "toolchain unavailable")}
+        statuses.append(entry["status"])
+        cells.append(entry)
+
+    if any(s == "running" for s in statuses):
+        agg = "running"
+    elif any(s == "queued" for s in statuses):
+        agg = "queued"
+    elif any(s == "done" for s in statuses):
+        agg = "done"
+    else:
+        agg = "error"
+
+    return {
+        "id": row["id"],
+        "mode": row["mode"],
+        "title": row["title"],
+        "symbol": row["symbol"],
+        "lang": row["lang"],
+        "source": row["source"],
+        "status": agg,
+        "cells": cells,
+        "created_at": row["created_at"],
+    }

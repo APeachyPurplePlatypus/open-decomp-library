@@ -18,8 +18,31 @@
   var outBox = doc.getElementById("pg-output");
   var presetBar = doc.getElementById("pg-presets");
 
+  // Matrix & Flag Bisector DOM refs
+  var tabAb = doc.getElementById("pg-tab-ab");
+  var tabMx = doc.getElementById("pg-tab-matrix");
+  var abPanel = doc.getElementById("pg-ab-panel");
+  var mxPanel = doc.getElementById("pg-matrix-panel");
+  var mxPresetsBar = doc.getElementById("pg-mx-presets");
+  var mxTitleIn = doc.getElementById("pg-mx-title");
+  var mxSymIn = doc.getElementById("pg-mx-symbol");
+  var mxLangSel = doc.getElementById("pg-mx-lang");
+  var mxSrcIn = doc.getElementById("pg-mx-src");
+  var mxCellsBox = doc.getElementById("pg-mx-cells");
+  var mxAddBtn = doc.getElementById("pg-mx-add");
+  var mxRunBtn = doc.getElementById("pg-mx-run");
+  var mxStatusEl = doc.getElementById("pg-mx-status");
+
   var presetsByTc = {};
+  var orderedPresets = [];
+  var onlineMap = {};
+  var anyLiveWorkers = false;
+  var mxPresetsById = {};
+  var currentMode = "ab";
   var currentJob = null;
+  var currentMatrix = null;
+  var mxCmpA = 0;
+  var mxCmpB = 1;
   var pollTimer = null;
   var diffOnly = false;
 
@@ -28,6 +51,22 @@
     statusEl.textContent = txt;
     statusEl.className = "mono small " + (tone || "muted");
   }
+
+  function setMxStatus(txt, tone) {
+    if (!mxStatusEl) return;
+    mxStatusEl.textContent = txt;
+    mxStatusEl.className = "mono small " + (tone || "muted");
+  }
+
+  function setMode(mode) {
+    currentMode = mode === "matrix" ? "matrix" : "ab";
+    if (tabAb) tabAb.setAttribute("aria-selected", String(currentMode === "ab"));
+    if (tabMx) tabMx.setAttribute("aria-selected", String(currentMode === "matrix"));
+    if (abPanel) abPanel.hidden = currentMode !== "ab";
+    if (mxPanel) mxPanel.hidden = currentMode !== "matrix";
+  }
+  if (tabAb) tabAb.addEventListener("click", function () { setMode("ab"); });
+  if (tabMx) tabMx.addEventListener("click", function () { setMode("matrix"); });
 
   function syncSameSource() {
     if (!sameChk || !srcB) return;
@@ -38,7 +77,7 @@
   }
   if (sameChk) sameChk.addEventListener("change", syncSameSource);
 
-  function enableTabKey(ta) {
+  function enableTabKey(ta, onEnter) {
     if (!ta) return;
     ta.addEventListener("keydown", function (e) {
       if (e.key === "Tab") {
@@ -48,12 +87,13 @@
         ta.selectionStart = ta.selectionEnd = s + 4;
       } else if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
         e.preventDefault();
-        triggerCompile();
+        (onEnter || triggerCompile)();
       }
     });
   }
-  enableTabKey(srcA);
-  enableTabKey(srcB);
+  enableTabKey(srcA, triggerCompile);
+  enableTabKey(srcB, triggerCompile);
+  enableTabKey(mxSrcIn, function () { triggerMatrixRun(); });
 
   function applyPreset(tcId, announce) {
     var p = presetsByTc[tcId];
@@ -354,6 +394,7 @@
   function stopPolling() {
     if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
     if (runBtn) runBtn.disabled = false;
+    if (mxRunBtn) mxRunBtn.disabled = false;
   }
 
   function pollJob(jobId, startedAt) {
@@ -455,17 +496,464 @@
 
   if (runBtn) runBtn.addEventListener("click", triggerCompile);
 
-  // Boot: load presets + live worker availability, then honor ?job=, ?claim=, or ?tpl=
+  // ------------------------------------------------------------------
+  // Multi-Compiler Matrix & Flag Bisector (v0.2.0)
+  // ------------------------------------------------------------------
+  function buildTcSelect(selectedTc) {
+    var sel = doc.createElement("select");
+    orderedPresets.forEach(function (p) {
+      var opt = doc.createElement("option");
+      opt.value = p.toolchain;
+      var isOn = !anyLiveWorkers || Boolean(onlineMap[p.toolchain.toLowerCase()]);
+      opt.textContent = p.toolchain + (anyLiveWorkers ? (isOn ? " [ON]" : " [OFF]") : "");
+      if (p.toolchain === selectedTc) opt.selected = true;
+      sel.appendChild(opt);
+    });
+    return sel;
+  }
+
+  function addMatrixCellRow(cell) {
+    if (!mxCellsBox) return;
+    if (mxCellsBox.children.length >= 8) {
+      setMxStatus("Maximum 8 cells per matrix run.", "warn");
+      return;
+    }
+    var c = cell || { label: "", toolchain: (orderedPresets[0] && orderedPresets[0].toolchain) || "x64/msvc-17.00", flags: "/O2 /GS-" };
+    var row = mk("div", "pg-mx-row");
+    var lblIn = doc.createElement("input");
+    lblIn.type = "text";
+    lblIn.maxLength = 80;
+    lblIn.placeholder = "Cell label";
+    lblIn.value = c.label || "";
+    var tcS = buildTcSelect(c.toolchain);
+    var flgIn = doc.createElement("input");
+    flgIn.type = "text";
+    flgIn.maxLength = 256;
+    flgIn.placeholder = "Compiler flags";
+    flgIn.value = c.flags || "";
+    var rmBtn = mk("button", "btn sm", "×");
+    rmBtn.type = "button";
+    rmBtn.title = "Remove cell";
+    rmBtn.addEventListener("click", function () {
+      if (mxCellsBox.children.length <= 2) {
+        setMxStatus("Matrix requires at least 2 cells.", "warn");
+        return;
+      }
+      row.remove();
+    });
+    row.appendChild(lblIn);
+    row.appendChild(tcS);
+    row.appendChild(flgIn);
+    row.appendChild(rmBtn);
+    mxCellsBox.appendChild(row);
+  }
+
+  function readMatrixCells() {
+    if (!mxCellsBox) return [];
+    var out = [];
+    Array.prototype.slice.call(mxCellsBox.querySelectorAll(".pg-mx-row")).forEach(function (row, idx) {
+      var ins = row.querySelectorAll("input");
+      var sel = row.querySelector("select");
+      var tc = sel ? sel.value : "";
+      var flg = (ins[1] && ins[1].value.trim()) || "";
+      var lbl = (ins[0] && ins[0].value.trim()) || (tc + " " + flg).trim() || ("Cell " + (idx + 1));
+      out.push({ label: lbl, toolchain: tc, flags: flg });
+    });
+    return out;
+  }
+
+  function applyMatrixPreset(pid, announce) {
+    var mp = mxPresetsById[pid];
+    if (!mp) return;
+    if (mxTitleIn) mxTitleIn.value = mp.label || "";
+    if (mxSymIn) mxSymIn.value = mp.symbol || "probe_fn";
+    if (mxLangSel) mxLangSel.value = mp.lang || "";
+    if (mxSrcIn) mxSrcIn.value = mp.source || "";
+    if (mxCellsBox) {
+      mxCellsBox.textContent = "";
+      (mp.cells || []).forEach(addMatrixCellRow);
+    }
+    if (mxPresetsBar) {
+      mxPresetsBar.querySelectorAll("[data-mx-preset]").forEach(function (b) {
+        b.setAttribute("aria-pressed", String(b.getAttribute("data-mx-preset") === pid));
+      });
+    }
+    if (announce) setMxStatus(mp.description || ("Loaded " + mp.label + " — press Run Matrix / Bisect."), "muted");
+  }
+
+  function applyMatrixObj(mx) {
+    if (!mx) return;
+    if (mxTitleIn) mxTitleIn.value = mx.title || "";
+    if (mxSymIn) mxSymIn.value = mx.symbol || "probe_fn";
+    if (mxLangSel) mxLangSel.value = mx.lang || "";
+    if (mxSrcIn) mxSrcIn.value = mx.source || "";
+    if (mxCellsBox) {
+      mxCellsBox.textContent = "";
+      (mx.cells || []).forEach(function (c) {
+        addMatrixCellRow({ label: c.label, toolchain: c.toolchain, flags: c.flags });
+      });
+    }
+  }
+
+  function simpleAlignDiff(aLines, bLines) {
+    var m = aLines.length, n = bLines.length;
+    var dp = [];
+    for (var i = 0; i <= m; i++) {
+      dp[i] = new Array(n + 1).fill(0);
+    }
+    for (var i2 = m - 1; i2 >= 0; i2--) {
+      for (var j2 = n - 1; j2 >= 0; j2--) {
+        if (aLines[i2] === bLines[j2]) dp[i2][j2] = 1 + dp[i2 + 1][j2 + 1];
+        else dp[i2][j2] = dp[i2 + 1][j2] >= dp[i2][j2 + 1] ? dp[i2 + 1][j2] : dp[i2][j2 + 1];
+      }
+    }
+    var rows = [];
+    var ai = 0, bi = 0, diffN = 0;
+    while (ai < m && bi < n) {
+      if (aLines[ai] === bLines[bi]) {
+        rows.push({ kind: "same", ai: ai + 1, a: aLines[ai], bi: bi + 1, b: bLines[bi] });
+        ai++; bi++;
+      } else if (dp[ai + 1][bi] === dp[ai][bi + 1]) {
+        rows.push({ kind: "changed", ai: ai + 1, a: aLines[ai], bi: bi + 1, b: bLines[bi] });
+        ai++; bi++; diffN++;
+      } else if (dp[ai + 1][bi] > dp[ai][bi + 1]) {
+        rows.push({ kind: "only_a", ai: ai + 1, a: aLines[ai], bi: null, b: "" });
+        ai++; diffN++;
+      } else {
+        rows.push({ kind: "only_b", ai: null, a: "", bi: bi + 1, b: bLines[bi] });
+        bi++; diffN++;
+      }
+    }
+    while (ai < m) { rows.push({ kind: "only_a", ai: ai + 1, a: aLines[ai], bi: null, b: "" }); ai++; diffN++; }
+    while (bi < n) { rows.push({ kind: "only_b", ai: null, a: "", bi: bi + 1, b: bLines[bi] }); bi++; diffN++; }
+    return { rows: rows, diff_rows: diffN };
+  }
+
+  function renderMatrix(mx) {
+    currentMatrix = mx;
+    if (!outBox) return;
+    outBox.textContent = "";
+
+    var sum = mx.summary || {};
+    var cells = mx.cells || [];
+    var cellGroups = sum.cell_groups || {};
+    var baseDiffs = sum.baseline_diff_rows || {};
+    var groups = sum.groups || [];
+    var transitions = sum.transitions || [];
+
+    if (mxCmpA >= cells.length) mxCmpA = 0;
+    if (mxCmpB >= cells.length) mxCmpB = Math.min(1, Math.max(0, cells.length - 1));
+
+    // 1. Summary Bar
+    var bar = mk("div", "pg-res-bar");
+    var left = mk("div", "pg-res-meta");
+    left.appendChild(mk("span", "pill sec", mx.title || ("Matrix " + mx.id)));
+    left.appendChild(mk("span", "pill " + (mx.status === "done" ? "ok" : (mx.status === "error" ? "bad" : "warn")),
+      (sum.done_cells || 0) + "/" + (sum.total_cells || cells.length) + " COMPILED"));
+    if (groups.length) {
+      left.appendChild(mk("span", "pill " + (groups.length > 1 ? "cert" : "ok"),
+        groups.length === 1 ? "ALL IDENTICAL (1 GROUP)" : (groups.length + " DISTINCT ASM GROUPS")));
+    }
+    if (transitions.length) {
+      left.appendChild(mk("span", "pill warn", transitions.length + " BOUNDAR" + (transitions.length === 1 ? "Y" : "IES")));
+    }
+
+    var right = mk("div", "pg-res-actions");
+    var shareBtn = mk("button", "btn sm", "Copy matrix URL");
+    shareBtn.type = "button";
+    shareBtn.addEventListener("click", function () {
+      var u = window.location.origin + "/playground?matrix=" + encodeURIComponent(mx.id);
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(u).then(function () {
+          shareBtn.textContent = "Copied!";
+          setTimeout(function () { shareBtn.textContent = "Copy matrix URL"; }, 1800);
+        }).catch(function () {});
+      }
+      if (window.history && window.history.replaceState) {
+        window.history.replaceState(null, "", "/playground?matrix=" + encodeURIComponent(mx.id));
+      }
+    });
+    right.appendChild(shareBtn);
+    bar.appendChild(left);
+    bar.appendChild(right);
+    outBox.appendChild(bar);
+
+    // 2. Bisection Boundaries & Equivalence Groups Card
+    if (transitions.length || groups.length) {
+      var bCard = mk("div", "card");
+      var bh = mk("header");
+      bh.appendChild(mk("h2", "", "Codegen Divergence Boundaries & Equivalence Groups"));
+      bh.appendChild(mk("span", "small muted mono", "Adjacent cells where emitted ASM changes"));
+      bCard.appendChild(bh);
+      var bb = mk("div", "body");
+
+      if (groups.length) {
+        var gRack = mk("div", "chips");
+        groups.forEach(function (g) {
+          var cls = "pill pg-grp-" + g.group;
+          var memNames = (g.members || []).map(function (i) { return (cells[i] && cells[i].label) || ("#" + (i + 1)); }).join(", ");
+          gRack.appendChild(mk("span", cls, "GRP " + g.group + " (" + g.insn_count + " insns): " + memNames));
+        });
+        bb.appendChild(gRack);
+      }
+
+      if (transitions.length) {
+        var tList = mk("div", "pg-mx-trans");
+        transitions.forEach(function (tr) {
+          var item = mk("div", "pg-mx-trans-item");
+          var info = mk("div");
+          var line1 = mk("div", "mono small");
+          line1.appendChild(mk("strong", "", tr.from_label + " [GRP " + tr.from_group + "]  ->  " + tr.to_label + " [GRP " + tr.to_group + "]"));
+          line1.appendChild(doc.createTextNode("  ·  " + tr.diff_rows + " differing row" + (tr.diff_rows === 1 ? "" : "s")));
+          info.appendChild(line1);
+          if (tr.first_a || tr.first_b) {
+            info.appendChild(mk("div", "small muted mono", "First change: " + (tr.first_a || "(none)") + "  vs  " + (tr.first_b || "(none)")));
+          }
+          if ((tr.symptoms && tr.symptoms.length) || (tr.patterns && tr.patterns.length)) {
+            var sr = mk("div", "chips");
+            (tr.symptoms || []).forEach(function (s) { sr.appendChild(mk("span", "pill ok", "symptom: " + s)); });
+            (tr.patterns || []).forEach(function (p) { sr.appendChild(mk("span", "pill sec", "pattern: " + p)); });
+            info.appendChild(sr);
+          }
+          item.appendChild(info);
+
+          var inspBtn = mk("button", "btn sm primary", "Inspect Diff");
+          inspBtn.type = "button";
+          inspBtn.addEventListener("click", function () {
+            mxCmpA = tr.from_index;
+            mxCmpB = tr.to_index;
+            renderMatrix(mx);
+            var cmpEl = doc.getElementById("pg-mx-compare");
+            if (cmpEl && cmpEl.scrollIntoView) cmpEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
+          });
+          item.appendChild(inspBtn);
+          tList.appendChild(item);
+        });
+        bb.appendChild(tList);
+      } else if (sum.all_identical) {
+        bb.appendChild(mk("p", "small muted", "All compiled cells emitted byte-identical assembly for " + mx.symbol + "."));
+      }
+      bCard.appendChild(bb);
+      outBox.appendChild(bCard);
+    }
+
+    // 3. Multi-Column Matrix Cells Grid
+    var grid = mk("div", "pg-mx-grid");
+    cells.forEach(function (c, idx) {
+      var res = c.result || {};
+      var gid = cellGroups[String(idx)] || "";
+      var cardCls = "pg-mx-card" + (idx === mxCmpA ? " is-cmp-a" : "") + (idx === mxCmpB ? " is-cmp-b" : "");
+      var card = mk("div", cardCls);
+
+      var ch = mk("div", "pg-mx-card-head");
+      ch.appendChild(mk("strong", "mono small", "#" + (idx + 1) + " · " + (c.label || c.toolchain)));
+      var badges = mk("div", "pg-res-meta");
+      if (gid) badges.appendChild(mk("span", "pill pg-grp-" + gid, "GRP " + gid));
+      if (c.status === "done" && res.ok) {
+        badges.appendChild(mk("span", "pill", (res.a_count || 0) + " insns"));
+        var bd = baseDiffs[String(idx)];
+        if (idx > 0 && bd !== undefined) {
+          badges.appendChild(mk("span", "pill " + (bd === 0 ? "ok" : "warn"), bd === 0 ? "= #1" : ("Δ" + bd + " vs #1")));
+        }
+      } else if (c.status === "queued" || c.status === "running") {
+        badges.appendChild(mk("span", "pill warn", c.status.toUpperCase()));
+      } else {
+        badges.appendChild(mk("span", "pill bad", "ERROR"));
+      }
+      ch.appendChild(badges);
+      card.appendChild(ch);
+
+      var ver = res.compiler_version ? (" · " + res.compiler_version) : "";
+      var subTxt = c.toolchain + ver + (c.flags ? (" · " + c.flags) : "") + (c.cached ? " · CACHED" : "");
+      card.appendChild(mk("div", "pg-mx-card-sub", subTxt));
+
+      if (c.status === "done" && res.ok) {
+        var insns = res.a_instructions || [];
+        var pre = mk("pre", "pg-mx-asm", insns.length ? insns.join("\n") : "(empty)");
+        card.appendChild(pre);
+      } else if (c.status === "queued" || c.status === "running") {
+        card.appendChild(mk("pre", "pg-mx-asm muted", "Waiting on air-gapped compiler farm..."));
+      } else {
+        card.appendChild(mk("pre", "pg-mx-asm bad", (res && res.error) || "Compile failed."));
+      }
+
+      var cf = mk("div", "pg-mx-card-foot");
+      var cmpBtns = mk("div", "pg-res-actions");
+      var btnA = mk("button", "btn sm" + (idx === mxCmpA ? " primary" : ""), idx === mxCmpA ? "Diff A ✓" : "Set A");
+      btnA.type = "button";
+      btnA.addEventListener("click", function () { mxCmpA = idx; renderMatrix(mx); });
+      var btnB = mk("button", "btn sm" + (idx === mxCmpB ? " primary" : ""), idx === mxCmpB ? "Diff B ✓" : "Set B");
+      btnB.type = "button";
+      btnB.addEventListener("click", function () { mxCmpB = idx; renderMatrix(mx); });
+      cmpBtns.appendChild(btnA);
+      cmpBtns.appendChild(btnB);
+      cf.appendChild(cmpBtns);
+      if (res.elapsed_ms) cf.appendChild(mk("span", "small muted mono", res.elapsed_ms + "ms"));
+      card.appendChild(cf);
+      grid.appendChild(card);
+    });
+    outBox.appendChild(grid);
+
+    // 4. Interactive Pairwise Diff Comparator for selected cells (mxCmpA vs mxCmpB)
+    var ca = cells[mxCmpA], cb = cells[mxCmpB];
+    if (ca && cb && ca.status === "done" && cb.status === "done" && ca.result && cb.result && ca.result.ok && cb.result.ok) {
+      var cmpCard = mk("div", "card");
+      cmpCard.id = "pg-mx-compare";
+      var cmph = mk("header");
+      cmph.appendChild(mk("h2", "", "Pairwise Diff: #" + (mxCmpA + 1) + " " + ca.label + "  vs  #" + (mxCmpB + 1) + " " + cb.label));
+      var cmpRight = mk("div", "pg-res-actions");
+      if (ca.toolchain === cb.toolchain) {
+        var openAbBtn = mk("button", "btn sm primary", "Open pair in A vs B →");
+        openAbBtn.type = "button";
+        openAbBtn.addEventListener("click", function () {
+          applyJobRequest({
+            probe: {
+              toolchain: ca.toolchain,
+              symbol: mx.symbol,
+              lang: mx.lang,
+              flags: ca.flags,
+              flags_b: cb.flags,
+              source_a: mx.source,
+              source_b: mx.source
+            }
+          });
+          setMode("ab");
+          setStatus("Loaded matrix pair into A vs B (" + ca.label + " vs " + cb.label + ") — click Compile A vs B to run full claim promotion.", "ok");
+        });
+        cmpRight.appendChild(openAbBtn);
+      }
+      cmph.appendChild(cmpRight);
+      cmpCard.appendChild(cmph);
+      var cmpb = mk("div", "body");
+      var dObj = simpleAlignDiff(ca.result.a_instructions || [], cb.result.a_instructions || []);
+      cmpb.appendChild(renderDiffTable(dObj));
+      cmpCard.appendChild(cmpb);
+      outBox.appendChild(cmpCard);
+    }
+  }
+
+  function pollMatrix(matrixId, startedAt) {
+    stopPolling();
+    if (mxRunBtn) mxRunBtn.disabled = true;
+    var tries = 0;
+
+    function tick() {
+      tries += 1;
+      var el = ((Date.now() - startedAt) / 1000).toFixed(1);
+      fetch("/api/v1/playground_matrix/" + encodeURIComponent(matrixId), { credentials: "same-origin" })
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          if (!d || !d.ok || !d.matrix) {
+            stopPolling();
+            setMxStatus("Error: " + ((d && d.error) || "could not fetch matrix"), "bad");
+            return;
+          }
+          var mx = d.matrix;
+          renderMatrix(mx);
+          if (mx.status === "queued" || mx.status === "running") {
+            var sum = mx.summary || {};
+            setMxStatus("COMPILING MATRIX (" + (sum.done_cells || 0) + "/" + (sum.total_cells || 0) + ") · " + el + "s", "warn");
+          } else {
+            stopPolling();
+            var s = mx.summary || {};
+            setMxStatus(
+              mx.status === "done"
+                ? ("MATRIX COMPLETE · " + (s.done_cells || 0) + "/" + (s.total_cells || 0) + " cells · " + (s.unique_outputs || 0) + " distinct ASM group(s)")
+                : "MATRIX FINISHED WITH ERRORS",
+              mx.status === "done" ? "ok" : "bad"
+            );
+          }
+          if (tries >= 100) {
+            stopPolling();
+            setMxStatus("Timed out waiting for matrix workers.", "bad");
+          }
+        })
+        .catch(function (err) {
+          stopPolling();
+          setMxStatus("Network error: " + err, "bad");
+        });
+    }
+
+    pollTimer = setInterval(tick, 800);
+    setTimeout(tick, 350);
+  }
+
+  function triggerMatrixRun() {
+    if (!mxSrcIn) return;
+    stopPolling();
+    var cells = readMatrixCells();
+    if (cells.length < 2) {
+      setMxStatus("Add at least 2 matrix cells.", "bad");
+      return;
+    }
+    var payload = {
+      title: (mxTitleIn && mxTitleIn.value.trim()) || "Custom Matrix",
+      symbol: (mxSymIn && mxSymIn.value.trim()) || "probe_fn",
+      lang: (mxLangSel && mxLangSel.value) || "",
+      source: mxSrcIn.value || "",
+      cells: cells
+    };
+    if (mxRunBtn) mxRunBtn.disabled = true;
+    var t0 = Date.now();
+    mxCmpA = 0;
+    mxCmpB = 1;
+    setMxStatus("Fanning out " + cells.length + " clean-room compiles across air-gapped farm...", "warn");
+
+    fetch("/api/v1/playground_matrix", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    })
+      .then(function (r) { return r.json().then(function (d) { return { status: r.status, data: d }; }); })
+      .then(function (resp) {
+        var d = resp.data || {};
+        if (!d.ok || !d.matrix) {
+          stopPolling();
+          setMxStatus("Rejected: " + (d.error || ("HTTP " + resp.status)), "bad");
+          if (outBox) {
+            outBox.textContent = "";
+            outBox.appendChild(mk("div", "notice bad", d.error || "Matrix request rejected."));
+          }
+          return;
+        }
+        if (window.history && window.history.replaceState) {
+          window.history.replaceState(null, "", "/playground?matrix=" + encodeURIComponent(d.matrix.id));
+        }
+        renderMatrix(d.matrix);
+        if (d.matrix.status === "done" || d.matrix.status === "error") {
+          stopPolling();
+          var s = d.matrix.summary || {};
+          setMxStatus("CACHED MATRIX · " + (s.unique_outputs || 0) + " distinct ASM group(s)", d.matrix.status === "done" ? "ok" : "bad");
+          return;
+        }
+        pollMatrix(d.matrix.id, t0);
+      })
+      .catch(function (err) {
+        stopPolling();
+        setMxStatus("Request failed: " + err, "bad");
+      });
+  }
+
+  if (mxAddBtn) mxAddBtn.addEventListener("click", function () { addMatrixCellRow(null); });
+  if (mxRunBtn) mxRunBtn.addEventListener("click", triggerMatrixRun);
+
+  // Boot: load presets + live worker availability, then honor ?matrix=, ?job=, ?claim=, or ?tpl=
   fetch("/api/v1/playground_presets", { credentials: "same-origin" })
     .then(function (r) { return r.json(); })
     .then(function (d) {
       var presets = (d && d.presets) || [];
+      var mxPresets = (d && d.matrix_presets) || [];
+      orderedPresets = presets;
       var onlineSet = {};
       ((d && d.online_compilers) || []).forEach(function (id) { onlineSet[id.toLowerCase()] = true; });
+      onlineMap = onlineSet;
       var anyWorkers = Object.keys(onlineSet).length > 0;
+      anyLiveWorkers = anyWorkers;
 
       if (tcSel) tcSel.textContent = "";
       if (presetBar) presetBar.textContent = "";
+      if (mxPresetsBar) mxPresetsBar.textContent = "";
 
       presets.forEach(function (p) {
         presetsByTc[p.toolchain] = p;
@@ -486,12 +974,47 @@
         }
       });
 
+      mxPresets.forEach(function (mp) {
+        mxPresetsById[mp.id] = mp;
+        if (mxPresetsBar) {
+          var mb = mk("button", "btn sm", mp.label);
+          mb.type = "button";
+          mb.setAttribute("data-mx-preset", mp.id);
+          mb.setAttribute("aria-pressed", "false");
+          mb.addEventListener("click", function () { applyMatrixPreset(mp.id, true); });
+          mxPresetsBar.appendChild(mb);
+        }
+      });
+      if (mxPresets.length) applyMatrixPreset(mxPresets[0].id, false);
+
       var params = new URLSearchParams(window.location.search);
+      var matrixQ = params.get("matrix");
+      var modeQ = params.get("mode");
       var jobQ = params.get("job");
       var claimQ = params.get("claim");
       var tplQ = params.get("tpl");
 
-      if (jobQ) {
+      if (matrixQ) {
+        setMode("matrix");
+        if (presets.length) applyPreset(presets[0].toolchain, false);
+        setMxStatus("Loading shared matrix " + matrixQ + "...", "muted");
+        fetch("/api/v1/playground_matrix/" + encodeURIComponent(matrixQ), { credentials: "same-origin" })
+          .then(function (r) { return r.json(); })
+          .then(function (md) {
+            if (md && md.ok && md.matrix) {
+              applyMatrixObj(md.matrix);
+              renderMatrix(md.matrix);
+              if (md.matrix.status === "done" || md.matrix.status === "error") {
+                setMxStatus("Loaded shared matrix " + md.matrix.id, md.matrix.status === "done" ? "ok" : "bad");
+              } else {
+                pollMatrix(md.matrix.id, Date.now());
+              }
+            } else {
+              setMxStatus("Matrix not found; loaded default matrix preset.", "warn");
+            }
+          })
+          .catch(function () {});
+      } else if (jobQ) {
         setStatus("Loading shared playground job " + jobQ + "...", "muted");
         fetch("/api/v1/playground_job/" + encodeURIComponent(jobQ), { credentials: "same-origin" })
           .then(function (r) { return r.json(); })
@@ -533,6 +1056,9 @@
           .catch(function () { applyPreset("x64/msvc-17.00", false); });
       } else if (tplQ && presetsByTc[tplQ]) {
         applyPreset(tplQ, true);
+      } else if (modeQ === "matrix") {
+        setMode("matrix");
+        if (presets.length) applyPreset(presets[0].toolchain, false);
       } else if (presets.length) {
         applyPreset(presets[0].toolchain, false);
       }

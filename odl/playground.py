@@ -20,6 +20,7 @@ from . import diff as diffm, guard, isa as isam, probe as probem
 
 PLAYGROUND_MAX_SOURCE = 4096
 PLAYGROUND_MAX_INSTRUCTIONS = 200
+MATRIX_MAX_CELLS = 8
 
 TOOLCHAIN_ISA_MAP: dict[str, str] = {
     "x64/msvc-17.00": "x64-msvc",
@@ -518,4 +519,253 @@ def analyze_playground_asm(isa_id: str, a_insns: list[str], b_insns: list[str]) 
         "symptoms": list(feats.get("symptoms") or []),
         "patterns": list(feats.get("patterns") or []),
         "reasons": reasons[:8],
+    }
+
+
+# ---------------------------------------------------------------------------
+# Multi-Compiler Matrix & Flag Bisector (v0.2.0)
+# ---------------------------------------------------------------------------
+
+MATRIX_PRESETS: tuple[dict[str, Any], ...] = (
+    {
+        "id": "msvc-x86-timeline",
+        "label": "MSVC x86 Timeline (2003 -> 2012)",
+        "kind": "compiler-matrix",
+        "description": "Compare 10 years of Win32 MSVC codegen across Oblivion/JKA (2003), Fallout 3 (2005), Spore/FNV (2008 SP1), and c2.dll (2012).",
+        "symbol": "probe_fn",
+        "lang": "cpp",
+        "source": "float probe_fn(float a, float b, float c) {\n    float t = a * b;\n    return t + c;\n}\n",
+        "cells": [
+            {"label": "VC .NET 2003", "toolchain": "x86/msvc-2003", "flags": "/O2 /GS- /Oy /GR-"},
+            {"label": "MSVC 2005 SP1", "toolchain": "x86/msvc-2005", "flags": "/O2 /GS- /Oy /GR-"},
+            {"label": "MSVC 2008 SP1", "toolchain": "x86/msvc-2008-sp1", "flags": "/O2 /GS- /Oy /GR-"},
+            {"label": "MSVC 2012 x86", "toolchain": "x86/msvc-17.00", "flags": "/O2 /GS- /Oy /GR-"},
+        ],
+    },
+    {
+        "id": "msvc-2003-flag-bisect",
+        "label": "VC 2003 Flag Bisector (JKA / Oblivion)",
+        "kind": "flag-bisector",
+        "description": "Sweep classic VC7 flags (/O2, /Op x87 round-trips, /Oy-, /arch:SSE, /O1) to pinpoint the exact flag transition.",
+        "symbol": "probe_fn",
+        "lang": "cpp",
+        "source": "void probe_fn(float* out, float a, float b, float c) {\n    float t = a * b;\n    *out = t + c;\n}\n",
+        "cells": [
+            {"label": "/O2 default", "toolchain": "x86/msvc-2003", "flags": "/O2 /GS- /Oy /GR-"},
+            {"label": "/O2 /Op (MP FP)", "toolchain": "x86/msvc-2003", "flags": "/O2 /Op /GS- /Oy /GR-"},
+            {"label": "/O2 /Oy- (EBP)", "toolchain": "x86/msvc-2003", "flags": "/O2 /GS- /Oy- /GR-"},
+            {"label": "/O2 /arch:SSE", "toolchain": "x86/msvc-2003", "flags": "/O2 /GS- /Oy /GR- /arch:SSE"},
+            {"label": "/O1 (min size)", "toolchain": "x86/msvc-2003", "flags": "/O1 /GS- /Oy /GR-"},
+        ],
+    },
+    {
+        "id": "msvc-x64-flag-bisect",
+        "label": "MSVC 2012 x64 Flag Bisector (Fallout 4)",
+        "kind": "flag-bisector",
+        "description": "Bisect Fallout 4 MSVC 2012 x64 switches (/fp:precise vs /fp:fast, /Ob1 vs /Ob2, /O1 vs /O2).",
+        "symbol": "probe_fn",
+        "lang": "cpp",
+        "source": "static float sq(float x) {\n    return x * x;\n}\nfloat probe_fn(float x) {\n    return sq(x) * 2.0f * 3.0f;\n}\n",
+        "cells": [
+            {"label": "/O2 /Ob1 /fp:precise", "toolchain": "x64/msvc-17.00", "flags": "/O2 /Ob1 /GS- /GR /fp:precise"},
+            {"label": "/O2 /Ob2 /fp:precise", "toolchain": "x64/msvc-17.00", "flags": "/O2 /Ob2 /GS- /GR /fp:precise"},
+            {"label": "/O2 /Ob2 /fp:fast", "toolchain": "x64/msvc-17.00", "flags": "/O2 /Ob2 /GS- /GR /fp:fast"},
+            {"label": "/O1 /fp:precise", "toolchain": "x64/msvc-17.00", "flags": "/O1 /GS- /GR /fp:precise"},
+        ],
+    },
+    {
+        "id": "mwcc-ppc-timeline",
+        "label": "MWCC PowerPC Matrix (GC 1.2.5n -> Wii 1.7)",
+        "kind": "compiler-matrix",
+        "description": "Compare GameCube 1.2.5n, GameCube 2.4.7, and Wii 1.7 CodeWarrior codegen with -fp_contract on/off.",
+        "symbol": "probe_fn",
+        "lang": "c",
+        "source": "float probe_fn(float a, float b, float c) {\n    return a * b + c;\n}\n",
+        "cells": [
+            {"label": "GC 1.2.5n (fmadd)", "toolchain": "ppc/mwcc-1.2.5n", "flags": "-O4,p -fp hard -fp_contract on"},
+            {"label": "GC 2.4.7 (fmadd)", "toolchain": "ppc/mwcc-2.4.7", "flags": "-O4,p -fp hard -fp_contract on"},
+            {"label": "Wii 1.7 (fmadd)", "toolchain": "ppc/mwcc-wii-1.7", "flags": "-O4,p -fp hard -fp_contract on"},
+            {"label": "Wii 1.7 (no fmadd)", "toolchain": "ppc/mwcc-wii-1.7", "flags": "-O4,p -fp hard -fp_contract off"},
+        ],
+    },
+    {
+        "id": "x360-timeline",
+        "label": "Xbox 360 Xenon Matrix (14.00 -> 16.00)",
+        "kind": "compiler-matrix",
+        "description": "Compare Launch Xbox 360 MSVC 14.00 (Oblivion) vs 16.00 (F3/FNV/Halo) across /fp:precise and /fp:fast.",
+        "symbol": "probe_fn",
+        "lang": "cpp",
+        "source": "float probe_fn(float a, float b, float c) {\n    return a * b + c;\n}\n",
+        "cells": [
+            {"label": "X360 14.00 /fp:precise", "toolchain": "ppc/msvc-x360-14.00", "flags": "/O2 /fp:precise"},
+            {"label": "X360 14.00 /fp:fast", "toolchain": "ppc/msvc-x360-14.00", "flags": "/O2 /fp:fast"},
+            {"label": "X360 16.00 /fp:precise", "toolchain": "ppc/msvc-x360", "flags": "/O2 /fp:precise"},
+            {"label": "X360 16.00 /fp:fast", "toolchain": "ppc/msvc-x360", "flags": "/O2 /fp:fast"},
+        ],
+    },
+    {
+        "id": "x64-gcc-clang-sweep",
+        "label": "x64 GCC vs Clang Flag Sweep",
+        "kind": "compiler-matrix",
+        "description": "Sweep -O1, -O2, and -O2 -ffast-math across open-source SysV AMD64 GCC and Clang.",
+        "symbol": "probe_fn",
+        "lang": "c",
+        "source": "float probe_fn(float x) {\n    return x / 3.0f;\n}\n",
+        "cells": [
+            {"label": "GCC -O1", "toolchain": "x64/gcc", "flags": "-O1"},
+            {"label": "GCC -O2", "toolchain": "x64/gcc", "flags": "-O2"},
+            {"label": "GCC -O2 -ffast-math", "toolchain": "x64/gcc", "flags": "-O2 -ffast-math"},
+            {"label": "Clang -O1", "toolchain": "x64/clang", "flags": "-O1"},
+            {"label": "Clang -O2", "toolchain": "x64/clang", "flags": "-O2"},
+            {"label": "Clang -O2 -ffast-math", "toolchain": "x64/clang", "flags": "-O2 -ffast-math"},
+        ],
+    },
+)
+
+
+def validate_matrix_request(data: dict[str, Any]) -> dict[str, Any]:
+    """Validate and normalize a Multi-Compiler Matrix or Flag Bisector request."""
+    if not isinstance(data, dict):
+        raise ValueError("matrix request must be a JSON object")
+
+    source = str(data.get("source") or data.get("source_a") or "")
+    if not source.strip():
+        raise ValueError("matrix source must not be empty")
+    if len(source.encode("utf-8")) > PLAYGROUND_MAX_SOURCE:
+        raise ValueError(f"source exceeds playground limit ({PLAYGROUND_MAX_SOURCE} bytes)")
+
+    symbol = str(data.get("symbol") or "probe_fn").strip()
+    lang = str(data.get("lang") or "").strip().lower()
+    if lang not in ("", "c", "cpp"):
+        raise ValueError("lang must be '', 'c', or 'cpp'")
+    title = str(data.get("title") or "").strip()[:120]
+    if title:
+        guard.check_content(title, field="title")
+    mode = str(data.get("mode") or "matrix").strip().lower()
+    if mode not in ("matrix", "bisect", "compiler-matrix", "flag-bisector"):
+        mode = "matrix"
+
+    raw_cells = data.get("cells")
+    if not isinstance(raw_cells, list) or len(raw_cells) < 2:
+        raise ValueError("matrix requires at least 2 cells")
+    if len(raw_cells) > MATRIX_MAX_CELLS:
+        raise ValueError(f"matrix supports at most {MATRIX_MAX_CELLS} cells per run")
+
+    validated_cells: list[dict[str, Any]] = []
+    for idx, rc in enumerate(raw_cells):
+        if not isinstance(rc, dict):
+            raise ValueError(f"cell #{idx + 1} must be an object")
+        tc = str(rc.get("toolchain") or "").strip()
+        flags = str(rc.get("flags") or "").strip()
+        label = str(rc.get("label") or f"{tc} {flags}".strip() or f"Cell {idx + 1}").strip()[:80]
+        guard.check_content(label, field=f"cells[{idx}].label")
+        pg_req = validate_playground_request({
+            "toolchain": tc,
+            "symbol": symbol,
+            "lang": lang,
+            "flags": flags,
+            "flags_b": flags,
+            "source_a": source,
+            "source_b": source,
+        })
+        validated_cells.append({
+            "index": idx,
+            "label": label,
+            "toolchain": pg_req["toolchain"],
+            "flags": flags,
+            "isa_pack": pg_req["isa_pack"],
+            "pg_req": pg_req,
+        })
+
+    return {
+        "mode": mode,
+        "title": title,
+        "symbol": symbol,
+        "lang": lang,
+        "source": source,
+        "cells": validated_cells,
+    }
+
+
+def summarize_matrix(cells: list[dict[str, Any]]) -> dict[str, Any]:
+    """Group identical compiled ASM cells and detect exact adjacent divergence boundaries."""
+    groups: list[dict[str, Any]] = []
+    sig_to_gid: dict[str, str] = {}
+    cell_groups: dict[int, str] = {}
+    base_insns: list[str] | None = None
+    baseline_diffs: dict[int, int] = {}
+
+    for idx, c in enumerate(cells):
+        res = c.get("result") or {}
+        if c.get("status") != "done" or not res.get("ok"):
+            continue
+        insns = list(res.get("a_instructions") or [])
+        sig = hashlib.sha256("\n".join(insns).encode("utf-8")).hexdigest()[:16]
+        if sig not in sig_to_gid:
+            gid = chr(ord("A") + len(groups)) if len(groups) < 26 else f"G{len(groups) + 1}"
+            sig_to_gid[sig] = gid
+            groups.append({
+                "group": gid,
+                "signature": sig,
+                "insn_count": len(insns),
+                "members": [],
+                "toolchains": [],
+            })
+        gid = sig_to_gid[sig]
+        cell_groups[idx] = gid
+        for g in groups:
+            if g["group"] == gid:
+                g["members"].append(idx)
+                tc = str(c.get("toolchain") or "")
+                if tc and tc not in g["toolchains"]:
+                    g["toolchains"].append(tc)
+                break
+        if base_insns is None:
+            base_insns = insns
+            baseline_diffs[idx] = 0
+        else:
+            d = align_asm_diff(base_insns, insns)
+            baseline_diffs[idx] = int(d["diff_rows"])
+
+    transitions: list[dict[str, Any]] = []
+    prev_done: tuple[int, dict[str, Any], list[str]] | None = None
+    for idx, c in enumerate(cells):
+        res = c.get("result") or {}
+        if c.get("status") != "done" or not res.get("ok"):
+            continue
+        insns = list(res.get("a_instructions") or [])
+        if prev_done is not None:
+            p_idx, p_cell, p_insns = prev_done
+            if p_insns != insns:
+                diff = align_asm_diff(p_insns, insns)
+                first_change = next((r for r in diff["rows"] if r["kind"] != "same"), None)
+                isa_id = str(c.get("isa_pack") or p_cell.get("isa_pack") or "base")
+                ana = analyze_playground_asm(isa_id, p_insns, insns)
+                transitions.append({
+                    "from_index": p_idx,
+                    "to_index": idx,
+                    "from_label": p_cell.get("label") or p_cell.get("toolchain"),
+                    "to_label": c.get("label") or c.get("toolchain"),
+                    "from_group": cell_groups.get(p_idx, ""),
+                    "to_group": cell_groups.get(idx, ""),
+                    "diff_rows": diff["diff_rows"],
+                    "first_a": (first_change or {}).get("a", ""),
+                    "first_b": (first_change or {}).get("b", ""),
+                    "symptoms": ana["symptoms"],
+                    "patterns": ana["patterns"],
+                })
+        prev_done = (idx, c, insns)
+
+    done_n = sum(1 for c in cells if c.get("status") == "done")
+    err_n = sum(1 for c in cells if c.get("status") == "error")
+    return {
+        "total_cells": len(cells),
+        "done_cells": done_n,
+        "error_cells": err_n,
+        "unique_outputs": len(groups),
+        "all_identical": (done_n >= 2 and len(groups) == 1),
+        "groups": groups,
+        "cell_groups": {str(k): v for k, v in cell_groups.items()},
+        "baseline_diff_rows": {str(k): v for k, v in baseline_diffs.items()},
+        "transitions": transitions,
     }

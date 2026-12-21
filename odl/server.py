@@ -2128,8 +2128,8 @@ class LibraryApp:
         live_n = int(w_info.get("online_compilers") or 0)
         pill_txt = f"AIR-GAPPED · {live_n} LIVE COMPILERS" if live_n else "AIR-GAPPED SANDBOX"
         body = (
-            '<div class="head"><div><h1>Clean-Room A/B Compiler Playground</h1>'
-            '<div class="sub">Compile clean-room C/C++ snippets side-by-side on our air-gapped Pi 5 compiler farm, inspect aligned ASM diffs, auto-detect ISA symptoms &amp; <code class="mono">c2.dll</code> passes, and promote proven rules into verified ODL claims.</div></div>'
+            '<div class="head"><div><h1>Clean-Room A/B Compiler Playground &amp; Matrix</h1>'
+            '<div class="sub">Run side-by-side A/B experiments, sweep flags with the <strong>Flag Bisector</strong>, or fingerprint codegen across compiler generations on our air-gapped Pi 5 farm — then promote proven rules into verified ODL claims.</div></div>'
             '<div class="side">'
             '<a class="btn sm" href="/workers">Workers &rarr;</a>'
             '<a class="btn sm" href="/c2-passes">c2.dll Passes</a>'
@@ -2139,7 +2139,11 @@ class LibraryApp:
             '<span><strong>Air-gapped sandbox execution:</strong> snippets compile strictly inside <code class="mono">network_mode: none</code> containers (allowlisted headers &amp; flags only, 4 KB cap, zero secrets or host access). Never paste game code or retail disassembly.</span>'
             f'<span class="pill ok">{ui.esc(pill_txt)}</span>'
             '</div>'
-            '<div class="card"><header><h2>Quick-Start Compiler Presets</h2><span class="small muted">20 verified clean-room A/B templates</span></header><div class="body">'
+            '<div class="pg-mode-tabs" role="tablist" aria-label="Playground mode">'
+            '<button type="button" id="pg-tab-ab" class="pg-tab" role="tab" aria-selected="true" data-pg-mode="ab">A vs B Diff</button>'
+            '<button type="button" id="pg-tab-matrix" class="pg-tab" role="tab" aria-selected="false" data-pg-mode="matrix">Multi-Compiler Matrix &amp; Flag Bisector</button>'
+            '</div>'
+            '<div id="pg-ab-panel" class="card"><header><h2>Quick-Start Compiler Presets</h2><span class="small muted">20 verified clean-room A/B templates</span></header><div class="body">'
             '<div id="pg-presets" class="pg-presets"><span class="small muted">Loading presets...</span></div>'
             '<div class="pg-toolbar">'
             '<label class="fld pg-tc-fld">Toolchain<select id="pg-toolchain"></select></label>'
@@ -2161,8 +2165,28 @@ class LibraryApp:
             '</div>'
             '<div class="small muted mono" id="pg-status">Ready — pick a preset or edit A/B code and press Compile A vs B.</div>'
             '</div></div>'
+            '<div id="pg-matrix-panel" class="card" hidden><header><h2>Compiler Matrix &amp; Flag Bisector</h2><span class="small muted">Run one snippet across 2–8 compilers or flag sets &amp; locate exact codegen boundaries</span></header><div class="body">'
+            '<div id="pg-mx-presets" class="pg-presets"><span class="small muted">Loading matrix presets...</span></div>'
+            '<div class="pg-toolbar">'
+            '<label class="fld pg-tc-fld">Matrix Label<input type="text" id="pg-mx-title" placeholder="MSVC x86 Timeline / Flag Sweep" maxlength="120"></label>'
+            '<label class="fld pg-sym-fld">Exported Symbol<input type="text" id="pg-mx-symbol" value="probe_fn" maxlength="128"></label>'
+            '<label class="fld">Lang<select id="pg-mx-lang"><option value="">Auto</option><option value="cpp">C++</option><option value="c">C</option></select></label>'
+            '<button type="button" id="pg-mx-run" class="btn primary">&#9654; Run Matrix / Bisect</button>'
+            '</div>'
+            '<div class="pg-mx-split">'
+            '<div class="pg-side">'
+            '<div class="pg-side-head"><strong class="mono small">SHARED CLEAN-ROOM SOURCE</strong><span class="small muted mono">Ctrl+Enter to run matrix</span></div>'
+            '<textarea id="pg-mx-src" class="pg-code-in" spellcheck="false" autocomplete="off" placeholder="Enter one clean-room C/C++ snippet to fingerprint across compilers or flags..."></textarea>'
+            '</div>'
+            '<div class="pg-side">'
+            '<div class="pg-side-head"><strong class="mono small">MATRIX CELLS (2–8)</strong><button type="button" id="pg-mx-add" class="btn sm">+ Add cell</button></div>'
+            '<div id="pg-mx-cells" class="pg-mx-cells"></div>'
+            '</div>'
+            '</div>'
+            '<div class="small muted mono" id="pg-mx-status">Pick a compiler timeline or flag-bisector preset above and press Run Matrix / Bisect.</div>'
+            '</div></div>'
             '<div id="pg-output" class="pg-output">'
-            '<div class="card"><div class="body small muted">Pick any compiler preset above (MSVC 2003–2012, MWCC PPC, SGI IDO 5.3, ARM, AArch64, MIPS, SH-4, M68k, MinGW, GCC/Clang) and press <strong>Compile A vs B</strong> to inspect live side-by-side assembly.</div></div>'
+            '<div class="card"><div class="body small muted">Pick any compiler preset above (MSVC 2003–2012, MWCC PPC, Xbox 360, SGI IDO 5.3, ARM, AArch64, MIPS, SH-4, M68k, MinGW, GCC/Clang) or switch to <strong>Multi-Compiler Matrix &amp; Flag Bisector</strong> to pinpoint exact compiler/flag divergence boundaries live.</div></div>'
             '</div>'
             '</section>'
         )
@@ -2863,7 +2887,7 @@ def make_handler(app: LibraryApp):
             if (
                 path.startswith("/api/v1/")
                 and path not in ("/api/v1/workers", "/api/v1/c2_passes", "/api/v1/playground_presets")
-                and not path.startswith(("/api/v1/claim_status/", "/api/v1/playground_job/"))
+                and not path.startswith(("/api/v1/claim_status/", "/api/v1/playground_job/", "/api/v1/playground_matrix/"))
             ) or path == "/mcp":
                 return self._send_json(405, {"ok": False, "error": "use POST with a JSON body"}, [("Allow", "POST")])
 
@@ -3018,7 +3042,20 @@ def make_handler(app: LibraryApp):
                     "ok": True,
                     "online_compilers": sorted(online_set),
                     "presets": list(pgm.PLAYGROUND_PRESETS),
+                    "matrix_presets": list(pgm.MATRIX_PRESETS),
                 }, [("Cache-Control", "no-store")])
+
+            if path.startswith("/api/v1/playground_matrix/"):
+                mid = path[len("/api/v1/playground_matrix/"):].strip("/")
+                conn = app._conn()
+                try:
+                    mx = store.get_playground_matrix(conn, mid)
+                    mx["summary"] = pgm.summarize_matrix(mx["cells"])
+                    return self._send_json(200, {"ok": True, "matrix": mx}, [("Cache-Control", "no-store")])
+                except store.StoreError as e:
+                    return self._send_json(e.status, {"ok": False, "error": e.message})
+                finally:
+                    conn.close()
 
             if path.startswith("/api/v1/playground_job/"):
                 jid = path[len("/api/v1/playground_job/"):].strip("/")
@@ -3212,6 +3249,39 @@ def make_handler(app: LibraryApp):
                     with app.pg_cond:
                         app.pg_cond.notify_all()
                 return self._send_json(200 if cached else 202, {"ok": True, "cached": cached, "job": enriched})
+
+            if path == "/api/v1/playground_matrix":
+                key = app.authenticate(self.headers)
+                user, _ = app.current_session(self.headers)
+                if not app.profile.public_read and key is None and user is None:
+                    return self._send_json(401, {"ok": False, "error": "private shelf: sign in or pass Authorization: Bearer <key>"})
+                ok, wait = app.limiter.allow(("pg_mx", peer_ip), 8, 60.0)
+                if not ok:
+                    return self._send_json(429, {"ok": False, "error": f"playground matrix rate limit reached (8/min); retry in {wait}s", "retry_after": wait}, [("Retry-After", str(wait))])
+                try:
+                    data = json.loads(raw.decode("utf-8")) if raw else {}
+                except (UnicodeDecodeError, ValueError) as e:
+                    return self._send_json(400, {"ok": False, "error": f"invalid JSON: {e}"})
+                try:
+                    mx_req = pgm.validate_matrix_request(data)
+                except (ValueError, probem.ProbeError) as e:
+                    return self._send_json(400, {"ok": False, "error": str(e)})
+                with app.write_lock:
+                    conn = app._conn()
+                    try:
+                        conn.execute("BEGIN IMMEDIATE")
+                        mx, newly_queued = store.submit_playground_matrix(conn, mx_req, skip_cache=bool(data.get("no_cache")))
+                        conn.execute("COMMIT")
+                        mx["summary"] = pgm.summarize_matrix(mx["cells"])
+                    except store.StoreError as e:
+                        conn.execute("ROLLBACK")
+                        return self._send_json(e.status, {"ok": False, "error": e.message})
+                    finally:
+                        conn.close()
+                if newly_queued > 0:
+                    with app.pg_cond:
+                        app.pg_cond.notify_all()
+                return self._send_json(200 if newly_queued == 0 else 202, {"ok": True, "queued": newly_queued, "matrix": mx})
 
             if path == "/api/v1/playground_pending":
                 key = app.authenticate(self.headers)

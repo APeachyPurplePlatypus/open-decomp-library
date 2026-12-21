@@ -237,6 +237,76 @@ class PlaygroundTests(unittest.TestCase):
         self.assertGreater(job["result"]["a_count"], 0)
         self.assertGreater(job["result"]["b_count"], 0)
 
+    def test_matrix_presets_fanout_equivalence_groups_and_bisection(self):
+        # 1. Every curated matrix preset passes validation & sandbox checks
+        self.assertGreaterEqual(len(playground.MATRIX_PRESETS), 6)
+        for mp in playground.MATRIX_PRESETS:
+            v = playground.validate_matrix_request(mp)
+            self.assertGreaterEqual(len(v["cells"]), 2)
+
+        # 2. Presets endpoint includes matrix_presets
+        st, raw = self._get("/api/v1/playground_presets")
+        self.assertEqual(st, 200)
+        pdoc = json.loads(raw)
+        self.assertGreaterEqual(len(pdoc["matrix_presets"]), 6)
+
+        # 3. Submit a 3-cell VC 2003 flag-bisector matrix, complete via checker API, verify grouping & boundary detection
+        mx_req = {
+            "title": "VC 2003 /Op bisect",
+            "symbol": "blend_fn",
+            "lang": "cpp",
+            "source": "float blend_fn(float a, float b, float c) { float t = a * b; return t + c; }\n",
+            "cells": [
+                {"label": "/O2 default", "toolchain": "x86/msvc-2003", "flags": "/O2 /GS- /Oy"},
+                {"label": "/O2 /GR-", "toolchain": "x86/msvc-2003", "flags": "/O2 /GS- /Oy /GR-"},
+                {"label": "/O2 /Op", "toolchain": "x86/msvc-2003", "flags": "/O2 /Op /GS- /Oy /GR-"},
+            ],
+        }
+        st, sub = self._post("/api/v1/playground_matrix", mx_req)
+        self.assertEqual(st, 202)
+        self.assertEqual(sub["queued"], 3)
+        mid = sub["matrix"]["id"]
+        self.assertTrue(mid.startswith("mx_"))
+
+        # Claim all 3 queued cell jobs and return: cell 0 & cell 1 identical (Group A), cell 2 differs with fstp/fld (Group B)
+        st, pend = self._post("/api/v1/playground_pending", {"toolchains": ["x86/msvc-2003"], "limit": 5, "wait": 0}, key=self.chk_key)
+        self.assertEqual(st, 200)
+        self.assertEqual(len(pend["jobs"]), 3)
+        base_asm = ["fld dword ptr _a$[esp-4]", "fmul dword ptr _b$[esp-4]", "fadd dword ptr _c$[esp-4]", "ret 0"]
+        op_asm = ["fld dword ptr _a$[esp-4]", "fmul dword ptr _b$[esp-4]", "fstp dword ptr _t$[esp-4]", "fld dword ptr _t$[esp-4]", "fadd dword ptr _c$[esp-4]", "ret 0"]
+        for c in sub["matrix"]["cells"]:
+            insns = op_asm if "/Op" in c["flags"] else base_asm
+            st, _ = self._post("/api/v1/playground_result", {
+                "id": c["job_id"],
+                "result": {
+                    "ok": True, "toolchain": "x86/msvc-13.10", "driver": "msvc", "compiler_version": "13.10.3077",
+                    "symbol": "blend_fn", "asm_differs": False,
+                    "a_instructions": insns, "b_instructions": insns,
+                    "a_count": len(insns), "b_count": len(insns), "elapsed_ms": 95, "error": "",
+                },
+            }, key=self.chk_key)
+            self.assertEqual(st, 200)
+
+        st, mraw = self._get(f"/api/v1/playground_matrix/{mid}")
+        self.assertEqual(st, 200)
+        mx = json.loads(mraw)["matrix"]
+        self.assertEqual(mx["status"], "done")
+        sm = mx["summary"]
+        self.assertEqual(sm["unique_outputs"], 2)
+        self.assertEqual(sm["cell_groups"], {"0": "A", "1": "A", "2": "B"})
+        self.assertEqual(len(sm["transitions"]), 1)
+        tr = sm["transitions"][0]
+        self.assertEqual(tr["from_index"], 1)
+        self.assertEqual(tr["to_index"], 2)
+        self.assertGreater(tr["diff_rows"], 0)
+        self.assertIn("x87-fpu-stack", tr["symptoms"])
+
+        # 4. Re-submitting same matrix hits 100% cache immediately (200, queued=0)
+        st, sub2 = self._post("/api/v1/playground_matrix", mx_req)
+        self.assertEqual(st, 200)
+        self.assertEqual(sub2["queued"], 0)
+        self.assertEqual(sub2["matrix"]["status"], "done")
+
 
 if __name__ == "__main__":
     unittest.main()
