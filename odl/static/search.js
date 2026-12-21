@@ -799,7 +799,7 @@
       pills.appendChild(sc);
       if (c.latest_machine_check && c.latest_machine_check.agrees) {
         var mc = document.createElement("span");
-        mc.className = "pill ok";
+        mc.className = "pill cert";
         mc.textContent = "Verified · " + (c.latest_machine_check.kit_version || "compiler");
         pills.appendChild(mc);
       }

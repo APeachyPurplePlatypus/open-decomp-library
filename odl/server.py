@@ -677,7 +677,7 @@ class LibraryApp:
 <footer class="pip-status" aria-label="Archive status">
   <div class="pip-bar">
     <a class="pip-cell" href="/catalog"><span>CLAIMS</span><strong>{c_cnt:04d}</strong></a>
-    <a class="pip-cell good" href="/catalog"><span>VERIFIED</span><strong>{mc_cnt}/{c_cnt}</strong></a>
+    <a class="pip-cell cert" href="/catalog"><span>VERIFIED</span><strong>{mc_cnt}/{c_cnt}</strong></a>
     <a class="pip-cell" href="/roadmaps"><span>ROADMAPS</span><strong>{r_cnt:02d}</strong></a>
     {f'<a class="pip-cell good" href="/facts"><span>SYMBOLS</span><strong>{facts_cnt:,}</strong></a>' if facts_cnt is not None else f'<a class="pip-cell" href="/sections"><span>SECTIONS</span><strong>{s_cnt:02d}</strong></a>'}
     <span class="pip-cell grow"><a href="/feed.xml">ATOM</a> · <a href="/export/bundle.json">SYNC BUNDLE</a> · <a href="/start.md">MCP /mcp</a></span>
@@ -1006,6 +1006,11 @@ class LibraryApp:
         first_title = first_c["title"] if first_c else "No holotapes cataloged yet"
         first_fix = (first_c["fix"] or "Load the record to inspect the clean-room A/B compiler probe.") if first_c else ""
         first_id = first_c["id"] if first_c else "ODL"
+        first_mc = (first_c.get("latest_machine_check") if first_c else None) or {}
+        first_cert_html = ""
+        if first_mc.get("agrees"):
+            fkit = _short_kit(first_mc.get("kit_version"))
+            first_cert_html = f' <span class="pill cert">CERTIFIED{(" // " + ui.esc(fkit)) if fkit else ""}</span>'
         bookcase_html = (
             '<section class="holorack" id="odl-holotape-rack" aria-label="Interactive Holotape Archive Rack">'
             '<div class="holorack-head">'
@@ -1025,7 +1030,7 @@ class LibraryApp:
             '</div>'
             '<div class="tape-deck" aria-live="polite">'
             '<div>'
-            f'<div class="rd-eyebrow" id="odl-rd-eyebrow"><strong>DECK 01 // {ui.esc(first_id)}</strong></div>'
+            f'<div class="rd-eyebrow" id="odl-rd-eyebrow"><strong>DECK 01 // {ui.esc(first_id)}</strong>{first_cert_html}</div>'
             f'<h3 class="rd-title" id="odl-rd-title">{ui.esc(first_title)}</h3>'
             f'<p class="rd-fix" id="odl-rd-fix">{ui.esc(first_fix)}</p>'
             '</div>'
@@ -1139,7 +1144,7 @@ class LibraryApp:
             mc_pill = ""
             if mc:
                 if mc["agrees"]:
-                    mc_pill = f' <span class="pill ok">Verified · {ui.esc(_short_kit(mc["kit_version"]))}</span>'
+                    mc_pill = f' <span class="pill cert">Verified · {ui.esc(_short_kit(mc["kit_version"]))}</span>'
                 else:
                     mc_pill = ' <span class="pill bad">Check failed</span>'
             rows_html.append(
@@ -1210,7 +1215,7 @@ class LibraryApp:
         claim_rows = []
         for c in claims:
             mc = c.get("latest_machine_check")
-            badge = f' <span class="pill ok">Verified</span>' if mc and mc["agrees"] else ""
+            badge = f' <span class="pill cert">Verified</span>' if mc and mc["agrees"] else ""
             claim_rows.append(
                 f"<tr><td class='mono'><a href='/claim/{ui.esc(c['id'])}'>{ui.esc(c['id'])}</a></td>"
                 f"<td><a href='/claim/{ui.esc(c['id'])}'>{ui.esc(c['title'])}</a>{badge}</td>"

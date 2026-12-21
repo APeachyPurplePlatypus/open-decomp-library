@@ -896,6 +896,8 @@ footer.pip-status {
 .pip-cell strong { color: var(--accent-ink); font-variant-numeric: tabular-nums; }
 .pip-cell.good { border-left-color: var(--good); }
 .pip-cell.good strong { color: var(--good); }
+.pip-cell.cert { border-left-color: var(--cert-border); }
+.pip-cell.cert strong { color: var(--cert-ink); }
 .pip-cell.grow { margin-left: auto; border-left-color: var(--line-strong); }
 .pip-cell a { color: var(--accent-ink); }
 .pip-subfoot {
@@ -935,11 +937,11 @@ footer.pip-status {
 .verified-banner {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.6rem;
   padding: 0.7rem 1rem; margin-bottom: 1rem;
-  border: 1px solid var(--good); border-left: 4px solid var(--good);
-  background: color-mix(in oklab, var(--good) var(--tint), var(--panel));
+  border: 1px solid var(--cert-border); border-left: 4px solid var(--cert-border);
+  background: var(--cert-bg);
 }
-.verified-banner .vhead { display: flex; align-items: center; gap: 0.5rem; font-family: var(--font-mono); font-weight: 700; color: var(--good); }
-.verified-banner .vhead::before { content: "[OK]"; font-size: 0.74rem; }
+.verified-banner .vhead { display: flex; align-items: center; gap: 0.5rem; font-family: var(--font-mono); font-weight: 700; color: var(--cert-ink); }
+.verified-banner .vhead::before { content: "[CERT]"; font-size: 0.74rem; }
 
 form.f { display: grid; gap: 0.8rem; }
 form.f .row2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.8rem; }
