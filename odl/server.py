@@ -628,7 +628,7 @@ class LibraryApp:
             return f'<li><a href="{href}"{cur}>{ui.esc(label)}{ct}</a></li>'
 
         nav_html = (
-            nav_a("/", "Archives", "shelves")
+            nav_a("/", "Projects", "shelves")
             + nav_a("/catalog", "Catalog", "catalog", c_cnt)
             + (nav_a(f"/catalog?author={urllib.parse.quote(str(user['login']))}", "My claims", "myclaims") if user else "")
             + nav_a("/search", "Search/Diff", "search")
@@ -709,7 +709,7 @@ class LibraryApp:
   <nav class="views" aria-label="Primary"><ul>{nav_html}</ul></nav>
 </header>
 <main>{notice_html}{body_html}</main>
-<footer class="pip-status" aria-label="Archive status">
+<footer class="pip-status" aria-label="Library status">
   <div class="pip-bar">
     <a class="pip-cell" href="/catalog"><span>CLAIMS</span><strong>{c_cnt:04d}</strong></a>
     <a class="pip-cell cert" href="/catalog"><span>VERIFIED</span><strong>{mc_cnt}/{c_cnt}</strong></a>
@@ -723,7 +723,7 @@ class LibraryApp:
   </div>
 </footer>
 <dialog id="odl-palette" class="palette" aria-label="Quick jump">
-  <div class="phead"><input id="odl-pinput" type="search" placeholder="Jump to archive, compiler section, claim L0001, roadmap..." autocomplete="off"></div>
+  <div class="phead"><input id="odl-pinput" type="search" placeholder="Jump to project, compiler section, claim L0001, roadmap..." autocomplete="off"></div>
   <ul id="odl-plist"></ul>
 </dialog>
 <script src="{ui.esc(self.asset_url('odl.js'))}" defer></script>{hl_scripts}{"".join(f'<script src="{ui.esc(self.asset_url(sc))}" defer></script>' for sc in extra_scripts)}
@@ -948,12 +948,12 @@ class LibraryApp:
         fp_acc_cls = "ok" if fp["access"] == "OPEN" else "warn"
         pip_archives_html = (
             '<div class="term-section-bar">'
-            f'<h2>&gt; ACTIVE DECOMPILATION ARCHIVES [{len(proj_rows):02d}]</h2>'
-            '<span class="sub">HOVER OR USE &uarr;/&darr; TO INSPECT DOSSIER · CLICK TO ENTER</span>'
+            f'<h2>&gt; DECOMPILATION PROJECTS [{len(proj_rows):02d}]</h2>'
+            '<span class="sub">HOVER OR USE &uarr;/&darr; TO INSPECT · CLICK TO OPEN</span>'
             '</div>'
             '<div class="pip-split">'
-            '<div class="term-menu" id="odl-proj-list" role="listbox" aria-label="Decompilation project archives">'
-            '<div class="term-menu-head"><span>ARCHIVE VOLUME</span><span>BUILD / CLAIMS</span></div>'
+            '<div class="term-menu" id="odl-proj-list" role="listbox" aria-label="Decompilation projects">'
+            '<div class="term-menu-head"><span>PROJECT</span><span>BUILD / CLAIMS</span></div>'
             f'{"".join(proj_rows)}'
             '</div>'
             '<section class="pip-dossier" id="odl-proj-dossier" aria-live="polite">'
@@ -978,7 +978,7 @@ class LibraryApp:
             '</div></div>'
             '<div class="pip-dos-foot">'
             '<span class="small muted mono">CLEAN-ROOM INHERITED QUIRKS &amp; RUBRIC</span>'
-            f'<a class="btn primary sm" id="odl-dos-open" href="{ui.esc(fp["href"])}">&gt; Enter Archive</a>'
+            f'<a class="btn primary sm" id="odl-dos-open" href="{ui.esc(fp["href"])}">&gt; Open Project</a>'
             '</div></section></div>'
         )
 
@@ -1018,8 +1018,8 @@ class LibraryApp:
 
         first_c = claims_asc[0] if claims_asc else None
         first_href = f"/claim/{first_c['id']}" if first_c else "/catalog"
-        first_title = first_c["title"] if first_c else "No holotapes cataloged yet"
-        first_fix = (first_c["fix"] or "Load the record to inspect the clean-room A/B compiler probe.") if first_c else ""
+        first_title = first_c["title"] if first_c else "No claims cataloged yet"
+        first_fix = (first_c["fix"] or "Open the claim to inspect the clean-room A/B compiler probe.") if first_c else ""
         first_id = first_c["id"] if first_c else "ODL"
         first_mc = (first_c.get("latest_machine_check") if first_c else None) or {}
         first_cert_html = ""
@@ -1027,12 +1027,12 @@ class LibraryApp:
             fkit = _short_kit(first_mc.get("kit_version"))
             first_cert_html = f' <span class="pill cert">CERTIFIED{(" // " + ui.esc(fkit)) if fkit else ""}</span>'
         bookcase_html = (
-            '<section class="holorack" id="odl-holotape-rack" aria-label="Interactive Holotape Archive Rack">'
+            '<section class="holorack" id="odl-holotape-rack" aria-label="Claims browser">'
             '<div class="holorack-head">'
-            '<div class="holorack-title"><h2>// HOLOTAPE ARCHIVE RACK</h2>'
-            f'<span class="pill" id="odl-stack-count">{len(claims_asc)} tapes</span>'
+            '<div class="holorack-title"><h2>// CLAIMS</h2>'
+            f'<span class="pill" id="odl-stack-count">{len(claims_asc)} claims</span>'
             '<span class="small muted mono">LOCK TAB = COMPILER-VERIFIED · OPEN NOTCH = PENDING</span></div>'
-            '<div class="holorack-filters" role="group" aria-label="Filter holotape cartridges">'
+            '<div class="holorack-filters" role="group" aria-label="Filter claims">'
             f'<button type="button" data-stack-filter="all" aria-pressed="true">All ({len(claims_asc)})</button>'
             '<button type="button" data-stack-filter="x64" aria-pressed="false">x64</button>'
             '<button type="button" data-stack-filter="x86" aria-pressed="false">x86</button>'
@@ -1040,19 +1040,19 @@ class LibraryApp:
             f'<button type="button" data-stack-filter="verified" aria-pressed="false">Verified ({mc_cnt})</button>'
             '</div></div>'
             '<div class="rack-bay">'
-            f'<div class="tape-rail" role="listbox" aria-label="Holotape cartridges">{"".join(tape_btns) or "<div class=muted>No holotapes yet.</div>"}</div>'
+            f'<div class="tape-rail" role="listbox" aria-label="Claims">{"".join(tape_btns) or "<div class=muted>No claims yet.</div>"}</div>'
             '<div class="rack-rail shelf-plank" aria-hidden="true"></div>'
             '</div>'
             '<div class="tape-deck" aria-live="polite">'
             '<div>'
-            f'<div class="rd-eyebrow" id="odl-rd-eyebrow"><strong>DECK 01 // {ui.esc(first_id)}</strong>{first_cert_html}</div>'
+            f'<div class="rd-eyebrow" id="odl-rd-eyebrow"><strong>CLAIM {ui.esc(first_id)}</strong>{first_cert_html}</div>'
             f'<h3 class="rd-title" id="odl-rd-title">{ui.esc(first_title)}</h3>'
             f'<p class="rd-fix" id="odl-rd-fix">{ui.esc(first_fix)}</p>'
             '</div>'
             '<div class="rd-actions">'
-            '<button type="button" class="btn sm" id="odl-rd-prev" aria-label="Previous holotape">&laquo;</button>'
-            '<button type="button" class="btn sm" id="odl-rd-next" aria-label="Next holotape">&raquo;</button>'
-            f'<a class="btn primary sm" id="odl-rd-open" href="{ui.esc(first_href)}">&#9654; Load Record</a>'
+            '<button type="button" class="btn sm" id="odl-rd-prev" aria-label="Previous claim">&laquo;</button>'
+            '<button type="button" class="btn sm" id="odl-rd-next" aria-label="Next claim">&raquo;</button>'
+            f'<a class="btn primary sm" id="odl-rd-open" href="{ui.esc(first_href)}">&#9654; Open Claim</a>'
             '</div></div></section>'
         )
 
@@ -1109,11 +1109,11 @@ class LibraryApp:
         dir_grid = (
             '<div class="term-dir-grid">'
             '<section class="term-menu">'
-            f'<div class="term-menu-head"><span>// COMPILER &amp; ABI MANUALS [{len(tc_rows):02d}]</span><span>VOLUME COUNT</span></div>'
+            f'<div class="term-menu-head"><span>// COMPILERS &amp; ABIS [{len(tc_rows):02d}]</span><span>CLAIMS</span></div>'
             f'{"".join(tc_rows)}'
             '</section>'
             '<section class="term-menu">'
-            f'<div class="term-menu-head"><span>// MIDDLEWARE VOLUMES [{len(mw_rows):02d}]</span><span>VOLUME COUNT</span></div>'
+            f'<div class="term-menu-head"><span>// MIDDLEWARE [{len(mw_rows):02d}]</span><span>CLAIMS</span></div>'
             f'{"".join(mw_rows)}'
             '</section>'
             '</div>'
@@ -1121,8 +1121,8 @@ class LibraryApp:
 
         prompt_bar = (
             '<div class="term-prompt">'
-            '<span class="term-prompt-sig">&gt; ARCHIVE_FILTER:</span>'
-            '<input id="odl-shelf-filter" type="search" placeholder="Filter archives, stacks & manuals live (or press Enter for FTS5 search)..." autocomplete="off">'
+            '<span class="term-prompt-sig">&gt; FILTER:</span>'
+            '<input id="odl-shelf-filter" type="search" placeholder="Filter projects, claims & sections live (or press Enter for FTS5 search)..." autocomplete="off">'
             '<a class="btn sm" href="/search">Diff Analyzer</a>'
             + (f'<a class="btn sm" href="/facts">Symbols ({fn_cnt:,})</a>' if fn_cnt else "")
             + '<a class="btn sm" href="/roadmaps">Roadmaps</a>'
@@ -1130,7 +1130,7 @@ class LibraryApp:
         )
 
         body = prompt_bar + pip_archives_html + bookcase_html + dir_grid
-        return self._page("Archives", body, "shelves", theme, density, user=user)
+        return self._page("Projects", body, "shelves", theme, density, user=user)
 
     def render_catalog(self, query: dict[str, list[str]], theme: str, density: str, *, user: dict[str, Any] | None = None) -> bytes:
         conn = self._conn()
@@ -1192,7 +1192,7 @@ class LibraryApp:
             '<div class="head">'
             f'<div><h1>{ui.esc(h1_txt)}</h1><div class="sub">{ui.esc(sub_txt)} ({len(claims)} shown)</div></div>'
             f'<div class="side">{sec_feed_btn}{new_btn}<div class="seg" role="group" aria-label="View">'
-            '<a href="/">Archives</a><a href="/catalog" aria-current="page">Catalog</a>'
+            '<a href="/">Projects</a><a href="/catalog" aria-current="page">Catalog</a>'
             '</div></div></div>'
         )
         body = (
@@ -1212,7 +1212,7 @@ class LibraryApp:
         try:
             pr = profm.load_profile(profile_id)
         except FileNotFoundError:
-            return 404, self._page("Archive not found", f'<div class="card"><div class="body">Archive {ui.esc(profile_id)} not found.</div></div>', "shelves", theme, density, user=user)
+            return 404, self._page("Project not found", f'<div class="card"><div class="body">Project {ui.esc(profile_id)} not found.</div></div>', "shelves", theme, density, user=user)
 
         conn = self._conn()
         try:
@@ -1226,7 +1226,7 @@ class LibraryApp:
             pr.id,
             f"{pr.default_isa} · {' · '.join(pr.oracles)}",
             clean_name,
-            "ARCHIVE",
+            "PROJECT",
             version_tag=ver_tag,
             compact=True,
         )
@@ -1248,7 +1248,7 @@ class LibraryApp:
         flags_default = (pr.flag_variants or {}).get("default") or "—"
         body = (
             f'<div class="head"><div><h1>{ui.esc(page_h1)}</h1><div class="sub">{ui.esc(pr.subtitle)}</div></div>'
-            f'<div class="side"><a class="pill" href="/">&larr; Archives</a></div></div>'
+            f'<div class="side"><a class="pill" href="/">&larr; Projects</a></div></div>'
             + ui.stat_cards([
                 {"label": "Default ISA", "value": pr.default_isa, "sub": "Local zero-leak diff pack", "tone": "accent"},
                 {"label": "Inherited sections", "value": len(pr.inherits_sections), "sub": "Toolchains & middleware", "tone": "good"},
@@ -2084,7 +2084,7 @@ class LibraryApp:
                 f'<div class="sub">Authenticated as <span class="mono">{ui.esc(user["login"])}</span></div></div></div>'
                 '<div class="card"><div class="body">'
                 '<p>You are signed in and ready to post claims, confirm findings, create roadmaps, or manage API keys.</p>'
-                '<p><a class="btn primary" href="/keys">Manage API keys</a> <a class="btn" href="/new">+ New claim</a> <a class="btn" href="/">Back to archives</a></p>'
+                '<p><a class="btn primary" href="/keys">Manage API keys</a> <a class="btn" href="/new">+ New claim</a> <a class="btn" href="/">Back to projects</a></p>'
                 '</div></div>'
             )
             return self._page("Sign in", body, "login", theme, density, user=user, notice=notice)
@@ -2106,7 +2106,7 @@ class LibraryApp:
                 '<p class="small">GitHub sign-in is not configured on this instance yet. Set <code class="mono">GITHUB_CLIENT_ID</code> and '
                 '<code class="mono">GITHUB_CLIENT_SECRET</code> in the container environment with callback URL:</p>'
                 f'<pre>{ui.esc(cb)}</pre>'
-                '<p class="small muted">Browsing archives, reading claims, and connecting read-only MCP clients still work without signing in.</p>'
+                '<p class="small muted">Browsing projects, reading claims, and connecting read-only MCP clients still work without signing in.</p>'
                 '</div></div>'
             )
 

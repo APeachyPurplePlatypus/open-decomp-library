@@ -87,11 +87,11 @@ class PipBoyTerminalUITests(unittest.TestCase):
                 self.assertEqual(st_s, 200)
                 self.assertIn('id="odl-proj-list"', sh_html)
 
-                # /shelf/f4decomp: strict ISA filter, zero truncated SVG text, zero repetitive "Shelf/Shelves"
+                # /shelf/f4decomp: strict ISA filter, zero truncated SVG text, crisp living technical labels
                 st_f4, _, f4_html = _get(f"{base}/shelf/f4decomp")
                 self.assertEqual(st_f4, 200)
                 self.assertIn("Fallout 4 (v1.10.163)", f4_html)
-                self.assertIn(">ARCHIVE<", f4_html)
+                self.assertIn(">PROJECT<", f4_html)
                 self.assertNotIn("PROJECT SHEL", f4_html)
                 self.assertNotIn("Fallout 4 (1.10.163) She", f4_html)
                 self.assertNotIn("Back to shelves", f4_html)

@@ -148,7 +148,7 @@
     if (!curHits.length) {
       var li = doc.createElement("li");
       li.className = "empty";
-      li.textContent = "No matching volumes, sections, or claims.";
+      li.textContent = "No matching projects, sections, or claims.";
       plist.appendChild(li);
       return;
     }
@@ -256,7 +256,7 @@
       if (rdEye) {
         rdEye.textContent = "";
         var idSpan = doc.createElement("strong");
-        idSpan.textContent = "DECK 01 // " + cid;
+        idSpan.textContent = "CLAIM " + cid;
         rdEye.appendChild(idSpan);
         if (isa) {
           var isaPill = doc.createElement("span");
@@ -278,7 +278,7 @@
         });
       }
       if (rdTitle) rdTitle.textContent = btn.getAttribute("data-title") || cid;
-      if (rdFix) rdFix.textContent = btn.getAttribute("data-fix") || "Click Load Record to inspect the full clean-room A/B compiler probe and verification history.";
+      if (rdFix) rdFix.textContent = btn.getAttribute("data-fix") || "Click Open Claim to inspect the full clean-room A/B compiler probe and verification history.";
       if (rdOpen) rdOpen.setAttribute("href", btn.getAttribute("data-href") || "/catalog");
     }
 
@@ -307,7 +307,7 @@
         tp.setAttribute("data-hidden", ok ? "false" : "true");
         if (ok) shown++;
       });
-      if (countBadge) countBadge.textContent = shown + " tapes";
+      if (countBadge) countBadge.textContent = shown + " claims";
       var vis = visibleTapes();
       if (vis.length && (!activeTape || activeTape.getAttribute("data-hidden") === "true")) {
         selectTape(vis[0], false);
@@ -438,7 +438,7 @@
           if (ok) shown++;
         });
         var cb = doc.getElementById("odl-stack-count");
-        if (cb) cb.textContent = shown + " tapes";
+        if (cb) cb.textContent = shown + " claims";
       }
     });
     shelfFilter.addEventListener("keydown", function (e) {
