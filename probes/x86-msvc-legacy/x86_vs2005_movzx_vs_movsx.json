@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x86-msvc-2005-movzx-vs-movsx",
+  "title": "On MSVC 2005 SP1 (NWN2 / Fallout 3), loading unsigned char widens via movzx while signed char sign-extends via movsx",
+  "sections": ["x86/msvc-2005", "x86/msvc", "mw/aurora", "mw/gamebryo", "mw/dinkumware"],
+  "isa": "x86-msvc",
+  "symptoms": ["extent"],
+  "patterns": ["width-extend"],
+  "fix": "Check unsigned char / uint8_t vs signed char / char field types when movzx and movsx disagree.",
+  "notes": "Clean-room VS2005 SP1 (cl 14.00.50727.762) width-extension contrast.",
+  "probe": {
+    "toolchain": "x86/msvc-2005",
+    "flags": "/O2 /GS- /Oy /GR-",
+    "symbol": "load_byte_vs2005",
+    "source_a": "extern \"C\" __declspec(noinline) int load_byte_vs2005(const unsigned char* p) {\n    return p[3];\n}\n",
+    "source_b": "extern \"C\" __declspec(noinline) int load_byte_vs2005(const signed char* p) {\n    return p[3];\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["^movzx\\s+eax,\\s*BYTE PTR\\s+"],
+      "b_contains": ["^movsx\\s+eax,\\s*BYTE PTR\\s+"],
+      "summary": "unsigned char widens with movzx while signed char sign-extends with movsx under MSVC 2005 SP1."
+    }
+  }
+}

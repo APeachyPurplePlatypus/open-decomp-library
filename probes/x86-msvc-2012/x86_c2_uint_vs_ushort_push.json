@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x86-msvc-17-ushort-local-movzx-before-push",
+  "title": "On MSVC 2012 x86 (c2.dll), narrowing an arithmetic result to an unsigned short local emits movzx before a call, whereas unsigned int omits movzx",
+  "sections": ["x86/msvc-17.00", "x86/msvc", "mw/c2-backend"],
+  "isa": "x86-msvc",
+  "symptoms": ["extent"],
+  "patterns": ["width-extend", "push-arg-order"],
+  "fix": "Keep an intermediate local as `unsigned int` until the call boundary when an unwanted `movzx reg, reg16` appears before `push`.",
+  "notes": "Clean-room probe inspired by c2.dll MdmGetTlsArrayBase width-extension observation in MSVC-2012-Decomp docs/codegen.md.",
+  "probe": {
+    "toolchain": "x86/msvc-17.00",
+    "flags": "/O1 /Oy- /arch:IA32 /GS- /GR-",
+    "symbol": "pick_tag_and_call",
+    "source_a": "extern \"C\" int emit_tag(unsigned int tag);\nextern \"C\" __declspec(noinline) int pick_tag_and_call(unsigned int base, int sel) {\n    unsigned short t = (unsigned short)(base + (sel ? 0xb9f : 0xb9e));\n    return emit_tag(t);\n}\n",
+    "source_b": "extern \"C\" int emit_tag(unsigned int tag);\nextern \"C\" __declspec(noinline) int pick_tag_and_call(unsigned int base, int sel) {\n    unsigned int t = base + (sel ? 0xb9f : 0xb9e);\n    return emit_tag(t);\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["^movzx\\s+"],
+      "b_absent": ["^movzx\\s+"],
+      "summary": "Narrowing the arithmetic result into an unsigned short local forces a movzx zero-extension before push; keeping it in unsigned int pushes directly."
+    }
+  }
+}

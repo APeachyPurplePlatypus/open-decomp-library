@@ -282,6 +282,12 @@ def _cmd_import_facts(args: argparse.Namespace) -> int:
             project_name=args.profile or "f4decomp",
             toolchain=args.toolchain or "x64/msvc-17.00",
         )
+    elif args.format == "c2-csv":
+        res = impm.import_c2_csv(
+            args.input, args.out,
+            project_name=args.profile or "msvc2012-c2",
+            toolchain=args.toolchain or "x86/msvc-17.00",
+        )
     else:
         print(f"unsupported facts format {args.format!r}", file=sys.stderr)
         return 2
@@ -493,7 +499,7 @@ def main(argv: list[str] | None = None) -> int:
     p_kc.add_argument("--checker", action="store_true")
 
     p_imp = sub.add_parser("import-facts", help="Build a read-only facts.sqlite3 from project symbols")
-    p_imp.add_argument("--format", required=True, choices=["spore-names", "spore-repo", "objdiff-report", "units-json", "linker-map", "f4-index"])
+    p_imp.add_argument("--format", required=True, choices=["spore-names", "spore-repo", "objdiff-report", "units-json", "linker-map", "f4-index", "c2-csv"])
     p_imp.add_argument("--input", required=True)
     p_imp.add_argument("--out", required=True)
     p_imp.add_argument("--profile", default="spore")

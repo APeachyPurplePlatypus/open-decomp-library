@@ -243,6 +243,8 @@ def _parse_project_meta(pr: profm.ProjectProfile) -> tuple[str, str, str]:
     mw_labels = {
         "mw/havok": "Havok", "mw/gamebryo": "Gamebryo", "mw/scaleform": "Scaleform",
         "mw/umbra": "Umbra", "mw/renderware": "RenderWare 4", "mw/eastl": "EASTL",
+        "mw/aurora": "Aurora/Electron", "mw/granny2": "Granny 3D", "mw/miles": "Miles",
+        "mw/bink": "Bink", "mw/c2-backend": "MSVC c2.dll",
     }
     mws = [mw_labels[s] for s in pr.inherits_sections if s in mw_labels]
     stack_summary = " · ".join(mws) if mws else f"{pr.default_isa} target"
@@ -930,7 +932,7 @@ class LibraryApp:
         fov = factsm.summary(self.facts_path, unit_limit=1) if self.facts_path else None
         fn_cnt = fov["counts"]["functions"] if fov else 0
 
-        proj_order = ("f4decomp", "fnvdecomp", "f3decomp", "oblivion", "spore")
+        proj_order = ("f4decomp", "fnvdecomp", "f3decomp", "oblivion", "spore", "nwn2-aesir", "nwn1", "msvc2012-c2")
         all_projs = [pid for pid in profm.list_profiles() if pid != "commons"]
         all_projs.sort(key=lambda pid: (proj_order.index(pid) if pid in proj_order else 99, pid))
         loaded_projs = [profm.load_profile(pid) for pid in all_projs]

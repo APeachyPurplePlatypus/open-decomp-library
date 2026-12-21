@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x86-msvc-17-gr-default-fastcall",
+  "title": "On MSVC 2012 x86 (c2.dll), /Gr makes unannotated free functions __fastcall (ecx/edx + ret 4) whereas default /Gd keeps __cdecl (ret 0)",
+  "sections": ["x86/msvc-17.00", "x86/msvc", "mw/c2-backend"],
+  "isa": "x86-msvc",
+  "symptoms": ["calling-conv", "flags"],
+  "patterns": ["return-shape"],
+  "fix": "Pass /Gr (or explicit __fastcall) when unannotated Win32 free functions take args in ecx/edx and clean extra stack args with ret N.",
+  "notes": "Clean-room MSVC 2012 x86 /Gr flag probe (c2.dll compiles with /Gr as its default convention).",
+  "probe": {
+    "toolchain": "x86/msvc-17.00",
+    "flags": "/O1 /Oy- /arch:IA32 /GS- /Gr /GR-",
+    "flags_b": "/O1 /Oy- /arch:IA32 /GS- /GR-",
+    "symbol": "blend_triple",
+    "source_a": "extern \"C\" __declspec(noinline) int blend_triple(int a, int b, int c) {\n    return (a ^ b) + c;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["^ret\\s+4$"],
+      "b_contains": ["^ret\\s+0$"],
+      "summary": "/Gr switches unannotated free functions to __fastcall (args 1-2 in ecx/edx, callee pops 4 bytes); default /Gd emits __cdecl with ret 0."
+    }
+  }
+}

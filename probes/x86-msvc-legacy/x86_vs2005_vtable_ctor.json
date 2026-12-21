@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x86-msvc-2005-vtable-ctor-store",
+  "title": "On MSVC 2005 SP1 (NWN2 / Fallout 3), constructing a polymorphic class stores OFFSET ??_7 vftable into [ecx], absent in non-virtual structs",
+  "sections": ["x86/msvc-2005", "x86/msvc", "mw/aurora", "mw/gamebryo"],
+  "isa": "x86-msvc",
+  "symptoms": ["dead-store"],
+  "patterns": ["vtable-store"],
+  "fix": "Mark base classes polymorphic (virtual method/destructor) when constructors store OFFSET ??_7 into [ecx] and shift data members by +4.",
+  "notes": "Clean-room VS2005 SP1 (cl 14.00.50727.762) vtable constructor store probe.",
+  "probe": {
+    "toolchain": "x86/msvc-2005",
+    "flags": "/O2 /GS- /Oy /GR-",
+    "symbol": "init_obj_vs2005",
+    "source_a": "void* operator new(unsigned int, void* p) { return p; }\nstruct PolyObj {\n    int tag;\n    virtual ~PolyObj();\n    virtual int Kind() const;\n    PolyObj(int t) : tag(t) {}\n};\nPolyObj* init_obj_vs2005(PolyObj* p, int t) {\n    return new (p) PolyObj(t);\n}\n",
+    "source_b": "struct PolyObj {\n    int tag;\n    PolyObj(int t) : tag(t) {}\n};\nPolyObj* init_obj_vs2005(PolyObj* p, int t) {\n    p->tag = t;\n    return p;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["\\?\\?_7PolyObj"],
+      "b_absent": ["\\?\\?_7PolyObj"],
+      "summary": "Polymorphic placement construction writes OFFSET ??_7PolyObj@@6B@ to offset 0; plain struct writes only the tag field."
+    }
+  }
+}

@@ -210,6 +210,30 @@ class PipelineImportersTests(unittest.TestCase):
             self.assertEqual(doc["claims"][0]["provenance"]["applied_counts"]["matched"], 1)
             self.assertEqual(doc["claims"][0]["provenance"]["applied_counts"]["partial"], 1)
 
+    def test_import_c2_csv_and_new_project_profiles(self):
+        from odl import profiles
+        for pid in ("msvc2012-c2", "nwn2-aesir", "nwn1"):
+            pr = profiles.load_profile(pid)
+            self.assertEqual(pr.id, pid)
+            self.assertEqual(pr.default_isa, "x86-msvc")
+
+        with tempfile.TemporaryDirectory() as td:
+            csv_p = pathlib.Path(td) / "functions.csv"
+            csv_p.write_text(
+                "va,size,cold,trained,object,older,names\n"
+                "10042540,131,,y,misc.obj,2005 2008,?PosOfHighBit@@YIH_K@Z\n"
+                "10042670,51,,n,btopt.obj,,?bitMasks@@YI_KHH@Z\n",
+                encoding="utf-8",
+            )
+            out_db = pathlib.Path(td) / "msvc2012-c2.sqlite3"
+            res = importers.import_c2_csv(csv_p, out_db)
+            self.assertEqual(res["functions"], 2)
+            self.assertEqual(res["units"], 2)
+            hits = facts.search_facts(out_db, "PosOfHighBit", limit=5)
+            self.assertEqual(len(hits), 1)
+            self.assertEqual(hits[0]["ref"], "0x10042540")
+            self.assertEqual(hits[0]["project"], "msvc2012-c2")
+
 
 if __name__ == "__main__":
     unittest.main()

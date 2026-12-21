@@ -1,0 +1,27 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x86-msvc-2005-signed-vs-unsigned-div",
+  "title": "On MSVC 2005 SP1 (NWN2 / Fallout 3), signed x / 4 emits cdq + and + add + sar while unsigned x / 4 emits shr",
+  "sections": ["x86/msvc-2005", "x86/msvc", "mw/aurora", "mw/gamebryo"],
+  "isa": "x86-msvc",
+  "symptoms": ["extent"],
+  "patterns": ["width-extend"],
+  "fix": "Check signed vs unsigned integer types when power-of-two division emits cdq/and/add/sar vs a single shr.",
+  "notes": "Clean-room VS2005 SP1 (cl 14.00.50727.762) probe applicable to Project Aesir (NWN2) and Fallout 3.",
+  "probe": {
+    "toolchain": "x86/msvc-2005",
+    "flags": "/O2 /GS- /Oy /GR-",
+    "symbol": "div4_vs2005",
+    "source_a": "extern \"C\" __declspec(noinline) int div4_vs2005(int x) {\n    return x / 4;\n}\n",
+    "source_b": "extern \"C\" __declspec(noinline) unsigned int div4_vs2005(unsigned int x) {\n    return x / 4;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["^cdq$", "^sar\\s+eax,\\s*2$"],
+      "b_contains": ["^shr\\s+eax,\\s*2$"],
+      "b_absent": ["^cdq$"],
+      "summary": "Signed power-of-two division adds the negative rounding bias via cdq/and/add/sar; unsigned division emits a single shr."
+    }
+  }
+}

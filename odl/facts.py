@@ -96,6 +96,9 @@ _PROJECT_TITLES = {
     "fnvdecomp": "Fallout: New Vegas",
     "f4decomp": "Fallout 4",
     "oblivion": "Oblivion",
+    "nwn2-aesir": "Neverwinter Nights 2",
+    "nwn1": "Neverwinter Nights 1",
+    "msvc2012-c2": "MSVC 2012 c2.dll",
 }
 
 
@@ -115,7 +118,7 @@ def list_facts_dbs(path: str | pathlib.Path | None) -> list[dict[str, Any]]:
         if alt.is_dir():
             files = sorted(fp for fp in alt.glob("*.sqlite3") if fp.is_file() and not fp.name.endswith(".new"))
     out: list[dict[str, Any]] = []
-    order = ("spore", "f3decomp", "fnvdecomp", "f4decomp", "oblivion")
+    order = ("spore", "f3decomp", "fnvdecomp", "f4decomp", "oblivion", "nwn2-aesir", "nwn1", "msvc2012-c2")
     for fp in files:
         conn = open_readonly(fp)
         if conn is None:

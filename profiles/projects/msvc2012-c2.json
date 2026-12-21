@@ -1,0 +1,42 @@
+{
+  "id": "msvc2012-c2",
+  "title": "MSVC 2012 Backend (c2.dll 17.00.61030) Shelf",
+  "subtitle": "The Open Decompilation Library — Visual C++ 2012 x64 Compiler Backend (c2.dll) x86 Profile",
+  "mode": "project",
+  "public_read": true,
+  "default_isa": "x86-msvc",
+  "isa_packs": ["x86-msvc"],
+  "inherits_sections": ["x86/msvc-17.00", "x86/msvc", "mw/c2-backend", "mw/dinkumware"],
+  "oracles": ["byte-match", "c2force-layout", "asm-contrast"],
+  "upstream_repo": "NoahBPeterson/MSVC-2012-Decomp",
+  "sections": [
+    {"slug": "x86/msvc", "kind": "toolchain", "title": "Win32 x86 MSVC", "arch": "x86", "compiler": "msvc", "isa_pack": "x86-msvc"},
+    {"slug": "x86/msvc-17.00", "kind": "toolchain", "title": "MSVC 2012 x86 (cl 17.00.61030)", "arch": "x86", "compiler": "msvc", "version": "17.00.61030", "isa_pack": "x86-msvc", "parent_slug": "x86/msvc"},
+    {"slug": "mw/c2-backend", "kind": "middleware", "title": "Visual C++ Backend (c2.dll Passes & Coloring)", "arch": "x86", "compiler": "msvc", "isa_pack": "x86-msvc"},
+    {"slug": "mw/dinkumware", "kind": "middleware", "title": "Dinkumware C++ STL (MSVC)", "arch": "x86", "compiler": "msvc", "isa_pack": "x86-msvc"},
+    {"slug": "proj/msvc2012-c2", "kind": "project", "title": "MSVC 2012 c2.dll (17.00.61030)", "arch": "x86", "compiler": "msvc", "version": "17.00.61030", "isa_pack": "x86-msvc", "parent_slug": "x86/msvc-17.00"}
+  ],
+  "flag_variants": {
+    "default": "/O1 /Oy- /arch:IA32 /GS- /Gr /GR-",
+    "accepted": [
+      "/O1 /Oy- /arch:IA32 /GS- /Gr /GR-",
+      "/O2 /Oy- /arch:IA32 /GS- /Gr /GR-",
+      "/O1 /Oy- /arch:IA32 /GS- /Gr /GR- /GL"
+    ],
+    "unit_toolchains": {
+      "game": "x86/msvc-17.00"
+    }
+  },
+  "policy": {
+    "forbidden_note": "Never post Microsoft binaries, headers, or disassembly listings. Clean-room C++ only; symbol addresses come from Microsoft's published c2.dll PDB (data/functions.csv)."
+  },
+  "rubric": {
+    "version": "msvc2012-c2-v1",
+    "summary": "Clean-room verification rubric for NoahBPeterson/MSVC-2012-Decomp (c2.dll 17.00.61030).",
+    "checks": [
+      {"id": "C2-1", "severity": "blocker", "title": "Exact or c2force-proven match", "rule": "Matches c2.dll 17.00.61030 byte-exact under MSVC 2012 x86 (/O1 default or /O2 for PGO-hot functions), or proves PGO block order via c2force."},
+      {"id": "C2-2", "severity": "blocker", "title": "Free-function __fastcall & MS PDB symbol", "rule": "Preserve __fastcall default convention (/Gr) and exact Microsoft PDB symbol decoration."},
+      {"id": "C2-3", "severity": "blocker", "title": "Zero proprietary material", "rule": "No Microsoft binaries, SDK headers, or disassembly dumps in claims or probes."}
+    ]
+  }
+}

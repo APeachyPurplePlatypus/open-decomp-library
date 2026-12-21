@@ -1,0 +1,27 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x86-msvc-17-o1-vs-o2-small-const",
+  "title": "On MSVC 2012 x86 (c2.dll), /O1 loads small constant arguments via push imm / pop ecx while /O2 emits mov ecx, imm",
+  "sections": ["x86/msvc-17.00", "x86/msvc", "mw/c2-backend"],
+  "isa": "x86-msvc",
+  "symptoms": ["flags", "constant-load"],
+  "patterns": ["imm-diff"],
+  "fix": "Switch between /O1 (size-optimized, default in c2.dll) and /O2 (speed-optimized, PGO-hot functions) when push imm / pop reg differs from mov reg, imm.",
+  "notes": "Clean-room MSVC 2012 x86 /O1 vs /O2 codegen contrast (documented in MSVC-2012-Decomp docs/codegen.md).",
+  "probe": {
+    "toolchain": "x86/msvc-17.00",
+    "flags": "/O1 /Oy- /arch:IA32 /GS- /GR-",
+    "flags_b": "/O2 /Oy- /arch:IA32 /GS- /GR-",
+    "symbol": "pick_code",
+    "source_a": "extern \"C\" int __fastcall sink_val(int x);\nextern \"C\" __declspec(noinline) int __fastcall pick_code(int flag) {\n    if (flag > 0) {\n        sink_val(9);\n        return -1;\n    }\n    return sink_val(3);\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["^push\\s+9$", "^pop\\s+ecx$", "^push\\s+3$"],
+      "b_contains": ["^mov\\s+ecx,\\s*9$", "^mov\\s+ecx,\\s*3$"],
+      "b_absent": ["^push\\s+9$", "^push\\s+3$"],
+      "summary": "/O1 shrinks small constant loads to 3-byte push imm / pop ecx; /O2 emits 5-byte mov ecx, imm."
+    }
+  }
+}

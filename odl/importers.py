@@ -1062,3 +1062,86 @@ def import_f4_index(
         globals_=globals_out,
     )
 
+
+def import_c2_csv(
+    csv_path: str | pathlib.Path,
+    dest_facts_db: str | pathlib.Path,
+    *,
+    project_name: str = "msvc2012-c2",
+    toolchain: str = "x86/msvc-17.00",
+    credit: str = "",
+) -> dict[str, Any]:
+    """Import clean-room MS-PDB function CSV from NoahBPeterson/MSVC-2012-Decomp (`data/functions.csv`).
+
+    Columns: `va,size,cold,trained,object,older,names` (symbol names, addresses, sizes, and .obj unit only).
+    """
+    import csv
+
+    p = pathlib.Path(csv_path)
+    fns_out: list[dict[str, Any]] = []
+    seen_addrs: set[int] = set()
+    unit_counts: dict[str, int] = {}
+
+    with p.open("r", encoding="utf-8", errors="replace", newline="") as fh:
+        reader = csv.DictReader(fh)
+        for row in reader:
+            va_s = (row.get("va") or "").strip()
+            if not va_s:
+                continue
+            try:
+                ai = int(va_s, 16)
+            except ValueError:
+                continue
+            if ai in seen_addrs:
+                continue
+            seen_addrs.add(ai)
+            tref = f"0x{ai:08x}"
+            try:
+                sz = max(0, int((row.get("size") or "0").strip()))
+            except ValueError:
+                sz = 0
+            raw_names = [x.strip() for x in (row.get("names") or "").split("|") if x.strip()]
+            dec = raw_names[0] if raw_names else ""
+            clean_name, cls = _msvc_clean_name(dec) if dec else (f"FUN_{ai:x}", "")
+            obj = (row.get("object") or "").strip() or "c2.dll"
+            trained = (row.get("trained") or "").strip().lower() == "y"
+            unit_counts[obj] = unit_counts.get(obj, 0) + 1
+            fns_out.append({
+                "target_ref": tref,
+                "address": tref,
+                "size": sz,
+                "name": clean_name,
+                "decorated": dec,
+                "unit": obj,
+                "module": "c2.dll",
+                "toolchain": toolchain,
+                "class_name": cls,
+                "tier": "high" if dec else "medium",
+                "source": "MSVC-2012-Decomp/data/functions.csv" + (" (PGO)" if trained else ""),
+                "cite": f"// @ {tref} (MS PDB c2.dll 17.00.61030)",
+            })
+
+    units_out = [
+        {
+            "unit": u,
+            "module": "c2.dll",
+            "source_file": "",
+            "toolchain": toolchain,
+            "flags": ["/O1", "/Oy-", "/arch:IA32", "/Gr", "/GS-"],
+            "defines": [],
+            "function_count": cnt,
+        }
+        for u, cnt in sorted(unit_counts.items())
+    ]
+
+    return factsm.build_facts_db(
+        dest_facts_db,
+        meta={
+            "source": "NoahBPeterson/MSVC-2012-Decomp data/functions.csv",
+            "credit": credit or "NoahBPeterson/MSVC-2012-Decomp (Microsoft published c2.dll 17.00.61030 PDB symbols only)",
+            "profile": project_name,
+        },
+        functions=fns_out,
+        units=units_out,
+    )
+

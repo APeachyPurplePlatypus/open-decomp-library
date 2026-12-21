@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x86-msvc-2005-switch-jtable",
+  "title": "On MSVC 2005 SP1 (NWN2 / Fallout 3), a dense 6-case switch emits an indirect jump table while sparse cases emit a compare-branch tree",
+  "sections": ["x86/msvc-2005", "x86/msvc", "mw/aurora", "mw/gamebryo"],
+  "isa": "x86-msvc",
+  "symptoms": ["branch-layout"],
+  "patterns": ["compare-form"],
+  "fix": "Use a switch statement with contiguous case labels when an indexed indirect `jmp DWORD PTR [reg*4]` jump table appears instead of nested cmp/je branches.",
+  "notes": "Clean-room VS2005 SP1 (cl 14.00.50727.762) dense vs sparse switch jump-table contrast.",
+  "probe": {
+    "toolchain": "x86/msvc-2005",
+    "flags": "/O2 /GS- /Oy /GR-",
+    "symbol": "dispatch_vs2005",
+    "source_a": "extern \"C\" int act(int k);\nextern \"C\" __declspec(noinline) int dispatch_vs2005(int op) {\n    switch (op) {\n        case 0: return act(11);\n        case 1: return act(23);\n        case 2: return act(37);\n        case 3: return act(41);\n        case 4: return act(53);\n        case 5: return act(67);\n        default: return -1;\n    }\n}\n",
+    "source_b": "extern \"C\" int act(int k);\nextern \"C\" __declspec(noinline) int dispatch_vs2005(int op) {\n    switch (op) {\n        case 10: return act(11);\n        case 200: return act(23);\n        case 3000: return act(37);\n        case 40000: return act(41);\n        case 500000: return act(53);\n        case 6000000: return act(67);\n        default: return -1;\n    }\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["^jmp\\s+DWORD PTR\\s+.*\\*4\\]"],
+      "b_absent": ["^jmp\\s+DWORD PTR\\s+.*\\*4\\]"],
+      "summary": "Dense 0..5 switch labels compile to an indexed indirect jump table; sparse labels compile to cmp/je/jg branches."
+    }
+  }
+}

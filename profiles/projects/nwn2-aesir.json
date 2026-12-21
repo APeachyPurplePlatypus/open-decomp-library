@@ -1,0 +1,49 @@
+{
+  "id": "nwn2-aesir",
+  "title": "Neverwinter Nights 2 (GoG 1.23) Shelf",
+  "subtitle": "The Open Decompilation Library — Project Aesir Multi-Toolchain x86 Profile",
+  "mode": "project",
+  "public_read": true,
+  "default_isa": "x86-msvc",
+  "isa_packs": ["x86-msvc"],
+  "inherits_sections": ["x86/msvc-2005", "x86/msvc-2003", "x86/msvc", "mw/aurora", "mw/granny2", "mw/miles", "mw/bink", "mw/dinkumware"],
+  "oracles": ["byte-match", "asm-contrast"],
+  "upstream_repo": "https://nwn2.dnd35tools.top/",
+  "sections": [
+    {"slug": "x86/msvc", "kind": "toolchain", "title": "Win32 x86 MSVC", "arch": "x86", "compiler": "msvc", "isa_pack": "x86-msvc"},
+    {"slug": "x86/msvc-2005", "kind": "toolchain", "title": "MSVC 2005 SP1 x86 (vc8_sp1 · 14.00.50727.762)", "arch": "x86", "compiler": "msvc", "version": "14.00.50727.762", "isa_pack": "x86-msvc", "parent_slug": "x86/msvc"},
+    {"slug": "x86/msvc-2003", "kind": "toolchain", "title": "MSVC .NET 2003 x86 (vc71 · 13.10.3077)", "arch": "x86", "compiler": "msvc", "version": "13.10.3077", "isa_pack": "x86-msvc", "parent_slug": "x86/msvc"},
+    {"slug": "mw/aurora", "kind": "middleware", "title": "BioWare Aurora / Obsidian Electron Engine", "arch": "x86", "compiler": "msvc", "isa_pack": "x86-msvc"},
+    {"slug": "mw/granny2", "kind": "middleware", "title": "RAD Granny 3D (granny2.dll)", "arch": "x86", "compiler": "msvc", "isa_pack": "x86-msvc"},
+    {"slug": "mw/miles", "kind": "middleware", "title": "RAD Miles Sound System (mss32.dll)", "arch": "x86", "compiler": "msvc", "isa_pack": "x86-msvc"},
+    {"slug": "mw/bink", "kind": "middleware", "title": "RAD Bink Video (binkw32.dll)", "arch": "x86", "compiler": "msvc", "isa_pack": "x86-msvc"},
+    {"slug": "mw/dinkumware", "kind": "middleware", "title": "Dinkumware VC8 STL", "arch": "x86", "compiler": "msvc", "isa_pack": "x86-msvc"},
+    {"slug": "proj/nwn2-aesir", "kind": "project", "title": "Neverwinter Nights 2 Complete (GoG 1.23)", "arch": "x86", "compiler": "msvc", "version": "14.00.50727.762", "isa_pack": "x86-msvc", "parent_slug": "x86/msvc-2005"}
+  ],
+  "flag_variants": {
+    "default": "/O2 /Ob2 /Oi /Ot /Oy /GS- /MD /EHsc /GR",
+    "accepted": [
+      "/O2 /Ob2 /Oi /Ot /Oy /GS- /MD /EHsc /GR",
+      "/O2 /Ob2 /Oi /Ot /Oy- /GS- /MD /EHsc /GR",
+      "/O2 /Ob2 /Oi /Ot /Oy /GS- /MD /GR"
+    ],
+    "unit_toolchains": {
+      "granny2": "x86/msvc-2003",
+      "miles": "x86/msvc-2003",
+      "bink": "x86/msvc-2003",
+      "game": "x86/msvc-2005"
+    }
+  },
+  "policy": {
+    "forbidden_note": "Never post retail NWN2 GoG 1.23 bytes, disassembly listings, or uncompleted private source code. BYOB local verification only; Project Aesir Q1–Q14 standards apply."
+  },
+  "rubric": {
+    "version": "aesir-Q1-Q14",
+    "summary": "Quality & clean-room verification rubric aligned with Project Aesir (kylechoidev · Neverwinter Nights 2 GoG 1.23).",
+    "checks": [
+      {"id": "A1", "severity": "blocker", "title": "Zero differing bytes (BYOB)", "rule": "Matches the pinned local GoG 1.23 binary byte-for-byte after COFF relocation resolution under vc8_sp1 (14.00.50727.762) or the unit's pinned toolchain."},
+      {"id": "A2", "severity": "blocker", "title": "No steering devices (Q1–Q14)", "rule": "Zero compiler steering hacks, dead volatiles, or stubbed bodies; resolve register ties with canonical decl order, typed handles, and direct RAII."},
+      {"id": "A3", "severity": "blocker", "title": "Private-until-complete clean room", "rule": "Share only clean-room compiler quirks, synthetic A/B probes, and public metadata — never game bytes or uncompleted source."}
+    ]
+  }
+}

@@ -27,7 +27,12 @@
     {"slug": "mw/eastl", "kind": "middleware", "title": "EASTL (EA Standard Template Library)", "arch": "any", "compiler": "", "isa_pack": "base"},
     {"slug": "mw/renderware", "kind": "middleware", "title": "RenderWare Graphics / Audio", "arch": "any", "compiler": "", "isa_pack": "base"},
     {"slug": "mw/dinkumware", "kind": "middleware", "title": "Dinkumware C++ STL (MSVC)", "arch": "any", "compiler": "msvc", "isa_pack": "base"},
-    {"slug": "mw/scaleform", "kind": "middleware", "title": "Scaleform GFx", "arch": "any", "compiler": "", "isa_pack": "base"}
+    {"slug": "mw/scaleform", "kind": "middleware", "title": "Scaleform GFx", "arch": "any", "compiler": "", "isa_pack": "base"},
+    {"slug": "mw/aurora", "kind": "middleware", "title": "BioWare Aurora / Obsidian Electron Engine", "arch": "x86", "compiler": "msvc", "isa_pack": "x86-msvc"},
+    {"slug": "mw/granny2", "kind": "middleware", "title": "RAD Granny 3D (granny2.dll)", "arch": "x86", "compiler": "msvc", "isa_pack": "x86-msvc"},
+    {"slug": "mw/miles", "kind": "middleware", "title": "RAD Miles Sound System (mss32.dll)", "arch": "x86", "compiler": "msvc", "isa_pack": "x86-msvc"},
+    {"slug": "mw/bink", "kind": "middleware", "title": "RAD Bink Video (binkw32.dll)", "arch": "x86", "compiler": "msvc", "isa_pack": "x86-msvc"},
+    {"slug": "mw/c2-backend", "kind": "middleware", "title": "Visual C++ Backend (c2.dll Passes & Coloring)", "arch": "x86", "compiler": "msvc", "isa_pack": "x86-msvc"}
   ],
   "policy": {
     "forbidden_note": "Never post copyrighted binary bytes, disassembly listings, API keys/tokens, or proprietary third-party code. Synthetic probes must be minimal clean-room C/C++."

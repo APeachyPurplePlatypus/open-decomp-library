@@ -1,0 +1,43 @@
+{
+  "id": "nwn1",
+  "title": "Neverwinter Nights 1 (Aurora x86) Shelf",
+  "subtitle": "The Open Decompilation Library — BioWare Aurora Engine x86 Profile",
+  "mode": "project",
+  "public_read": true,
+  "default_isa": "x86-msvc",
+  "isa_packs": ["x86-msvc"],
+  "inherits_sections": ["x86/msvc-2003", "x86/msvc", "mw/aurora", "mw/miles", "mw/bink", "mw/dinkumware"],
+  "oracles": ["byte-match", "asm-contrast"],
+  "upstream_repo": "kylechoidev (Aurora / NWN1 lineage)",
+  "sections": [
+    {"slug": "x86/msvc", "kind": "toolchain", "title": "Win32 x86 MSVC", "arch": "x86", "compiler": "msvc", "isa_pack": "x86-msvc"},
+    {"slug": "x86/msvc-2003", "kind": "toolchain", "title": "MSVC .NET 2003 x86 (cl 13.10.3077)", "arch": "x86", "compiler": "msvc", "version": "13.10.3077", "isa_pack": "x86-msvc", "parent_slug": "x86/msvc"},
+    {"slug": "mw/aurora", "kind": "middleware", "title": "BioWare Aurora Engine", "arch": "x86", "compiler": "msvc", "isa_pack": "x86-msvc"},
+    {"slug": "mw/miles", "kind": "middleware", "title": "RAD Miles Sound System (mss32.dll)", "arch": "x86", "compiler": "msvc", "isa_pack": "x86-msvc"},
+    {"slug": "mw/bink", "kind": "middleware", "title": "RAD Bink Video (binkw32.dll)", "arch": "x86", "compiler": "msvc", "isa_pack": "x86-msvc"},
+    {"slug": "mw/dinkumware", "kind": "middleware", "title": "Dinkumware C++ STL (MSVC)", "arch": "x86", "compiler": "msvc", "isa_pack": "x86-msvc"},
+    {"slug": "proj/nwn1", "kind": "project", "title": "Neverwinter Nights 1 (Win32 Aurora)", "arch": "x86", "compiler": "msvc", "isa_pack": "x86-msvc", "parent_slug": "x86/msvc-2003"}
+  ],
+  "flag_variants": {
+    "default": "/O2 /Ob2 /Oi /Ot /GS- /MD /GR",
+    "accepted": [
+      "/O2 /Ob2 /Oi /Ot /GS- /MD /GR",
+      "/O2 /Ob2 /Oi /Ot /Oy- /GS- /MD /GR",
+      "/O2 /Ob2 /Oi /Ot /GS- /MD /EHsc /GR"
+    ],
+    "unit_toolchains": {
+      "game": "x86/msvc-2003"
+    }
+  },
+  "policy": {
+    "forbidden_note": "Never post retail Neverwinter Nights 1 binary bytes, disassembly listings, or proprietary game data. Share clean-room Aurora / Win32 MSVC quirks and synthetic probes only."
+  },
+  "rubric": {
+    "version": "nwn1-aurora-v1",
+    "summary": "Clean-room verification rubric for Neverwinter Nights 1 (BioWare Aurora Engine Win32 x86).",
+    "checks": [
+      {"id": "N1-1", "severity": "blocker", "title": "Clean-room Aurora idioms", "rule": "Preserve CExoString / CExoArrayList / CNWSObject idioms and exact x86 calling conventions (__thiscall/__cdecl/__stdcall)."},
+      {"id": "N1-2", "severity": "blocker", "title": "Zero retail dumps", "rule": "No game binary bytes, disassembly listings, or proprietary assets in claims or probes."}
+    ]
+  }
+}
