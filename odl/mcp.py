@@ -74,6 +74,14 @@ TOOL_DOCS: dict[str, tuple[str, dict[str, Any]]] = {
     "pending_checks": ("List measured synthetic probes awaiting compiler machine verification.", {
         "type": "object", "properties": {"toolchain": {"type": "string"}, "limit": {"type": "integer"}},
     }),
+    "list_workers": ("List live air-gapped compiler verification farm nodes, registered toolchains, and recent checks.", GENERIC),
+    "list_c2_passes": ("Map verified MSVC x86/x64 claims to Visual C++ 2012 backend (c2.dll 17.00.61030) compiler passes, .obj units, and MS-PDB anchor entry points.", {
+        "type": "object",
+        "properties": {
+            "claim_id": {"type": "string", "description": "Optional claim ID (e.g. L0001) to inspect its matching c2.dll backend passes"},
+            "pass_id": {"type": "string", "description": "Optional pass slug (e.g. regalloc-ncolor, eh-unwind, question-cmov)"},
+        },
+    }),
 }
 
 

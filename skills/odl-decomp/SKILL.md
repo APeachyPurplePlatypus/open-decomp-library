@@ -28,6 +28,7 @@ Before editing a target function, call `brief(target, project=...)` (or read `ht
 2. **Covering roadmaps** (`Suggested.h` headers and sibling matched targets).
 3. **Prior `tried` dead-end notes** so you never repeat an approach that already failed.
 4. **Top compiler-verified claims** applicable to the target's toolchain and middleware.
+5. **MSVC backend pass insight (for MSVC targets):** call `list_c2_passes(claim_id=...)` or browse `https://odl.hashemlabs.com/c2-passes` to jump from an MSVC quirk straight to the responsible `c2.dll 17.00.61030` pass, `.obj` unit, and MS-PDB entry point.
 
 ### Mounted Symbol Projects & ISA Packs
 

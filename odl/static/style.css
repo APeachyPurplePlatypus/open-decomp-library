@@ -1028,6 +1028,41 @@ pre code { background: none; padding: 0; border: 0; font-size: inherit; color: i
 .prov-grid .pk { font-family: var(--font-mono); font-size: 0.69rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--ink-3); }
 .prov-grid .pv { font-size: 0.82rem; color: var(--ink); word-break: break-word; }
 
+/* ------------------------------------------------------------------ c2.dll Compiler-Pass Cross-Links */
+.c2-pass-list { display: grid; gap: 0.9rem; margin-top: 0.85rem; }
+.c2-pass { scroll-margin-top: 4.5rem; }
+.c2-pass .body { display: grid; gap: 0.65rem; }
+.c2-insight header { border-bottom-color: color-mix(in oklab, var(--accent) 45%, var(--line)); }
+.c2-hit-list { display: grid; gap: 0.75rem; margin-bottom: 0.5rem; }
+.c2-hit {
+  border: 1px solid var(--line-strong); border-left: 3px solid var(--accent);
+  background: var(--panel-2); padding: 0.7rem 0.85rem; display: grid; gap: 0.45rem;
+}
+.c2-hit-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.45rem; }
+.c2-hit-tags { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.3rem; }
+.c2-meta-row { display: grid; gap: 0.3rem; }
+.c2-k {
+  font-family: var(--font-mono); font-size: 0.68rem; text-transform: uppercase;
+  letter-spacing: 0.06em; color: var(--ink-3);
+}
+.c2-syms { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+.c2-sym {
+  display: inline-flex; align-items: center; gap: 0.4rem;
+  border: 1px solid var(--line-strong); background: var(--page); color: var(--ink);
+  padding: 0.22rem 0.55rem; font-size: 0.75rem; text-decoration: none;
+}
+.c2-sym:hover { border-color: var(--accent); color: var(--accent-ink); text-decoration: none; }
+.c2-va { font-family: var(--font-mono); font-size: 0.69rem; color: var(--ink-3); }
+.c2-claims { display: grid; gap: 0.32rem; }
+.c2-claim {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.45rem;
+  border: 1px solid var(--line); background: var(--panel-2); padding: 0.4rem 0.65rem;
+  color: var(--ink); font-size: 0.8rem; text-decoration: none;
+}
+.c2-claim:hover { border-color: var(--accent); background: color-mix(in oklab, var(--accent) var(--tint), var(--panel-2)); text-decoration: none; }
+.c2-claim-title { flex: 1 1 16rem; min-width: 0; }
+.c2-claim-meta { display: inline-flex; align-items: center; gap: 0.3rem; }
+
 @media (prefers-reduced-motion: reduce) {
   body::after { display: none; }
   *, *::before, *::after { transition-duration: 1ms !important; }
