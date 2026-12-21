@@ -2,33 +2,26 @@
   "schema": "odl.probe.v1",
   "mode": "synthetic",
   "id": "ppc-gcc-char-sign-ext",
-  "title": "On PowerPC32 GCC, signed char widens via extsb whereas unsigned char masks via clrlwi/rlwinm",
-  "sections": [
-    "ppc/gcc"
-  ],
+  "title": "On PowerPC32 GCC, loading from signed char* appends extsb after lbz whereas unsigned char* emits bare lbz",
+  "sections": ["ppc/gcc"],
   "isa": "ppc-mwcc",
-  "symptoms": [
-    "extent"
-  ],
+  "symptoms": ["extent"],
   "patterns": [],
-  "fix": "Use signed char vs unsigned char to match extsb vs clrlwi/rlwinm on PowerPC GCC.",
-  "notes": "Clean-room PowerPC32 GCC byte widening probe.",
+  "fix": "Match signed char* vs unsigned char* pointer types when PowerPC GCC appends extsb after lbz.",
+  "notes": "Clean-room PowerPC32 GCC byte-load signedness contrast (PowerPC lbz always zero-extends, so signed char* requires extsb).",
   "probe": {
     "toolchain": "ppc/gcc",
     "flags": "-O2",
     "symbol": "widen_ppc",
-    "source_a": "int widen_ppc(signed char x) {\n    return (int)x;\n}\n",
-    "source_b": "int widen_ppc(unsigned char x) {\n    return (int)x;\n}\n",
+    "source_a": "int widen_ppc(const signed char* p) {\n    return (int)p[0];\n}\n",
+    "source_b": "int widen_ppc(const unsigned char* p) {\n    return (int)p[0];\n}\n",
     "oracle": "asm-contrast",
     "expect": {
       "asm_differs": true,
-      "a_contains": [
-        "\\bextsb\\b"
-      ],
-      "b_contains": [
-        "\\b(?:rlwinm|clrlwi)\\b"
-      ],
-      "summary": "signed char emits extsb; unsigned char emits rlwinm/clrlwi."
+      "a_contains": ["\\bextsb\\b"],
+      "b_contains": ["\\blbz\\b"],
+      "b_absent": ["\\bextsb\\b"],
+      "summary": "signed char* emits lbz + extsb; unsigned char* emits bare lbz on PowerPC32 GCC."
     }
   }
 }

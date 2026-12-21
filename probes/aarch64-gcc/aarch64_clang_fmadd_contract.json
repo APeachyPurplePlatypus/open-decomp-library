@@ -1,35 +1,27 @@
 {
   "schema": "odl.probe.v1",
   "mode": "synthetic",
-  "id": "aarch64-clang-fmadd-contract",
-  "title": "On AArch64 Clang/LLVM (Switch / ARM64), -ffp-contract=fast fuses a*b+c into fmadd whereas -ffp-contract=off emits fmul + fadd",
-  "sections": [
-    "aarch64/clang"
-  ],
+  "id": "aarch64-clang-tail-call-b-vs-bl",
+  "title": "On AArch64 Clang/LLVM (Switch / ARM64), a direct forwarding return lowers to a sibling tail branch (b) without saving x29/x30",
+  "sections": ["aarch64/clang"],
   "isa": "aarch64-gcc",
-  "symptoms": [
-    "flags"
-  ],
-  "patterns": [],
-  "fix": "Pass -ffp-contract=fast vs -ffp-contract=off on Switch/ARM64 Clang to control fmadd fusion.",
-  "notes": "Clean-room AArch64 Clang FMA contraction probe.",
+  "symptoms": ["tail-call", "stp-ldp-frame"],
+  "patterns": ["return-shape"],
+  "fix": "Keep forwarding returns clean with no post-call arithmetic or local cleanup when target ARM64 disassembly ends in a tail branch `b callee`.",
+  "notes": "Clean-room AArch64 Clang sibling tail-call elimination contrast.",
   "probe": {
     "toolchain": "aarch64/clang",
-    "flags": "-O2 -ffp-contract=fast",
-    "flags_b": "-O2 -ffp-contract=off",
-    "symbol": "fma_a64",
-    "source_a": "float fma_a64(float a, float b, float c) {\n    return a * b + c;\n}\n",
+    "flags": "-O2",
+    "symbol": "fwd_a64",
+    "source_a": "extern int ext_fn(int a, int b);\nint fwd_a64(int a, int b) {\n    return ext_fn(a + 1, b);\n}\n",
+    "source_b": "extern int ext_fn(int a, int b);\nint fwd_a64(int a, int b) {\n    return ext_fn(a + 1, b) + 1;\n}\n",
     "oracle": "asm-contrast",
     "expect": {
       "asm_differs": true,
-      "a_contains": [
-        "\\bfmadd\\b"
-      ],
-      "b_contains": [
-        "\\bfmul\\b",
-        "\\bfadd\\b"
-      ],
-      "summary": "-ffp-contract=fast emits fmadd; -ffp-contract=off emits separate fmul and fadd."
+      "a_contains": ["^b\\s+"],
+      "a_absent": ["\\bbl\\b"],
+      "b_contains": ["\\bbl\\b"],
+      "summary": "Direct forwarding return emits sibling tail branch `b`; post-call +1 forces stack frame + `bl`."
     }
   }
 }

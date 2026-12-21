@@ -1,34 +1,26 @@
 {
   "schema": "odl.probe.v1",
   "mode": "synthetic",
-  "id": "sh4-gcc-signed-vs-unsigned-byte",
-  "title": "On SuperH SH-4 GCC (Dreamcast), unsigned char widens via extu.b whereas signed char relies on sign-extending mov.b / exts.b",
-  "sections": [
-    "sh4/gcc"
-  ],
+  "id": "sh4-gcc-signed-vs-unsigned-shift",
+  "title": "On SuperH SH-4 GCC (Dreamcast), signed right shift emits shar/shad whereas unsigned right shift emits shlr/shld",
+  "sections": ["sh4/gcc"],
   "isa": "sh4-gcc",
-  "symptoms": [
-    "extent"
-  ],
+  "symptoms": ["extent"],
   "patterns": [],
-  "fix": "Match unsigned char vs signed char on Dreamcast SH-4 GCC when extu.b appears or disappears after mov.b.",
-  "notes": "Clean-room SH-4 GCC byte load widening contrast (SH-4 mov.b inherently sign-extends).",
+  "fix": "Match signed int vs unsigned int types on Dreamcast SH-4 GCC to switch between arithmetic shar/shad and logical shlr/shld.",
+  "notes": "Clean-room SuperH SH-4 GCC (-m4) shift signedness contrast.",
   "probe": {
     "toolchain": "sh4/gcc",
-    "flags": "-O2 -m4-single-only",
-    "symbol": "read_b_sh4",
-    "source_a": "int read_b_sh4(const unsigned char* p) {\n    return p[0];\n}\n",
-    "source_b": "int read_b_sh4(const signed char* p) {\n    return p[0];\n}\n",
+    "flags": "-O2 -m4",
+    "symbol": "shr_sh4",
+    "source_a": "int shr_sh4(int x) {\n    return x >> 2;\n}\n",
+    "source_b": "unsigned int shr_sh4(unsigned int x) {\n    return x >> 2;\n}\n",
     "oracle": "asm-contrast",
     "expect": {
       "asm_differs": true,
-      "a_contains": [
-        "\\bextu\\.b\\b"
-      ],
-      "b_absent": [
-        "\\bextu\\.b\\b"
-      ],
-      "summary": "SH-4 mov.b sign-extends natively, so unsigned char appends extu.b while signed char omits it."
+      "a_contains": ["\\bsha[rd]\\b"],
+      "b_contains": ["\\bshl[rd]\\d*\\b"],
+      "summary": "Signed right shift emits shar/shad; unsigned right shift emits shlr/shlr2 on SH-4 GCC."
     }
   }
 }
