@@ -57,5 +57,5 @@ def check_words_only(text, field="text"):
     s = str(text)
     if "```" in s:
         raise GuardRefusal(f"{field} must be words only (no fenced code blocks).")
-    if len(ASM_LINE.findall(s)) >= 3:
+    if len(ASM_LINE.findall(s)) >= 3 or re.search(r"(?:^|\s)(?:[0-9A-Fa-f]{2}\s+){4,}[a-z][a-z0-9.]{1,10}\b", s, re.I):
         raise GuardRefusal(f"{field} must be words only (looks like assembly lines).")

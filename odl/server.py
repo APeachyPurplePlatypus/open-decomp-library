@@ -1,22 +1,28 @@
 """Zero-dependency HTTP server, Agent API (/api/v1/*), MCP (/mcp), /start.md, /rubric,
+GitHub OAuth + PRG /keys + web contribution forms, verified machine-check badges,
 static font/CSS/JS serving, and Desk + Pi Hub + GOG Shelves HTML UI."""
 from __future__ import annotations
 
+import hmac
 import http.cookies
 import http.server
 import json
 import pathlib
+import secrets
 import threading
+import time
+import urllib.error
 import urllib.parse
 from typing import Any
 
-from . import brief as briefm, facts as factsm, mcp as mcpm, profiles as profm, store, ui
+from . import brief as briefm, facts as factsm, isa as isam, mcp as mcpm, profiles as profm, store, ui, web_auth as authm
 
 READ_TOOLS = {
     "whoami", "list_sections", "list_claims", "get_claim", "find_fix",
     "search_library", "search_terms", "brief", "brief_many",
     "facts_function", "facts_type", "facts_unit", "facts_search",
     "list_roadmaps", "get_roadmap", "tried_list", "get_rubric",
+    "pending_checks",
 }
 WRITE_TOOLS = {
     "post_claim", "confirm", "post_check", "challenge", "applied",
@@ -93,24 +99,55 @@ def render_start_md(profile: profm.ProjectProfile, base_url: str, roadmaps: list
 """
 
 
-def _read_prefs(headers) -> tuple[str, str]:
-    theme, density = "dark", "compact"
+def _read_cookies(headers) -> dict[str, str]:
     raw = headers.get("Cookie") or ""
+    out: dict[str, str] = {}
     if raw:
         try:
             c = http.cookies.SimpleCookie()
             c.load(raw)
-            if "odl_theme" in c and c["odl_theme"].value in ("dark", "light"):
-                theme = c["odl_theme"].value
-            if "odl_density" in c and c["odl_density"].value in ("comfortable", "compact", "dense"):
-                density = c["odl_density"].value
+            for k, m in c.items():
+                out[k] = m.value
         except http.cookies.CookieError:
             pass
+    return out
+
+
+def _read_prefs(headers) -> tuple[str, str]:
+    ck = _read_cookies(headers)
+    theme = ck.get("odl_theme") if ck.get("odl_theme") in ("dark", "light") else "dark"
+    density = ck.get("odl_density") if ck.get("odl_density") in ("comfortable", "compact", "dense") else "compact"
     return theme, density
 
 
+def _f1(form: dict[str, list[str]], key: str, default: str = "") -> str:
+    vals = form.get(key)
+    return vals[0].strip() if vals else default
+
+
+def _fraw(form: dict[str, list[str]], key: str, default: str = "") -> str:
+    vals = form.get(key)
+    return vals[0] if vals else default
+
+
+def _split_csv(raw: str) -> list[str]:
+    out = []
+    for part in (raw or "").replace("\n", ",").split(","):
+        s = part.strip()
+        if s and s not in out:
+            out.append(s)
+    return out
+
+
+def _short_kit(kit_version: str) -> str:
+    s = (kit_version or "").strip()
+    if len(s) > 26:
+        return s[:25] + "…"
+    return s or "compiler"
+
+
 class LibraryApp:
-    """Thread-safe application state holding SQLite path, profile, and optional read-only facts DB."""
+    """Thread-safe application state holding SQLite path, profile, auth config, and optional facts DB."""
 
     def __init__(
         self,
@@ -119,18 +156,36 @@ class LibraryApp:
         *,
         facts_path: str | pathlib.Path | None = None,
         base_url: str = "http://127.0.0.1:8080",
+        auth_cfg: authm.AuthConfig | None = None,
+        oauth_opener=None,
     ):
         self.db_path = str(db_path)
         self.profile = profile
         self.facts_path = str(facts_path) if facts_path else ""
-        self.base_url = base_url.rstrip("/")
+        self._base_url = base_url.rstrip("/")
+        self.auth_cfg = auth_cfg or authm.AuthConfig.from_env(
+            base_url=self._base_url, default_open=profile.public_read
+        )
+        self.oauth_opener = oauth_opener
         self.write_lock = threading.Lock()
+        self._key_lock = threading.Lock()
+        self._new_keys: dict[str, tuple[float, str, str]] = {}
         self._static_cache: dict[str, bytes] = {}
         conn = store.connect(self.db_path)
         try:
             store.init_db(conn, profile)
         finally:
             conn.close()
+
+    @property
+    def base_url(self) -> str:
+        return self._base_url
+
+    @base_url.setter
+    def base_url(self, value: str) -> None:
+        self._base_url = value.rstrip("/")
+        if self.auth_cfg is not None:
+            self.auth_cfg.base_url = self._base_url
 
     def _conn(self):
         return store.connect(self.db_path)
@@ -146,6 +201,82 @@ class LibraryApp:
             self._static_cache[rel_path] = full.read_bytes()
         return self._static_cache[rel_path], ctype, cache_ctl
 
+    # ------------------------------------------------------------------------ Auth, Sessions, Cookies, PRG Stash
+
+    def stash_new_key(self, session_tok: str, raw_key: str, key_id: str) -> None:
+        now = time.monotonic()
+        with self._key_lock:
+            stale = [k for k, (ts, _, _) in self._new_keys.items() if now - ts > 300]
+            for k in stale:
+                self._new_keys.pop(k, None)
+            self._new_keys[session_tok] = (now, raw_key, key_id)
+
+    def take_new_key(self, session_tok: str) -> tuple[str, str] | None:
+        now = time.monotonic()
+        with self._key_lock:
+            entry = self._new_keys.pop(session_tok, None)
+        if not entry:
+            return None
+        ts, raw_key, key_id = entry
+        if now - ts > 300:
+            return None
+        return raw_key, key_id
+
+    def make_cookie(self, name: str, value: str, *, max_age: int) -> str:
+        parts = [f"{name}={value}", "HttpOnly", "SameSite=Lax", "Path=/", f"Max-Age={max(0, int(max_age))}"]
+        if self.auth_cfg.secure_cookies:
+            parts.append("Secure")
+        return "; ".join(parts)
+
+    def clear_cookie(self, name: str) -> str:
+        return self.make_cookie(name, "", max_age=0)
+
+    def current_session(self, headers) -> tuple[dict[str, Any] | None, str]:
+        ck = _read_cookies(headers)
+        tok = ck.get(self.auth_cfg.session_cookie_name) or ""
+        if not tok:
+            return None, ""
+        conn = self._conn()
+        try:
+            row = store.lookup_session(conn, tok)
+            return (dict(row), tok) if row else (None, "")
+        finally:
+            conn.close()
+
+    def verify_csrf(self, user: dict[str, Any] | None, form: dict[str, list[str]]) -> bool:
+        if not user or not user.get("csrf"):
+            return False
+        supplied = _f1(form, "csrf")
+        return bool(supplied) and hmac.compare_digest(str(user["csrf"]), supplied)
+
+    def actor_from_user(self, user: dict[str, Any]) -> store.Actor:
+        return store.Actor(
+            member_id=int(user["id"]),
+            login=str(user["login"]),
+            is_admin=bool(user["is_admin"]),
+            is_trusted=bool(user["trusted"]),
+            is_checker=False,
+            key_id=None,
+            model="human",
+            harness="odl-web",
+            via="web",
+        )
+
+    def run_web_write(self, user: dict[str, Any], fn):
+        actor = self.actor_from_user(user)
+        with self.write_lock:
+            conn = self._conn()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                res = fn(conn, actor)
+                conn.execute("COMMIT")
+                return res
+            except Exception:
+                conn.execute("ROLLBACK")
+                raise
+            finally:
+                conn.close()
+
     def authenticate(self, headers) -> dict[str, Any] | None:
         auth = headers.get("Authorization") or ""
         if not auth.startswith("Bearer "):
@@ -156,6 +287,8 @@ class LibraryApp:
             return dict(row) if row else None
         finally:
             conn.close()
+
+    # ------------------------------------------------------------------------ JSON / MCP Tools
 
     def execute_tool(self, tool: str, data: dict[str, Any], key: dict[str, Any] | None) -> tuple[int, dict[str, Any]]:
         if tool not in READ_TOOLS and tool not in WRITE_TOOLS:
@@ -246,6 +379,8 @@ class LibraryApp:
             return {"tried": store.list_tried(conn, str(data.get("target") or data.get("address") or ""))}
         if tool == "get_rubric":
             return {"rubric": self.profile.rubric, "profile": self.profile.id}
+        if tool == "pending_checks":
+            return {"pending": store.pending_checks(conn, toolchain=str(data.get("toolchain") or ""), limit=int(data.get("limit") or 50))}
         raise store.StoreError(404, f"unknown read tool {tool!r}")
 
     def _dispatch_write(self, conn, actor: store.Actor, tool: str, data: dict[str, Any]) -> dict[str, Any]:
@@ -275,7 +410,17 @@ class LibraryApp:
 
     # ------------------------------------------------------------------------ HTML UI (Desk + Pi Hub + GOG Shelves)
 
-    def _page(self, title: str, body_html: str, active: str, theme: str, density: str) -> bytes:
+    def _page(
+        self,
+        title: str,
+        body_html: str,
+        active: str,
+        theme: str,
+        density: str,
+        *,
+        user: dict[str, Any] | None = None,
+        notice: tuple[str, str] | None = None,
+    ) -> bytes:
         p = self.profile
         conn = self._conn()
         try:
@@ -299,11 +444,31 @@ class LibraryApp:
             + nav_a("/rubric", "Rubric", "rubric")
             + nav_a("/start.md", "start.md", "start")
         )
+        if user:
+            nav_html += nav_a("/keys", "API Keys", "keys")
+
         t_dark = "true" if theme == "dark" else "false"
         t_light = "true" if theme == "light" else "false"
         d_comf = "true" if density == "comfortable" else "false"
         d_comp = "true" if density == "compact" else "false"
         d_dens = "true" if density == "dense" else "false"
+
+        if user:
+            auth_html = (
+                '<span class="who">'
+                '<a class="btn primary sm" href="/new">+ New claim</a>'
+                f'<span class="pill sec">{ui.esc(user["login"])}</span>'
+                f'<form method="post" action="/logout"><input type="hidden" name="csrf" value="{ui.esc(user["csrf"])}">'
+                '<button type="submit" class="btn sm">Sign out</button></form>'
+                '</span>'
+            )
+        else:
+            auth_html = '<a class="btn primary sm" href="/login">Sign in</a>'
+
+        notice_html = ""
+        if notice:
+            ntone, nmsg = notice
+            notice_html = f'<div class="notice {ui.esc(ntone)}">{ui.esc(nmsg)}</div>'
 
         doc = f"""<!doctype html>
 <html lang="en" data-theme="{ui.esc(theme)}" data-density="{ui.esc(density)}">
@@ -333,11 +498,12 @@ class LibraryApp:
         <button type="button" data-set-density="compact" aria-pressed="{d_comp}">Compact</button>
         <button type="button" data-set-density="dense" aria-pressed="{d_dens}">Dense</button>
       </div>
+      {auth_html}
     </div>
   </div>
   <nav class="views" aria-label="Primary"><ul>{nav_html}</ul></nav>
 </header>
-<main>{body_html}</main>
+<main>{notice_html}{body_html}</main>
 <footer class="foot">
   <span>The Open Decompilation Library · Profile <span class="mono">{ui.esc(p.id)}</span> · MCP <span class="mono">/mcp</span> · Zero-leak clean room</span>
   <span>Typeset in <a href="/static/fonts/Katagami-OFL.txt">Katagami</a> &amp; <a href="/static/fonts/IoskeleyMono-OFL.txt">Ioskeley Mono</a> (SIL OFL 1.1)</span>
@@ -372,7 +538,7 @@ class LibraryApp:
             items.append({"kind": "claim", "title": f"{c['id']}: {c['title']}", "sub": c["status"], "href": f"/claim/{c['id']}"})
         return {"items": items}
 
-    def render_shelves(self, theme: str, density: str) -> bytes:
+    def render_shelves(self, theme: str, density: str, *, user: dict[str, Any] | None = None) -> bytes:
         conn = self._conn()
         try:
             claims = store.list_claims(conn, {"limit": 200})
@@ -382,25 +548,27 @@ class LibraryApp:
             conn.close()
 
         synth_cnt = sum(1 for c in claims if c["probe_mode"] == "synthetic")
+        mc_cnt = sum(1 for c in claims if c["machine_checks"] > 0)
         tc_secs = [s for s in secs if s["kind"] == "toolchain"]
         mw_secs = [s for s in secs if s["kind"] == "middleware"]
         sec_counts = {s["slug"]: s["claim_count"] for s in secs}
 
-        # 1. Pi Hub Overview KPI Strip
+        claim_sub = (
+            f"{mc_cnt} compiler-verified · {synth_cnt} synthetic probes"
+            if mc_cnt else f"{synth_cnt} synthetic compiler probes"
+        )
         kpis = ui.stat_cards([
-            {"label": "Cataloged claims", "value": len(claims), "sub": f"{synth_cnt} verified synthetic probes", "href": "/catalog", "tone": "accent"},
+            {"label": "Cataloged claims", "value": len(claims), "sub": claim_sub, "href": "/catalog", "tone": "accent"},
             {"label": "Compiler sections", "value": len(tc_secs), "sub": "x64 · x86 · PPC · MIPS toolchains", "href": "/sections", "tone": "good"},
             {"label": "Middleware volumes", "value": len(mw_secs), "sub": "Havok · Gamebryo · Umbra · EASTL · RW", "href": "/sections", "tone": "warn"},
             {"label": "Active roadmaps", "value": len(rms), "sub": "Subsystem milestones & headers", "href": "/roadmaps"},
         ])
 
-        # 2. Shelf 1: Project Volumes (GOG-style boxed game shelves)
         proj_order = ("f4decomp", "fnvdecomp", "f3decomp", "oblivion", "spore")
         all_projs = [pid for pid in profm.list_profiles() if pid != "commons"]
         all_projs.sort(key=lambda pid: (proj_order.index(pid) if pid in proj_order else 99, pid))
         loaded_projs = [profm.load_profile(pid) for pid in all_projs]
 
-        # Count how many projects share each section (compiler or middleware)
         sec_proj_map: dict[str, list[str]] = {}
         for pr in loaded_projs:
             short = pr.title.split("(")[0].replace("Shelf", "").strip()
@@ -428,7 +596,6 @@ class LibraryApp:
                 f'{bar}</div></div></a>'
             )
 
-        # 3. Shelf 2: Compiler & ABI Reference Manuals
         tc_cards = []
         arch_tone = {"x64": "s1", "x86": "s2", "ppc": "s7", "mips": "s3"}
         for s in tc_secs:
@@ -453,7 +620,6 @@ class LibraryApp:
                 f'{bar}</div></div></a>'
             )
 
-        # 4. Shelf 3: Middleware Volumes
         mw_cards = []
         for idx, s in enumerate(mw_secs):
             tone = ("s4", "s3", "s7", "s5", "s1", "s2")[idx % 6]
@@ -486,9 +652,9 @@ class LibraryApp:
             + ui.shelf_section("Compiler & ABI Reference Manuals", "Layer 1 clean-room compiler quirks verified by synthetic A/B probes", tc_cards, per_row=5, badge=f"{len(tc_cards)} toolchains")
             + ui.shelf_section("Middleware Volumes", "Shared engine & standard library idioms reused across games", mw_cards, per_row=5, badge=f"{len(mw_cards)} libraries")
         )
-        return self._page("Library Hall", body, "shelves", theme, density)
+        return self._page("Library Hall", body, "shelves", theme, density, user=user)
 
-    def render_catalog(self, query: dict[str, list[str]], theme: str, density: str) -> bytes:
+    def render_catalog(self, query: dict[str, list[str]], theme: str, density: str, *, user: dict[str, Any] | None = None) -> bytes:
         conn = self._conn()
         try:
             sec_f = (query.get("section") or [""])[0]
@@ -509,21 +675,29 @@ class LibraryApp:
             st_cls = "ok" if c["status"] == "confirmed" else ("bad" if c["status"] == "disputed" else "warn")
             sec_pills = "".join(f'<a class="pill sec" href="/catalog?section={ui.esc(s)}">{ui.esc(s)}</a>' for s in c["sections"])
             sym_pills = "".join(f'<span class="pill">{ui.esc(s)}</span>' for s in c["symptoms"])
+            mc = c.get("latest_machine_check")
+            mc_pill = ""
+            if mc:
+                if mc["agrees"]:
+                    mc_pill = f' <span class="pill ok">Verified · {ui.esc(_short_kit(mc["kit_version"]))}</span>'
+                else:
+                    mc_pill = ' <span class="pill bad">Check failed</span>'
             rows_html.append(
                 f"<tr>"
                 f"<td class='mono' data-v='{ui.esc(c['id'])}'><a href='/claim/{ui.esc(c['id'])}'><strong>{ui.esc(c['id'])}</strong></a></td>"
                 f"<td><a href='/claim/{ui.esc(c['id'])}'>{ui.esc(c['title'])}</a>"
                 f"<div class='small muted'>{sec_pills}{sym_pills}</div></td>"
                 f"<td class='mono'>{ui.esc(c['isa_pack'])}</td>"
-                f"<td><span class='pill {st_cls}'>{ui.esc(c['status'])}</span> <span class='pill'>{ui.esc(c['probe_mode'] or c['kind'])}</span></td>"
+                f"<td><span class='pill {st_cls}'>{ui.esc(c['status'])}</span> <span class='pill'>{ui.esc(c['probe_mode'] or c['kind'])}</span>{mc_pill}</td>"
                 f"<td class='r num' data-v='{c['results']['matched']}'>{ui.esc(c['results_text'])}</td>"
                 f"<td class='r muted small'>{ui.uk_date(c['updated_at'])}</td></tr>"
             )
 
+        new_btn = '<a class="btn primary sm" href="/new">+ New claim</a>' if user else ""
         head = (
             '<div class="head">'
             f'<div><h1>Claims Catalog</h1><div class="sub">' + (f'Filtered by section {ui.esc(sec_f)}' if sec_f else 'All verified compiler & decompilation claims') + '</div></div>'
-            '<div class="side"><div class="seg" role="group" aria-label="View">'
+            f'<div class="side">{new_btn}<div class="seg" role="group" aria-label="View">'
             '<a href="/">Shelves</a><a href="/catalog" aria-current="page">Catalog table</a>'
             '</div></div></div>'
         )
@@ -538,18 +712,17 @@ class LibraryApp:
             + ("".join(rows_html) or '<tr><td colspan="6" class="muted">No claims match this filter yet.</td></tr>')
             + '</tbody></table></div></div></div>'
         )
-        return self._page("Catalog", body, "catalog", theme, density)
+        return self._page("Catalog", body, "catalog", theme, density, user=user)
 
-    def render_shelf_detail(self, profile_id: str, theme: str, density: str) -> tuple[int, bytes]:
+    def render_shelf_detail(self, profile_id: str, theme: str, density: str, *, user: dict[str, Any] | None = None) -> tuple[int, bytes]:
         try:
             pr = profm.load_profile(profile_id)
         except FileNotFoundError:
-            return 404, self._page("Shelf not found", f'<div class="card"><div class="body">Project shelf {ui.esc(profile_id)} not found.</div></div>', "shelves", theme, density)
+            return 404, self._page("Shelf not found", f'<div class="card"><div class="body">Project shelf {ui.esc(profile_id)} not found.</div></div>', "shelves", theme, density, user=user)
 
         conn = self._conn()
         try:
             claims = [c for c in store.list_claims(conn, {"limit": 200}) if c["isa_pack"] in pr.isa_packs or set(c["sections"]) & set(pr.inherits_sections)]
-            rms = store.list_roadmaps(conn)
         finally:
             conn.close()
 
@@ -560,12 +733,15 @@ class LibraryApp:
             f"<td><strong>{ui.esc(chk['title'])}</strong><div class='small muted'>{ui.esc(chk['rule'])}</div></td></tr>"
             for chk in ((pr.rubric or {}).get("checks") or [])
         )
-        claim_rows = "".join(
-            f"<tr><td class='mono'><a href='/claim/{ui.esc(c['id'])}'>{ui.esc(c['id'])}</a></td>"
-            f"<td><a href='/claim/{ui.esc(c['id'])}'>{ui.esc(c['title'])}</a></td>"
-            f"<td class='mono small'>{ui.esc(', '.join(c['sections']))}</td></tr>"
-            for c in claims
-        )
+        claim_rows = []
+        for c in claims:
+            mc = c.get("latest_machine_check")
+            badge = f' <span class="pill ok">Verified</span>' if mc and mc["agrees"] else ""
+            claim_rows.append(
+                f"<tr><td class='mono'><a href='/claim/{ui.esc(c['id'])}'>{ui.esc(c['id'])}</a></td>"
+                f"<td><a href='/claim/{ui.esc(c['id'])}'>{ui.esc(c['title'])}</a>{badge}</td>"
+                f"<td class='mono small'>{ui.esc(', '.join(c['sections']))}</td></tr>"
+            )
         flags_default = (pr.flag_variants or {}).get("default") or "—"
         body = (
             f'<div class="head"><div><h1>{ui.esc(pr.title)}</h1><div class="sub">{ui.esc(pr.subtitle)}</div></div>'
@@ -578,7 +754,7 @@ class LibraryApp:
             ])
             + '<div class="split"><div class="stack">'
             + f'<div class="card"><header><h2>Applicable Compiler &amp; Middleware Claims</h2></header><div class="body">'
-            + f'<div class="tablewrap"><table class="grid" data-sort><thead><tr><th>ID</th><th>Claim</th><th>Sections</th></tr></thead><tbody>{claim_rows or "<tr><td colspan=3 class=muted>No claims yet.</td></tr>"}</tbody></table></div></div></div>'
+            + f'<div class="tablewrap"><table class="grid" data-sort><thead><tr><th>ID</th><th>Claim</th><th>Sections</th></tr></thead><tbody>{"".join(claim_rows) or "<tr><td colspan=3 class=muted>No claims yet.</td></tr>"}</tbody></table></div></div></div>'
             + f'<div class="card"><header><h2>Adversarial Review Rubric ({ui.esc((pr.rubric or {}).get("version",""))})</h2></header><div class="body">'
             + f'<div class="tablewrap"><table class="grid"><thead><tr><th>ID</th><th>Severity</th><th>Rule</th></tr></thead><tbody>{rubric_rows}</tbody></table></div></div></div>'
             + '</div><div class="stack">'
@@ -590,9 +766,9 @@ class LibraryApp:
             + f'<p class="small muted">{ui.esc((pr.policy or {}).get("forbidden_note", ""))}</p>'
             + '</div></div></div></div>'
         )
-        return 200, self._page(pr.title, body, "shelves", theme, density)
+        return 200, self._page(pr.title, body, "shelves", theme, density, user=user)
 
-    def render_sections(self, theme: str, density: str) -> bytes:
+    def render_sections(self, theme: str, density: str, *, user: dict[str, Any] | None = None) -> bytes:
         conn = self._conn()
         try:
             secs = store.list_sections(conn)
@@ -610,20 +786,54 @@ class LibraryApp:
             f'<table class="grid" data-sort><thead><tr><th>Slug</th><th>Kind</th><th>Title</th><th>ISA Pack</th><th class="r" data-kind="num">Claims</th></tr></thead><tbody>{rows}</tbody></table>'
             '</div></div></div>'
         )
-        return self._page("Sections", body, "sections", theme, density)
+        return self._page("Sections", body, "sections", theme, density, user=user)
 
-    def render_claim(self, cid: str, theme: str, density: str) -> tuple[int, bytes]:
+    def render_claim(
+        self,
+        cid: str,
+        theme: str,
+        density: str,
+        *,
+        user: dict[str, Any] | None = None,
+        notice: tuple[str, str] | None = None,
+    ) -> tuple[int, bytes]:
         conn = self._conn()
         try:
             c = store.get_claim(conn, cid)
         except store.StoreError as e:
-            return e.status, self._page("Not found", f'<div class="card"><div class="body">{ui.esc(e.message)}</div></div>', "catalog", theme, density)
+            return e.status, self._page("Not found", f'<div class="card"><div class="body">{ui.esc(e.message)}</div></div>', "catalog", theme, density, user=user, notice=notice)
         finally:
             conn.close()
 
         sec_pills = "".join(f'<a class="pill sec" href="/catalog?section={ui.esc(s)}">{ui.esc(s)}</a>' for s in c["sections"])
         sym_pills = "".join(f'<span class="pill">{ui.esc(s)}</span>' for s in c["symptoms"])
         st_cls = "ok" if c["status"] == "confirmed" else ("bad" if c["status"] == "disputed" else "warn")
+
+        # Verified Machine-Check Banner
+        mc_banner = ""
+        mc = c.get("latest_machine_check")
+        if mc:
+            vd = mc.get("verdicts") if isinstance(mc.get("verdicts"), dict) else {}
+            stat_bits = []
+            if "a_instructions" in vd and "b_instructions" in vd:
+                stat_bits.append(f"A={vd['a_instructions']} insns · B={vd['b_instructions']} insns")
+            if "checks_passed" in vd and "checks_total" in vd:
+                stat_bits.append(f"{vd['checks_passed']}/{vd['checks_total']} assertions passed")
+            detail_str = " · ".join(stat_bits) or (mc.get("note") or "")
+            if mc["agrees"]:
+                mc_banner = (
+                    '<div class="verified-banner">'
+                    f'<div><div class="vhead">Verified by compiler · <span class="mono">{ui.esc(mc["kit_version"] or "checker")}</span></div>'
+                    f'<div class="small muted">{ui.esc(detail_str)}</div></div>'
+                    f'<div class="small muted">Checked by <span class="mono">{ui.esc(mc["by"])}</span> · {ui.uk_date(mc["created_at"])}</div>'
+                    '</div>'
+                )
+            else:
+                mc_banner = (
+                    '<div class="notice bad">'
+                    f'<strong>Compiler check failed ({ui.esc(mc["kit_version"] or "checker")}):</strong> {ui.esc(mc.get("note") or detail_str)}'
+                    '</div>'
+                )
 
         probe_html = ""
         pr = c.get("probe")
@@ -645,26 +855,180 @@ class LibraryApp:
         elif pr:
             probe_html = f'<div class="card"><header><h2>Project Probe</h2></header><div class="body"><pre>{ui.esc(json.dumps(pr, indent=2))}</pre></div></div>'
 
+        # Confirmations & challenges log
+        activity_html = ""
+        confs = c.get("confirmations") or []
+        chals = c.get("challenges") or []
+        if confs or chals:
+            rows = []
+            for cf in confs:
+                kind_pill = '<span class="pill ok">machine check</span>' if cf["is_machine"] else '<span class="pill sec">human confirm</span>'
+                ver_pill = f' <span class="pill">{ui.esc(cf["kit_version"])}</span>' if cf.get("kit_version") else ""
+                rows.append(
+                    f"<tr><td>{kind_pill}{ver_pill}</td><td class='mono'>{ui.esc(cf['login'])}</td>"
+                    f"<td>{ui.esc(cf['note'] or 'Agreed')}</td><td class='r small muted'>{ui.uk_date(cf['created_at'])}</td></tr>"
+                )
+            for ch in chals:
+                rows.append(
+                    f"<tr><td><span class='pill bad'>challenge ({ui.esc(ch['status'])})</span></td><td class='mono'>{ui.esc(ch['login'])}</td>"
+                    f"<td>{ui.esc(ch['reason'])}</td><td class='r small muted'>{ui.uk_date(ch['created_at'])}</td></tr>"
+                )
+            activity_html = (
+                '<div class="card"><header><h2>Verifications &amp; Challenges</h2></header><div class="body">'
+                '<div class="tablewrap"><table class="grid"><thead><tr><th>Type</th><th>By</th><th>Note</th><th class="r">Date</th></tr></thead>'
+                f'<tbody>{"".join(rows)}</tbody></table></div></div></div>'
+            )
+
+        # Sidebar interactive contribution forms
+        actions_html = ""
+        if user:
+            csrf_in = f'<input type="hidden" name="csrf" value="{ui.esc(user["csrf"])}">'
+            confirm_block = ""
+            if user["login"].lower() != c["author"].lower() and c["status"] not in ("retired", "superseded"):
+                confirm_block = (
+                    '<div class="card"><header><h3>Independent Confirmation</h3></header><div class="body">'
+                    f'<form class="f" method="post" action="/claim/{ui.esc(c["id"])}/confirm">{csrf_in}'
+                    '<label class="fld">Verification note (optional)<input type="text" name="note" placeholder="Reproduced on local compiler / function"></label>'
+                    '<button type="submit" class="btn primary">Confirm claim</button></form></div></div>'
+                )
+            applied_block = (
+                '<div class="card"><header><h3>Report Field Result</h3></header><div class="body">'
+                f'<form class="f" method="post" action="/claim/{ui.esc(c["id"])}/applied">{csrf_in}'
+                '<label class="fld">Target function<input type="text" name="target" required placeholder="0x140acba90 or unit:obj::sym"></label>'
+                '<label class="fld">Verdict<select name="verdict">'
+                '<option value="MATCH">MATCH</option><option value="closer">closer</option><option value="no effect">no effect</option>'
+                '</select></label>'
+                '<label class="fld">Note (optional)<input type="text" name="note" placeholder="What changed in your diff?"></label>'
+                '<button type="submit" class="btn">Record result</button></form></div></div>'
+            )
+            cp_hint = (
+                '<label class="fld">Counter-probe JSON (required for measured claims)<textarea class="code" name="counter_probe_json" placeholder="{&quot;mode&quot;:&quot;synthetic&quot;, ...}"></textarea></label>'
+                if c["kind"] == "measured" else ""
+            )
+            challenge_block = (
+                '<div class="card"><div class="body"><details class="fold"><summary>Challenge this claim</summary>'
+                f'<form class="f" method="post" action="/claim/{ui.esc(c["id"])}/challenge">{csrf_in}'
+                '<label class="fld">Reason<textarea name="reason" required placeholder="Why does this claim fail or mislead?"></textarea></label>'
+                f'{cp_hint}'
+                '<button type="submit" class="btn bad">Submit challenge</button></form></details></div></div>'
+            )
+            actions_html = confirm_block + applied_block + challenge_block
+        else:
+            actions_html = (
+                '<div class="card"><div class="body">'
+                '<p class="small muted">Sign in with GitHub to independently confirm claims, record field hit-rates, or file challenges.</p>'
+                '<a class="btn primary sm" href="/login">Sign in</a></div></div>'
+            )
+
         body = (
             f'<div class="head"><div><h1>{ui.esc(c["id"])}</h1><div class="sub">{ui.esc(c["title"])}</div></div>'
             f'<div class="side"><span class="pill {st_cls}">{ui.esc(c["status"])}</span><span class="pill">{ui.esc(c["kind"])}</span><span class="pill">{ui.esc(c["isa_pack"])}</span></div></div>'
-            '<div class="split"><div class="stack">'
-            f'<div class="card"><header><h2>Finding &amp; Fix</h2></header><div class="body">'
-            f'<div class="chips">{sec_pills}{sym_pills}</div>'
-            f'<p><strong>Fix:</strong> {ui.esc(c["fix"] or "—")}</p>'
-            f'<p>{ui.esc(c["body"])}</p>'
-            '</div></div>'
+            + mc_banner
+            + '<div class="split"><div class="stack">'
+            + f'<div class="card"><header><h2>Finding &amp; Fix</h2></header><div class="body">'
+            + f'<div class="chips">{sec_pills}{sym_pills}</div>'
+            + f'<p><strong>Fix:</strong> {ui.esc(c["fix"] or "—")}</p>'
+            + f'<p>{ui.esc(c["body"])}</p>'
+            + '</div></div>'
             + probe_html
+            + activity_html
             + '</div><div class="stack">'
             + '<div class="card"><header><h3>Provenance &amp; Results</h3></header><div class="body">'
             + f'<p class="small"><strong>Author:</strong> {ui.esc(c["author"])}<br><strong>Model:</strong> {ui.esc(c["model"])}<br><strong>Harness:</strong> {ui.esc(c["harness"])}<br><strong>Updated:</strong> {ui.uk_date(c["updated_at"])}</p>'
             + f'<p class="small"><strong>Confirmations:</strong> {c["confirmations_count"]} human · {c["machine_checks"]} machine</p>'
             + f'<p class="small"><strong>Field results:</strong> {ui.esc(c["results_text"])}</p>'
-            + '</div></div></div></div>'
+            + '</div></div>'
+            + actions_html
+            + '</div></div>'
         )
-        return 200, self._page(c["id"], body, "catalog", theme, density)
+        return 200, self._page(c["id"], body, "catalog", theme, density, user=user, notice=notice)
 
-    def render_roadmaps(self, theme: str, density: str) -> bytes:
+    def render_new_claim(
+        self,
+        theme: str,
+        density: str,
+        *,
+        user: dict[str, Any],
+        vals: dict[str, Any] | None = None,
+        notice: tuple[str, str] | None = None,
+    ) -> bytes:
+        v = vals or {}
+        conn = self._conn()
+        try:
+            secs = store.list_sections(conn)
+        finally:
+            conn.close()
+        packs = isam.list_packs()
+        sel_isa = v.get("isa") or self.profile.default_isa
+        sel_kind = v.get("kind") or "inferred"
+        sel_secs = set(v.get("sections_list") or [])
+
+        isa_opts = "".join(
+            f'<option value="{ui.esc(p)}"' + (" selected" if p == sel_isa else "") + f'>{ui.esc(p)}</option>'
+            for p in packs
+        )
+        kind_opts = "".join(
+            f'<option value="{k}"' + (" selected" if k == sel_kind else "") + f'>{k}</option>'
+            for k in ("inferred", "measured", "belief")
+        )
+        sec_checks = "".join(
+            f'<label class="chk"><input type="checkbox" name="section_cb" value="{ui.esc(s["slug"])}"'
+            + (" checked" if s["slug"] in sel_secs else "")
+            + f'> {ui.esc(s["slug"])}</label>'
+            for s in secs
+        )
+        probe_open = " open" if (sel_kind == "measured" or v.get("probe_source_a")) else ""
+
+        body = (
+            '<div class="head"><div><h1>New Library Claim</h1>'
+            '<div class="sub">Share a compiler quirk, middleware pattern, or clean-room A/B probe. Never paste game bytes or disassembly.</div></div></div>'
+            '<div class="card"><div class="body">'
+            f'<form class="f" method="post" action="/new"><input type="hidden" name="csrf" value="{ui.esc(user["csrf"])}">'
+            f'<label class="fld">Title (single line)<input type="text" name="title" required maxlength="200" value="{ui.esc(v.get("title", ""))}" placeholder="e.g. MSVC 2008 /fp:fast merges FMA-like multiply-add on x87"></label>'
+            '<div class="row2">'
+            f'<label class="fld">Epistemic kind<select name="kind">{kind_opts}</select></label>'
+            f'<label class="fld">ISA pack<select name="isa">{isa_opts}</select></label>'
+            '</div>'
+            f'<label class="fld">One-line fix<input type="text" name="fix" maxlength="300" value="{ui.esc(v.get("fix", ""))}" placeholder="Actionable source-level rewrite"></label>'
+            f'<label class="fld">Explanation (clean-room prose)<textarea name="body" required placeholder="Explain the compiler behaviour and why this fix matches it.">{ui.esc(v.get("body", ""))}</textarea></label>'
+            f'<div class="fld">Sections<div class="checks">{sec_checks}</div></div>'
+            '<div class="row2">'
+            f'<label class="fld">Extra sections (CSV)<input type="text" name="sections_csv" value="{ui.esc(v.get("sections_csv", ""))}" placeholder="x64/msvc-17.00, mw/havok"></label>'
+            f'<label class="fld">Tags (CSV)<input type="text" name="tags" value="{ui.esc(v.get("tags", ""))}" placeholder="eh, stack, simd"></label>'
+            '</div>'
+            '<div class="row2">'
+            f'<label class="fld">Symptoms (CSV, optional — auto-inferred if blank)<input type="text" name="symptoms" value="{ui.esc(v.get("symptoms", ""))}" placeholder="wrong-call-order, extra-spill"></label>'
+            f'<label class="fld">Patterns (CSV, optional — auto-inferred if blank)<input type="text" name="patterns" value="{ui.esc(v.get("patterns", ""))}" placeholder="eh-frame, sse-scalar"></label>'
+            '</div>'
+            f'<details class="fold"{probe_open}><summary>Clean-room synthetic compiler probe (required for kind = measured)</summary>'
+            '<div class="row2">'
+            f'<label class="fld">Toolchain slug<input type="text" name="probe_toolchain" value="{ui.esc(v.get("probe_toolchain", ""))}" placeholder="x64/msvc-17.00"></label>'
+            f'<label class="fld">Exported symbol<input type="text" name="probe_symbol" value="{ui.esc(v.get("probe_symbol", ""))}" placeholder="probe_fn"></label>'
+            '</div>'
+            '<div class="row2">'
+            f'<label class="fld">Flags A<input type="text" name="probe_flags" value="{ui.esc(v.get("probe_flags", ""))}" placeholder="/O2 /Ob2 /EHsc"></label>'
+            f'<label class="fld">Flags B (optional; defaults to Flags A)<input type="text" name="probe_flags_b" value="{ui.esc(v.get("probe_flags_b", ""))}" placeholder="/O2 /Ob2 /EHs-c-"></label>'
+            '</div>'
+            f'<label class="fld">Assertion summary<input type="text" name="probe_summary" value="{ui.esc(v.get("probe_summary", ""))}" placeholder="Side A emits instruction X while Side B omits it"></label>'
+            '<div class="row2">'
+            f'<label class="fld">Source A (clean-room C/C++)<textarea class="code" name="probe_source_a">{ui.esc(v.get("probe_source_a", ""))}</textarea></label>'
+            f'<label class="fld">Source B (clean-room C/C++, optional if only flags differ)<textarea class="code" name="probe_source_b">{ui.esc(v.get("probe_source_b", ""))}</textarea></label>'
+            '</div>'
+            '<div class="row2">'
+            f'<label class="fld">A must match regexes (1 per line)<textarea class="code" name="probe_a_has">{ui.esc(v.get("probe_a_has", ""))}</textarea></label>'
+            f'<label class="fld">B must match regexes (1 per line)<textarea class="code" name="probe_b_has">{ui.esc(v.get("probe_b_has", ""))}</textarea></label>'
+            '</div>'
+            '<div class="row2">'
+            f'<label class="fld">A must lack regexes (1 per line)<textarea class="code" name="probe_a_lacks">{ui.esc(v.get("probe_a_lacks", ""))}</textarea></label>'
+            f'<label class="fld">B must lack regexes (1 per line)<textarea class="code" name="probe_b_lacks">{ui.esc(v.get("probe_b_lacks", ""))}</textarea></label>'
+            '</div>'
+            '</details>'
+            '<div><button type="submit" class="btn primary">Publish claim</button> <a class="btn" href="/catalog">Cancel</a></div>'
+            '</form></div></div>'
+        )
+        return self._page("New claim", body, "catalog", theme, density, user=user, notice=notice)
+
+    def render_roadmaps(self, theme: str, density: str, *, user: dict[str, Any] | None = None) -> bytes:
         conn = self._conn()
         try:
             rms = store.list_roadmaps(conn)
@@ -677,51 +1041,143 @@ class LibraryApp:
             cards.append(
                 f'<div class="card"><header><h3><a href="/roadmap/{ui.esc(rm["id"])}">{ui.esc(rm["id"])}: {ui.esc(rm["title"])}</a></h3>'
                 f'<span class="pill">{ui.esc(rm["status"])}</span></header><div class="body">'
-                f'<div class="small muted">{rm["matched_targets"]} / {rm["total_targets"]} targets matched ({rm["progress_pct"]}%) · owner {ui.esc(rm["owner"])} · {ui.uk_date(rm["updated_at"])}</div>'
-                f'<div style="margin-top:0.6rem"></div>{bar}</div></div>'.replace(' style="margin-top:0.6rem"', "")
+                f'<p class="small muted">{rm["matched_targets"]} / {rm["total_targets"]} targets matched ({rm["progress_pct"]}%) · owner {ui.esc(rm["owner"])} · {ui.uk_date(rm["updated_at"])}</p>'
+                f'{bar}</div></div>'
             )
-        head = '<div class="head"><div><h1>Roadmaps</h1><div class="sub">Human-authored subsystem specs, Suggested.h interface headers, and live matched-byte progress.</div></div></div>'
-        empty = '<div class="card"><div class="body muted">No roadmaps created yet. Post one via <code class="mono">POST /api/v1/create_roadmap</code>.</div></div>'
-        return self._page("Roadmaps", head + ('<div class="stack">' + "".join(cards) + '</div>' if cards else empty), "roadmaps", theme, density)
+        new_btn = '<a class="btn primary sm" href="/roadmaps/new">+ New roadmap</a>' if user else ""
+        head = (
+            '<div class="head"><div><h1>Roadmaps</h1>'
+            '<div class="sub">Human-authored subsystem specs, Suggested.h interface headers, and live matched-byte progress.</div></div>'
+            f'<div class="side">{new_btn}</div></div>'
+        )
+        empty = '<div class="card"><div class="body muted">No roadmaps created yet. Sign in to create one or post via <code class="mono">POST /api/v1/create_roadmap</code>.</div></div>'
+        return self._page("Roadmaps", head + ('<div class="stack">' + "".join(cards) + '</div>' if cards else empty), "roadmaps", theme, density, user=user)
 
-    def render_roadmap(self, rid: str, theme: str, density: str) -> tuple[int, bytes]:
+    def render_new_roadmap(
+        self,
+        theme: str,
+        density: str,
+        *,
+        user: dict[str, Any],
+        vals: dict[str, Any] | None = None,
+        notice: tuple[str, str] | None = None,
+    ) -> bytes:
+        v = vals or {}
+        st = v.get("status") or "active"
+        st_opts = "".join(
+            f'<option value="{s}"' + (" selected" if s == st else "") + f'>{s}</option>'
+            for s in ("active", "draft")
+        )
+        body = (
+            '<div class="head"><div><h1>New Subsystem Roadmap</h1>'
+            '<div class="sub">Define a milestone spec, clean-room Suggested.h header, and target function list.</div></div></div>'
+            '<div class="card"><div class="body">'
+            f'<form class="f" method="post" action="/roadmaps/new"><input type="hidden" name="csrf" value="{ui.esc(user["csrf"])}">'
+            f'<label class="fld">Title<input type="text" name="title" required maxlength="200" value="{ui.esc(v.get("title", ""))}" placeholder="e.g. Spore Graphics RenderWare Core"></label>'
+            '<div class="row2">'
+            f'<label class="fld">Section slug (optional)<input type="text" name="section" value="{ui.esc(v.get("section", ""))}" placeholder="spore or mw/havok"></label>'
+            f'<label class="fld">Status<select name="status">{st_opts}</select></label>'
+            '</div>'
+            f'<label class="fld">Specification (clean-room prose)<textarea name="spec_md" placeholder="Subsystem goals, ABI constraints, invariants...">{ui.esc(v.get("spec_md", ""))}</textarea></label>'
+            f'<label class="fld">Suggested.h (clean-room interface declarations)<textarea class="code" name="suggested_header" placeholder="struct Foo {{ ... }};">{ui.esc(v.get("suggested_header", ""))}</textarea></label>'
+            f'<label class="fld">Targets (one per line: target [size_bytes])<textarea class="code" name="targets" placeholder="0x00401230 256&#10;unit:RenderWare/rwcore.obj::RwInit 128">{ui.esc(v.get("targets", ""))}</textarea></label>'
+            '<div><button type="submit" class="btn primary">Create roadmap</button> <a class="btn" href="/roadmaps">Cancel</a></div>'
+            '</form></div></div>'
+        )
+        return self._page("New roadmap", body, "roadmaps", theme, density, user=user, notice=notice)
+
+    def render_roadmap(self, rid: str, theme: str, density: str, *, user: dict[str, Any] | None = None) -> tuple[int, bytes]:
         conn = self._conn()
         try:
             rm = store.get_roadmap(conn, rid)
         except store.StoreError as e:
-            return e.status, self._page("Not found", f'<div class="card"><div class="body">{ui.esc(e.message)}</div></div>', "roadmaps", theme, density)
+            return e.status, self._page("Not found", f'<div class="card"><div class="body">{ui.esc(e.message)}</div></div>', "roadmaps", theme, density, user=user)
         finally:
             conn.close()
         open_n = max(0, (rm["total_targets"] or 0) - (rm["matched_targets"] or 0))
         hdr = f'<div class="card"><header><h2>Suggested.h</h2></header><div class="body"><pre>{ui.esc(rm["suggested_header"])}</pre></div></div>' if rm["suggested_header"] else ""
         trows = "".join(
-            f"<tr><td class='mono'><a href='/fn/{ui.esc(t['target'])}'>{ui.esc(t['target'])}</a></td><td class='r num'>{t['size']:,} B</td><td><span class='pill'>{ui.esc(t['state'])}</span></td></tr>"
+            f"<tr><td class='mono'><a href='/fn/{ui.esc(urllib.parse.quote(t['target'], safe=':'))}'>{ui.esc(t['target'])}</a></td>"
+            f"<td class='r num'>{t['size']:,} B</td><td><span class='pill'>{ui.esc(t['state'])}</span></td></tr>"
             for t in rm["targets"]
         )
         body = (
             f'<div class="head"><div><h1>{ui.esc(rm["id"])}: {ui.esc(rm["title"])}</h1>'
             f'<div class="sub">{rm["matched_targets"]}/{rm["total_targets"]} matched ({rm["progress_pct"]}%) · owner {ui.esc(rm["owner"])} · {ui.uk_date(rm["updated_at"])}</div></div></div>'
             f'<div class="stack"><div class="card"><div class="body">{ui.split_bar(open_n, rm["matched_targets"] or 0)}<p>{ui.esc(rm["spec_md"])}</p></div></div>{hdr}'
-            f'<div class="card"><header><h2>Targets</h2></header><div class="body"><div class="tablewrap"><table class="grid" data-sort><thead><tr><th>Target</th><th class="r" data-kind="num">Size</th><th>State</th></tr></thead><tbody>{trows}</tbody></table></div></div></div></div>'
+            f'<div class="card"><header><h2>Targets</h2></header><div class="body"><div class="tablewrap"><table class="grid" data-sort><thead><tr><th>Target</th><th class="r" data-kind="num">Size</th><th>State</th></tr></thead><tbody>{trows or "<tr><td colspan=3 class=muted>No targets listed yet.</td></tr>"}</tbody></table></div></div></div></div>'
         )
-        return 200, self._page(rm["id"], body, "roadmaps", theme, density)
+        return 200, self._page(rm["id"], body, "roadmaps", theme, density, user=user)
 
-    def render_fn(self, target: str, theme: str, density: str) -> tuple[int, bytes]:
+    def render_fn(
+        self,
+        target: str,
+        theme: str,
+        density: str,
+        *,
+        user: dict[str, Any] | None = None,
+        notice: tuple[str, str] | None = None,
+    ) -> tuple[int, bytes]:
         conn = self._conn()
         try:
             b = briefm.brief_one(conn, self.facts_path or None, self.profile, target)
         except store.StoreError as e:
-            return e.status, self._page("Invalid target", f'<div class="card"><div class="body">{ui.esc(e.message)}</div></div>', "catalog", theme, density)
+            return e.status, self._page("Invalid target", f'<div class="card"><div class="body">{ui.esc(e.message)}</div></div>', "catalog", theme, density, user=user, notice=notice)
         finally:
             conn.close()
+
+        t_url = urllib.parse.quote(b["target"], safe=":")
+        tried_rows = "".join(
+            f"<tr><td class='mono'>{ui.esc(t['by'])}</td><td>{ui.esc(t['what_tried'])}"
+            + (f"<div class='small muted'>Still differs: {ui.esc(t['still_differs'])}</div>" if t.get("still_differs") else "")
+            + (f"<div class='small muted'>Suspected: {ui.esc(t['suspected_cause'])}</div>" if t.get("suspected_cause") else "")
+            + f"</td><td class='r small muted'>{ui.uk_date(t['created_at'])}</td></tr>"
+            for t in (b.get("tried") or [])
+        )
+        match_rows = "".join(
+            f"<tr><td><span class='pill ok'>{ui.esc(m['verdict'])}</span></td><td>{ui.esc(m['technique'])}"
+            + (f"<div class='small muted'>{ui.esc(m['note'])}</div>" if m.get("note") else "")
+            + f"</td><td class='r small muted'>{ui.uk_date(m['created_at'])}</td></tr>"
+            for m in (b.get("matches") or [])
+        )
+
+        sidebar = ""
+        if user:
+            csrf_in = f'<input type="hidden" name="csrf" value="{ui.esc(user["csrf"])}">'
+            sidebar = (
+                '<div class="card"><header><h3>Record Dead-End (Words Only)</h3></header><div class="body">'
+                f'<form class="f" method="post" action="/fn/{ui.esc(t_url)}/tried">{csrf_in}'
+                '<label class="fld">What you tried (prose only, no ASM/code)<textarea name="what_tried" required placeholder="Tried reordering local declarations and hoisting loop invariant..."></textarea></label>'
+                '<label class="fld">What still differs<input type="text" name="still_differs" placeholder="One extra spill around the inner call"></label>'
+                '<label class="fld">Suspected cause<input type="text" name="suspected_cause" placeholder="Inlined destructor EH state"></label>'
+                '<button type="submit" class="btn">Save tried note</button></form></div></div>'
+                '<div class="card"><header><h3>Record Match</h3></header><div class="body">'
+                f'<form class="f" method="post" action="/fn/{ui.esc(t_url)}/match">{csrf_in}'
+                '<label class="fld">Technique that matched<input type="text" name="technique" required maxlength="300" placeholder="Matched by declaring local struct before branch"></label>'
+                '<label class="fld">Verdict<select name="verdict"><option value="MATCH">MATCH</option><option value="verified">verified</option><option value="submitted">submitted</option><option value="difftest-pass">difftest-pass</option></select></label>'
+                '<label class="fld">Claims used (CSV, optional)<input type="text" name="claims" placeholder="L0001, L0004"></label>'
+                '<label class="fld">Note (optional)<input type="text" name="note" placeholder="Additional clean-room context"></label>'
+                '<button type="submit" class="btn primary">Record match</button></form></div></div>'
+            )
+        else:
+            sidebar = '<div class="card"><div class="body"><p class="small muted">Sign in to record dead-end notes or match records for this function.</p><a class="btn primary sm" href="/login">Sign in</a></div></div>'
+
         body = (
             f'<div class="head"><div><h1>Briefing: <span class="mono">{ui.esc(b["target"])}</span></h1>'
             f'<div class="sub">Profile {ui.esc(b["profile"])} · ISA {ui.esc(b["isa"])}</div></div></div>'
-            f'<div class="card"><div class="body"><pre>{ui.esc(json.dumps(b, indent=2))}</pre></div></div>'
+            '<div class="split"><div class="stack">'
+            '<div class="card"><header><h2>Recorded Matches</h2></header><div class="body"><div class="tablewrap">'
+            f'<table class="grid"><thead><tr><th>Verdict</th><th>Technique</th><th class="r">Date</th></tr></thead><tbody>{match_rows or "<tr><td colspan=3 class=muted>No match records yet.</td></tr>"}</tbody></table>'
+            '</div></div></div>'
+            '<div class="card"><header><h2>Prior Dead-End Notes (Tried)</h2></header><div class="body"><div class="tablewrap">'
+            f'<table class="grid"><thead><tr><th>By</th><th>Notes</th><th class="r">Date</th></tr></thead><tbody>{tried_rows or "<tr><td colspan=3 class=muted>No dead-end notes yet.</td></tr>"}</tbody></table>'
+            '</div></div></div>'
+            f'<div class="card"><div class="body"><details class="fold"><summary>Full agent briefing JSON</summary><pre>{ui.esc(json.dumps(b, indent=2))}</pre></details></div></div>'
+            f'</div><div class="stack">{sidebar}</div></div>'
         )
-        return 200, self._page(b["target"], body, "catalog", theme, density)
+        return 200, self._page(b["target"], body, "catalog", theme, density, user=user, notice=notice)
 
-    def render_rubric_html(self, theme: str, density: str) -> bytes:
+    def render_rubric_html(self, theme: str, density: str, *, user: dict[str, Any] | None = None) -> bytes:
         r = self.profile.rubric or {}
         rows = "".join(
             f"<tr><td class='mono'><strong>{ui.esc(c['id'])}</strong></td><td><span class='pill'>{ui.esc(c.get('severity',''))}</span></td>"
@@ -732,7 +1188,126 @@ class LibraryApp:
             f'<div class="head"><div><h1>Adversarial Review Rubric</h1><div class="sub">Version {ui.esc(r.get("version","1.0"))} — {ui.esc(r.get("summary",""))}</div></div></div>'
             f'<div class="card"><div class="body"><div class="tablewrap"><table class="grid"><thead><tr><th>ID</th><th>Severity</th><th>Rule</th></tr></thead><tbody>{rows}</tbody></table></div></div></div>'
         )
-        return self._page("Rubric", body, "rubric", theme, density)
+        return self._page("Rubric", body, "rubric", theme, density, user=user)
+
+    def render_login(self, theme: str, density: str, *, user: dict[str, Any] | None = None, notice: tuple[str, str] | None = None) -> bytes:
+        if user:
+            body = (
+                '<div class="head"><div><h1>Signed In</h1>'
+                f'<div class="sub">Authenticated as <span class="mono">{ui.esc(user["login"])}</span></div></div></div>'
+                '<div class="card"><div class="body">'
+                '<p>You are signed in and ready to post claims, confirm findings, create roadmaps, or manage API keys.</p>'
+                '<p><a class="btn primary" href="/keys">Manage API keys</a> <a class="btn" href="/new">+ New claim</a> <a class="btn" href="/">Back to shelves</a></p>'
+                '</div></div>'
+            )
+            return self._page("Sign in", body, "login", theme, density, user=user, notice=notice)
+
+        cards = []
+        if self.auth_cfg.github_configured:
+            cards.append(
+                '<div class="card"><header><h2>Sign in with GitHub</h2></header><div class="body">'
+                '<p class="small muted">Uses OAuth scope <code class="mono">read:user</code> only to read your GitHub username and numeric ID. '
+                'GitHub&rsquo;s access token is discarded immediately and never stored.</p>'
+                '<a class="btn primary" href="/auth/github">Continue with GitHub</a>'
+                '</div></div>'
+            )
+        else:
+            cb = f"{self.base_url}/auth/callback"
+            cards.append(
+                '<div class="card"><header><h2>GitHub OAuth Setup Required</h2></header><div class="body">'
+                '<p class="small">GitHub sign-in is not configured on this instance yet. Set <code class="mono">GITHUB_CLIENT_ID</code> and '
+                '<code class="mono">GITHUB_CLIENT_SECRET</code> in the container environment with callback URL:</p>'
+                f'<pre>{ui.esc(cb)}</pre>'
+                '<p class="small muted">Reading shelves, browsing claims, and connecting read-only MCP clients still work without signing in.</p>'
+                '</div></div>'
+            )
+
+        if self.auth_cfg.dev_login:
+            cards.append(
+                '<div class="card"><header><h2>Local Development Sign-In</h2><span class="pill warn">127.0.0.1 only</span></header><div class="body">'
+                '<p class="small muted">Enabled only because <code class="mono">ODL_DEV_LOGIN=1</code> is bound to loopback.</p>'
+                '<form class="f" method="post" action="/dev-login">'
+                '<label class="fld">Username<input type="text" name="login" required value="dev" placeholder="alice"></label>'
+                '<div><button type="submit" class="btn primary">Sign in locally</button></div>'
+                '</form></div></div>'
+            )
+
+        body = (
+            '<div class="head"><div><h1>Sign In</h1><div class="sub">Authenticate to contribute claims, confirm probes, create roadmaps, and mint agent API keys.</div></div></div>'
+            f'<div class="stack">{"".join(cards)}</div>'
+        )
+        return self._page("Sign in", body, "login", theme, density, user=None, notice=notice)
+
+    def render_keys(
+        self,
+        theme: str,
+        density: str,
+        *,
+        user: dict[str, Any],
+        reveal: tuple[str, str] | None = None,
+        notice: tuple[str, str] | None = None,
+    ) -> bytes:
+        conn = self._conn()
+        try:
+            keys = store.list_api_keys(conn, int(user["id"]))
+        finally:
+            conn.close()
+
+        reveal_html = ""
+        if reveal:
+            raw_key, key_id = reveal
+            reveal_html = (
+                '<div class="notice ok">'
+                f'<strong>New API key created (<span class="mono">{ui.esc(key_id)}</span>) — copy it now, it will not be shown again:</strong>'
+                f'<div class="key-reveal">{ui.esc(raw_key)}</div>'
+                '<div class="small muted">Reloading this page clears the secret from memory. Store it in <code class="mono">ODL_API_KEY</code>.</div>'
+                '</div>'
+            )
+
+        csrf_in = f'<input type="hidden" name="csrf" value="{ui.esc(user["csrf"])}">'
+        checker_opt = (
+            '<label class="chk"><input type="checkbox" name="is_checker" value="1"> Grant automated checker role (post_check)</label>'
+            if user["is_admin"] else ""
+        )
+
+        rows = []
+        for k in keys:
+            role_pill = '<span class="pill ok">checker</span>' if k["is_checker"] else '<span class="pill">agent</span>'
+            if k["revoked_at"]:
+                st_cell = f'<span class="pill bad">revoked {ui.uk_date(k["revoked_at"])}</span>'
+                act_cell = "—"
+            else:
+                st_cell = '<span class="pill ok">active</span>'
+                act_cell = (
+                    f'<form method="post" action="/keys/revoke">{csrf_in}'
+                    f'<input type="hidden" name="key_id" value="{ui.esc(k["key_id"])}">'
+                    '<button type="submit" class="btn bad sm">Revoke</button></form>'
+                )
+            rows.append(
+                f"<tr><td class='mono'><strong>{ui.esc(k['key_id'])}</strong></td>"
+                f"<td>{ui.esc(k['label'])}</td><td>{role_pill}</td><td>{st_cell}</td>"
+                f"<td class='r small muted'>{ui.uk_date(k['created_at'])}</td><td class='r'>{act_cell}</td></tr>"
+            )
+
+        body = (
+            f'<div class="head"><div><h1>API Keys</h1><div class="sub">Bearer keys for CLI agents, MCP write tools, and <span class="mono">odl checker</span> daemons ({ui.esc(user["login"])}).</div></div></div>'
+            + reveal_html
+            + '<div class="split"><div class="stack">'
+            + '<div class="card"><header><h2>Your Keys</h2></header><div class="body"><div class="tablewrap">'
+            + '<table class="grid"><thead><tr><th>Key ID</th><th>Label</th><th>Role</th><th>Status</th><th class="r">Created</th><th class="r">Action</th></tr></thead>'
+            + f'<tbody>{"".join(rows) or "<tr><td colspan=6 class=muted>No keys minted yet.</td></tr>"}</tbody></table></div></div></div>'
+            + '<div class="card"><header><h2>CLI &amp; Agent Usage</h2></header><div class="body">'
+            + f'<pre>export ODL_URL={ui.esc(self.base_url)}\nexport ODL_API_KEY=odl_...\npython -m odl diff --isa {ui.esc(self.profile.default_isa)} diff.json --query</pre>'
+            + '</div></div>'
+            + '</div><div class="stack">'
+            + '<div class="card"><header><h3>Mint New API Key</h3></header><div class="body">'
+            + f'<form class="f" method="post" action="/keys/create">{csrf_in}'
+            + '<label class="fld">Label<input type="text" name="label" required maxlength="64" placeholder="claude-code / pc-checker"></label>'
+            + checker_opt
+            + '<button type="submit" class="btn primary">Create key</button></form></div></div>'
+            + '</div></div>'
+        )
+        return self._page("API Keys", body, "keys", theme, density, user=user, notice=notice)
 
 
 def make_handler(app: LibraryApp):
@@ -756,15 +1331,32 @@ def make_handler(app: LibraryApp):
             self.end_headers()
             self.wfile.write(body)
 
+        def _redirect(self, location: str, status: int = 303, extra_headers: list[tuple[str, str]] | None = None):
+            hdrs = [("Location", location)] + list(extra_headers or ())
+            self._send(status, b"", "text/plain; charset=utf-8", hdrs)
+
         def _send_json(self, status: int, obj: Any, extra_headers: list[tuple[str, str]] | None = None):
             self._send(status, json.dumps(obj, indent=1, ensure_ascii=False).encode("utf-8"),
                        "application/json; charset=utf-8", extra_headers)
 
-        def _read_body(self) -> bytes:
+        def _read_body(self) -> tuple[bytes, bool]:
             n = int(self.headers.get("Content-Length") or 0)
             if n > 256 * 1024:
-                return b""
-            return self.rfile.read(n) if n > 0 else b""
+                return b"", True
+            return (self.rfile.read(n) if n > 0 else b""), False
+
+        def _parse_form(self, raw: bytes) -> dict[str, list[str]]:
+            return urllib.parse.parse_qs(raw.decode("utf-8", "replace"), keep_blank_values=True)
+
+        def _require_web_post(self, form: dict[str, list[str]], theme: str, density: str) -> tuple[dict[str, Any] | None, str]:
+            user, tok = app.current_session(self.headers)
+            if not user:
+                self._send(403, app._page("Sign in required", '<div class="card"><div class="body">Sign in first to perform this action.</div></div>', "login", theme, density), "text/html; charset=utf-8")
+                return None, ""
+            if not app.verify_csrf(user, form):
+                self._send(403, app._page("Invalid CSRF token", '<div class="card"><div class="body">Security token missing or expired. Reload the page and try again.</div></div>', "login", theme, density, user=user), "text/html; charset=utf-8")
+                return None, ""
+            return user, tok
 
         def do_GET(self):
             u = urllib.parse.urlsplit(self.path)
@@ -784,9 +1376,10 @@ def make_handler(app: LibraryApp):
                 try:
                     c_cnt = conn.execute("SELECT COUNT(*) FROM claims").fetchone()[0]
                     s_cnt = conn.execute("SELECT COUNT(*) FROM sections").fetchone()[0]
+                    mc_cnt = conn.execute("SELECT COUNT(DISTINCT claim_id) FROM confirmations WHERE is_machine = 1 AND agrees = 1").fetchone()[0]
                 finally:
                     conn.close()
-                return self._send_json(200, {"ok": True, "profile": app.profile.id, "claims": c_cnt, "sections": s_cnt})
+                return self._send_json(200, {"ok": True, "profile": app.profile.id, "claims": c_cnt, "sections": s_cnt, "machine_verified": mc_cnt})
 
             if path == "/start.md":
                 conn = app._conn()
@@ -800,44 +1393,118 @@ def make_handler(app: LibraryApp):
             if path == "/rubric":
                 if "application/json" in (self.headers.get("Accept") or ""):
                     return self._send_json(200, {"ok": True, "profile": app.profile.id, "rubric": app.profile.rubric})
-                return self._send(200, app.render_rubric_html(theme, density), "text/html; charset=utf-8")
+                user, _ = app.current_session(self.headers)
+                return self._send(200, app.render_rubric_html(theme, density, user=user), "text/html; charset=utf-8")
 
-            if not app.profile.public_read and app.authenticate(self.headers) is None:
+            user, session_tok = app.current_session(self.headers)
+
+            # Auth endpoints (always reachable, even on private shelves)
+            if path == "/login":
+                return self._send(200, app.render_login(theme, density, user=user), "text/html; charset=utf-8")
+
+            if path == "/auth/github":
+                if not app.auth_cfg.github_configured:
+                    return self._send(503, app.render_login(theme, density, notice=("bad", "GitHub OAuth is not configured on this server.")), "text/html; charset=utf-8")
+                state = secrets.token_urlsafe(24)
+                url = authm.github_authorize_url(app.auth_cfg, state)
+                ck = app.make_cookie(app.auth_cfg.oauth_cookie_name, state, max_age=600)
+                return self._redirect(url, status=302, extra_headers=[("Set-Cookie", ck)])
+
+            if path == "/auth/callback":
+                clr_oauth = ("Set-Cookie", app.clear_cookie(app.auth_cfg.oauth_cookie_name))
+                if not app.auth_cfg.github_configured:
+                    return self._send(503, app.render_login(theme, density, notice=("bad", "GitHub OAuth is not configured.")), "text/html; charset=utf-8", [clr_oauth])
+                if query.get("error"):
+                    err_txt = (query.get("error_description") or query.get("error") or ["OAuth denied"])[0]
+                    return self._send(400, app.render_login(theme, density, notice=("bad", f"GitHub sign-in cancelled: {err_txt}")), "text/html; charset=utf-8", [clr_oauth])
+                code = (query.get("code") or [""])[0].strip()
+                state = (query.get("state") or [""])[0].strip()
+                want_state = _read_cookies(self.headers).get(app.auth_cfg.oauth_cookie_name) or ""
+                if not code or not state or not want_state or not hmac.compare_digest(state, want_state):
+                    return self._send(400, app.render_login(theme, density, notice=("bad", "Invalid or expired OAuth state. Please try signing in again.")), "text/html; charset=utf-8", [clr_oauth])
+                try:
+                    gid, login, gh_created = authm.exchange_github_code(app.auth_cfg, code, opener=app.oauth_opener)
+                except Exception as e:
+                    return self._send(502, app.render_login(theme, density, notice=("bad", f"GitHub authentication failed: {e}")), "text/html; charset=utf-8", [clr_oauth])
+                with app.write_lock:
+                    conn = app._conn()
+                    try:
+                        conn.execute("BEGIN IMMEDIATE")
+                        member = store.upsert_github_member(
+                            conn, gid, login, gh_created,
+                            admins=app.auth_cfg.admins,
+                            allowed_users=app.auth_cfg.allowed_users,
+                            open_membership=app.auth_cfg.open_membership,
+                            trust_all=app.auth_cfg.trust_all,
+                        )
+                        raw_tok, _ = store.create_session(conn, int(member["id"]), days=app.auth_cfg.session_days)
+                        conn.execute("COMMIT")
+                    except store.StoreError as e:
+                        conn.execute("ROLLBACK")
+                        return self._send(e.status, app.render_login(theme, density, notice=("bad", e.message)), "text/html; charset=utf-8", [clr_oauth])
+                    finally:
+                        conn.close()
+                set_sess = ("Set-Cookie", app.make_cookie(app.auth_cfg.session_cookie_name, raw_tok, max_age=app.auth_cfg.session_days * 86400))
+                return self._redirect("/", status=303, extra_headers=[clr_oauth, set_sess])
+
+            # Private shelf gate (allows Bearer key OR valid browser session)
+            if not app.profile.public_read and app.authenticate(self.headers) is None and user is None:
+                if "text/html" in (self.headers.get("Accept") or ""):
+                    return self._redirect("/login", status=303)
                 return self._send_json(401, {"ok": False, "error": "private shelf: pass Authorization: Bearer <key>"})
+
+            if path == "/keys":
+                if not user:
+                    return self._redirect("/login", status=303)
+                reveal = app.take_new_key(session_tok)
+                return self._send(200, app.render_keys(theme, density, user=user, reveal=reveal), "text/html; charset=utf-8", [("Cache-Control", "no-store")])
+
+            if path == "/new":
+                if not user:
+                    return self._redirect("/login", status=303)
+                return self._send(200, app.render_new_claim(theme, density, user=user), "text/html; charset=utf-8")
+
+            if path == "/roadmaps/new":
+                if not user:
+                    return self._redirect("/login", status=303)
+                return self._send(200, app.render_new_roadmap(theme, density, user=user), "text/html; charset=utf-8")
 
             if path == "/jump.json":
                 return self._send_json(200, app.build_jump_index(), [("Cache-Control", "private, max-age=60")])
             if path == "/":
                 if (query.get("view") or [""])[0] == "catalog" or query.get("section") or query.get("isa"):
-                    return self._send(200, app.render_catalog(query, theme, density), "text/html; charset=utf-8")
-                return self._send(200, app.render_shelves(theme, density), "text/html; charset=utf-8")
+                    return self._send(200, app.render_catalog(query, theme, density, user=user), "text/html; charset=utf-8")
+                return self._send(200, app.render_shelves(theme, density, user=user), "text/html; charset=utf-8")
             if path == "/catalog":
-                return self._send(200, app.render_catalog(query, theme, density), "text/html; charset=utf-8")
+                return self._send(200, app.render_catalog(query, theme, density, user=user), "text/html; charset=utf-8")
             if path.startswith("/shelf/"):
-                st, body = app.render_shelf_detail(path[7:].strip("/"), theme, density)
+                st, body = app.render_shelf_detail(path[7:].strip("/"), theme, density, user=user)
                 return self._send(st, body, "text/html; charset=utf-8")
             if path == "/sections":
-                return self._send(200, app.render_sections(theme, density), "text/html; charset=utf-8")
+                return self._send(200, app.render_sections(theme, density, user=user), "text/html; charset=utf-8")
             if path.startswith("/claim/"):
-                st, body = app.render_claim(path[7:], theme, density)
+                st, body = app.render_claim(path[7:], theme, density, user=user)
                 return self._send(st, body, "text/html; charset=utf-8")
             if path == "/roadmaps":
-                return self._send(200, app.render_roadmaps(theme, density), "text/html; charset=utf-8")
+                return self._send(200, app.render_roadmaps(theme, density, user=user), "text/html; charset=utf-8")
             if path.startswith("/roadmap/"):
-                st, body = app.render_roadmap(path[9:], theme, density)
+                st, body = app.render_roadmap(path[9:], theme, density, user=user)
                 return self._send(st, body, "text/html; charset=utf-8")
             if path.startswith("/fn/"):
-                st, body = app.render_fn(path[4:], theme, density)
+                st, body = app.render_fn(path[4:], theme, density, user=user)
                 return self._send(st, body, "text/html; charset=utf-8")
             return self._send(404, b"Not found", "text/plain; charset=utf-8")
 
         def do_POST(self):
             u = urllib.parse.urlsplit(self.path)
             path = urllib.parse.unquote(u.path) or "/"
-            raw = self._read_body()
-            key = app.authenticate(self.headers)
+            raw, too_large = self._read_body()
+            if too_large:
+                return self._send_json(413, {"ok": False, "error": "request body too large (max 256 KB)"})
 
+            # 1. MCP & JSON API routes (Bearer auth)
             if path == "/mcp":
+                key = app.authenticate(self.headers)
                 if not app.profile.public_read and key is None:
                     return self._send_json(401, {"ok": False, "error": "Authorization: Bearer <key> required for private shelf"},
                                            [("WWW-Authenticate", f'Bearer realm="odl-{app.profile.id}"')])
@@ -865,6 +1532,7 @@ def make_handler(app: LibraryApp):
                 return self._send_json(200, out)
 
             if path.startswith("/api/v1/"):
+                key = app.authenticate(self.headers)
                 tool = path[8:].strip("/")
                 try:
                     data = json.loads(raw.decode("utf-8")) if raw else {}
@@ -874,6 +1542,246 @@ def make_handler(app: LibraryApp):
                     return self._send_json(400, {"ok": False, "error": "body must be a JSON object"})
                 st, obj = app.execute_tool(tool, data, key)
                 return self._send_json(st, obj)
+
+            # 2. Browser HTML form POST routes (session cookie + CSRF)
+            theme, density = _read_prefs(self.headers)
+            form = self._parse_form(raw)
+
+            if path == "/dev-login":
+                if not app.auth_cfg.dev_login:
+                    return self._send(404, b"Not found", "text/plain; charset=utf-8")
+                login = _f1(form, "login", "dev")
+                with app.write_lock:
+                    conn = app._conn()
+                    try:
+                        conn.execute("BEGIN IMMEDIATE")
+                        is_adm = login.lower() in app.auth_cfg.admins or login.lower() == "admin"
+                        m = store.ensure_member(conn, login, trusted=True, is_admin=is_adm)
+                        raw_tok, _ = store.create_session(conn, int(m["id"]), days=app.auth_cfg.session_days)
+                        conn.execute("COMMIT")
+                    except store.StoreError as e:
+                        conn.execute("ROLLBACK")
+                        return self._send(e.status, app.render_login(theme, density, notice=("bad", e.message)), "text/html; charset=utf-8")
+                    finally:
+                        conn.close()
+                ck = app.make_cookie(app.auth_cfg.session_cookie_name, raw_tok, max_age=app.auth_cfg.session_days * 86400)
+                return self._redirect("/", status=303, extra_headers=[("Set-Cookie", ck)])
+
+            if path == "/logout":
+                user, tok = self._require_web_post(form, theme, density)
+                if not user:
+                    return
+                with app.write_lock:
+                    conn = app._conn()
+                    try:
+                        conn.execute("BEGIN IMMEDIATE")
+                        store.delete_session(conn, tok)
+                        conn.execute("COMMIT")
+                    finally:
+                        conn.close()
+                return self._redirect("/", status=303, extra_headers=[("Set-Cookie", app.clear_cookie(app.auth_cfg.session_cookie_name))])
+
+            if path == "/keys/create":
+                user, tok = self._require_web_post(form, theme, density)
+                if not user:
+                    return
+                label = _f1(form, "label", "agent")
+                want_chk = bool(_f1(form, "is_checker")) and bool(user["is_admin"])
+                with app.write_lock:
+                    conn = app._conn()
+                    try:
+                        conn.execute("BEGIN IMMEDIATE")
+                        raw_key, row = store.create_api_key(conn, str(user["login"]), label=label, is_checker=want_chk)
+                        conn.execute("COMMIT")
+                    finally:
+                        conn.close()
+                app.stash_new_key(tok, raw_key, str(row["key_id"]))
+                return self._redirect("/keys", status=303)
+
+            if path == "/keys/revoke":
+                user, _ = self._require_web_post(form, theme, density)
+                if not user:
+                    return
+                key_id = _f1(form, "key_id")
+                try:
+                    with app.write_lock:
+                        conn = app._conn()
+                        try:
+                            conn.execute("BEGIN IMMEDIATE")
+                            store.revoke_api_key(conn, int(user["id"]), key_id, is_admin=bool(user["is_admin"]))
+                            conn.execute("COMMIT")
+                        except Exception:
+                            conn.execute("ROLLBACK")
+                            raise
+                        finally:
+                            conn.close()
+                except store.StoreError as e:
+                    return self._send(e.status, app.render_keys(theme, density, user=user, notice=("bad", e.message)), "text/html; charset=utf-8")
+                return self._redirect("/keys", status=303)
+
+            if path == "/new":
+                user, _ = self._require_web_post(form, theme, density)
+                if not user:
+                    return
+                secs = list(dict.fromkeys((form.get("section_cb") or []) + _split_csv(_f1(form, "sections_csv"))))
+                vals = {
+                    "title": _f1(form, "title"),
+                    "kind": _f1(form, "kind", "inferred"),
+                    "isa": _f1(form, "isa", app.profile.default_isa),
+                    "fix": _f1(form, "fix"),
+                    "body": _fraw(form, "body").strip(),
+                    "sections_list": secs,
+                    "sections_csv": _f1(form, "sections_csv"),
+                    "tags": _f1(form, "tags"),
+                    "symptoms": _f1(form, "symptoms"),
+                    "patterns": _f1(form, "patterns"),
+                    "probe_toolchain": _f1(form, "probe_toolchain"),
+                    "probe_flags": _f1(form, "probe_flags"),
+                    "probe_flags_b": _f1(form, "probe_flags_b"),
+                    "probe_symbol": _f1(form, "probe_symbol"),
+                    "probe_summary": _f1(form, "probe_summary"),
+                    "probe_source_a": _fraw(form, "probe_source_a").strip(),
+                    "probe_source_b": _fraw(form, "probe_source_b").strip(),
+                    "probe_a_has": _fraw(form, "probe_a_has").strip(),
+                    "probe_a_lacks": _fraw(form, "probe_a_lacks").strip(),
+                    "probe_b_has": _fraw(form, "probe_b_has").strip(),
+                    "probe_b_lacks": _fraw(form, "probe_b_lacks").strip(),
+                }
+                payload: dict[str, Any] = {
+                    "title": vals["title"],
+                    "kind": vals["kind"],
+                    "isa": vals["isa"],
+                    "fix": vals["fix"],
+                    "body": vals["body"],
+                    "sections": secs,
+                    "tags": _split_csv(vals["tags"]),
+                    "symptoms": _split_csv(vals["symptoms"]),
+                    "patterns": _split_csv(vals["patterns"]),
+                }
+                if vals["kind"] == "measured" or vals["probe_source_a"]:
+                    expect: dict[str, Any] = {"asm_differs": True}
+                    if vals["probe_summary"]:
+                        expect["summary"] = vals["probe_summary"]
+                    for k, fk in (("a_has", "probe_a_has"), ("a_lacks", "probe_a_lacks"), ("b_has", "probe_b_has"), ("b_lacks", "probe_b_lacks")):
+                        lines = [ln.strip() for ln in vals[fk].splitlines() if ln.strip()]
+                        if lines:
+                            expect[k] = lines
+                    pr_obj: dict[str, Any] = {
+                        "mode": "synthetic",
+                        "toolchain": vals["probe_toolchain"],
+                        "flags": vals["probe_flags"],
+                        "symbol": vals["probe_symbol"],
+                        "source_a": vals["probe_source_a"],
+                        "expect": expect,
+                    }
+                    if vals["probe_flags_b"]:
+                        pr_obj["flags_b"] = vals["probe_flags_b"]
+                    if vals["probe_source_b"]:
+                        pr_obj["source_b"] = vals["probe_source_b"]
+                    payload["probe"] = pr_obj
+                try:
+                    claim = app.run_web_write(user, lambda conn, actor: store.post_claim(conn, app.profile, actor, payload))
+                except store.StoreError as e:
+                    return self._send(e.status, app.render_new_claim(theme, density, user=user, vals=vals, notice=("bad", e.message)), "text/html; charset=utf-8")
+                return self._redirect(f"/claim/{claim['id']}", status=303)
+
+            if path.startswith("/claim/"):
+                rest = path[7:]
+                parts = rest.split("/", 1)
+                if len(parts) == 2 and parts[1] in ("confirm", "applied", "challenge"):
+                    cid, act = parts
+                    user, _ = self._require_web_post(form, theme, density)
+                    if not user:
+                        return
+                    try:
+                        if act == "confirm":
+                            app.run_web_write(user, lambda conn, actor: store.confirm_claim(conn, actor, {"id": cid, "note": _f1(form, "note")}, is_machine=False))
+                        elif act == "applied":
+                            app.run_web_write(user, lambda conn, actor: store.record_applied(conn, actor, {
+                                "id": cid,
+                                "target": _f1(form, "target"),
+                                "verdict": _f1(form, "verdict"),
+                                "note": _f1(form, "note"),
+                            }))
+                        elif act == "challenge":
+                            cp_raw = _fraw(form, "counter_probe_json").strip()
+                            cp_obj = None
+                            if cp_raw:
+                                try:
+                                    cp_obj = json.loads(cp_raw)
+                                except ValueError as je:
+                                    raise store.StoreError(400, f"invalid counter_probe JSON: {je}") from je
+                            app.run_web_write(user, lambda conn, actor: store.challenge_claim(conn, actor, {
+                                "id": cid,
+                                "reason": _fraw(form, "reason").strip(),
+                                "counter_probe": cp_obj,
+                            }))
+                    except store.StoreError as e:
+                        st, body = app.render_claim(cid, theme, density, user=user, notice=("bad", e.message))
+                        return self._send(e.status if st == 200 else st, body, "text/html; charset=utf-8")
+                    return self._redirect(f"/claim/{cid}", status=303)
+
+            if path == "/roadmaps/new":
+                user, _ = self._require_web_post(form, theme, density)
+                if not user:
+                    return
+                vals = {
+                    "title": _f1(form, "title"),
+                    "section": _f1(form, "section"),
+                    "status": _f1(form, "status", "active"),
+                    "spec_md": _fraw(form, "spec_md").strip(),
+                    "suggested_header": _fraw(form, "suggested_header").strip(),
+                    "targets": _fraw(form, "targets").strip(),
+                }
+                targets = []
+                for ln in vals["targets"].splitlines():
+                    s = ln.strip()
+                    if not s:
+                        continue
+                    toks = s.rsplit(None, 1)
+                    if len(toks) == 2 and toks[1].isdigit():
+                        targets.append({"target": toks[0], "size": int(toks[1])})
+                    else:
+                        targets.append(s)
+                try:
+                    rm = app.run_web_write(user, lambda conn, actor: store.create_roadmap(conn, actor, {
+                        "title": vals["title"],
+                        "section": vals["section"],
+                        "status": vals["status"],
+                        "spec_md": vals["spec_md"],
+                        "suggested_header": vals["suggested_header"],
+                        "targets": targets,
+                    }))
+                except store.StoreError as e:
+                    return self._send(e.status, app.render_new_roadmap(theme, density, user=user, vals=vals, notice=("bad", e.message)), "text/html; charset=utf-8")
+                return self._redirect(f"/roadmap/{rm['id']}", status=303)
+
+            if path.startswith("/fn/") and (path.endswith("/tried") or path.endswith("/match")):
+                act = "tried" if path.endswith("/tried") else "match"
+                tgt = path[4:-6]
+                user, _ = self._require_web_post(form, theme, density)
+                if not user:
+                    return
+                try:
+                    if act == "tried":
+                        app.run_web_write(user, lambda conn, actor: store.record_tried(conn, actor, {
+                            "target": tgt,
+                            "what_tried": _fraw(form, "what_tried").strip(),
+                            "still_differs": _f1(form, "still_differs"),
+                            "suspected_cause": _f1(form, "suspected_cause"),
+                        }))
+                    else:
+                        app.run_web_write(user, lambda conn, actor: store.record_match(conn, actor, {
+                            "target": tgt,
+                            "technique": _f1(form, "technique"),
+                            "verdict": _f1(form, "verdict", "MATCH"),
+                            "claims": _split_csv(_f1(form, "claims")),
+                            "note": _f1(form, "note"),
+                        }))
+                except store.StoreError as e:
+                    st, body = app.render_fn(tgt, theme, density, user=user, notice=("bad", e.message))
+                    return self._send(e.status if st == 200 else st, body, "text/html; charset=utf-8")
+                return self._redirect(f"/fn/{urllib.parse.quote(tgt, safe=':')}", status=303)
 
             return self._send_json(404, {"ok": False, "error": f"unknown endpoint {path!r}"})
 

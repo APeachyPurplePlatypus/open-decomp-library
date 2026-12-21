@@ -57,6 +57,10 @@ services:
       ODL_DB: /data/odl.sqlite3
       ODL_PROFILE: $Profile
       ODL_BASE_URL: $BaseUrl
+      ODL_ADMINS: `${ODL_ADMINS:-chaosen3}
+      ODL_OPEN_MEMBERSHIP: `${ODL_OPEN_MEMBERSHIP:-1}
+      GITHUB_CLIENT_ID: `${GITHUB_CLIENT_ID:-}
+      GITHUB_CLIENT_SECRET: `${GITHUB_CLIENT_SECRET:-}
     ports:
       - "${Port}:8080"
     volumes:
@@ -102,7 +106,10 @@ if ($existing) {
         $bk = PExec $ENVID $c.Id @('python', '-c', "import sqlite3,os; p='/data/odl.sqlite3'; print('skip') if not os.path.exists(p) else (lambda s,d:(s.backup(d),d.close(),print('backup ok')))(sqlite3.connect(p),sqlite3.connect(f'/data/odl.pre-tag${Tag}-${stamp}.bak'))")
         $bk
     }
-    $body = @{ stackFileContent = $compose; env = @(); prune = $false; pullImage = $false } | ConvertTo-Json -Depth 6
+    $st = PGet "/stacks/$sid"
+    $stackEnv = @()
+    if ($null -ne $st.Env) { $stackEnv = @($st.Env) }
+    $body = @{ stackFileContent = $compose; env = $stackEnv; prune = $false; pullImage = $false } | ConvertTo-Json -Depth 6
     $u = Invoke-RestMethod -SkipCertificateCheck -Method Put `
         -Uri "$PB/stacks/${sid}?endpointId=$ENVID" -Headers $PH -ContentType 'application/json' -Body $body -TimeoutSec 300
     "stack updated: $($u.Name) (id $($u.Id))"

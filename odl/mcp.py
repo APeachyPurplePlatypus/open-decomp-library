@@ -65,6 +65,9 @@ TOOL_DOCS: dict[str, tuple[str, dict[str, Any]]] = {
         "type": "object", "properties": {"target": {"type": "string"}}, "required": ["target"],
     }),
     "get_rubric": ("Return the project's adversarial quality review rubric checks.", GENERIC),
+    "pending_checks": ("List measured synthetic probes awaiting compiler machine verification.", {
+        "type": "object", "properties": {"toolchain": {"type": "string"}, "limit": {"type": "integer"}},
+    }),
 }
 
 

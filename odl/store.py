@@ -76,10 +76,20 @@ CREATE TABLE IF NOT EXISTS meta(
 CREATE TABLE IF NOT EXISTS members(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     login TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    github_id INTEGER,
+    gh_created_at TEXT NOT NULL DEFAULT '',
+    last_seen TEXT NOT NULL DEFAULT '',
     trusted INTEGER NOT NULL DEFAULT 1,
     is_admin INTEGER NOT NULL DEFAULT 0,
     blocked INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL);
+
+CREATE TABLE IF NOT EXISTS sessions(
+    token_hash TEXT PRIMARY KEY,
+    member_id INTEGER NOT NULL REFERENCES members(id),
+    csrf TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL);
 
 CREATE TABLE IF NOT EXISTS api_keys(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -364,8 +374,20 @@ def connect(path: str) -> sqlite3.Connection:
     return conn
 
 
+def _migrate(conn: sqlite3.Connection) -> None:
+    """Additive schema upgrades for existing databases."""
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(members)").fetchall()}
+    if "github_id" not in cols:
+        conn.execute("ALTER TABLE members ADD COLUMN github_id INTEGER")
+    if "gh_created_at" not in cols:
+        conn.execute("ALTER TABLE members ADD COLUMN gh_created_at TEXT NOT NULL DEFAULT ''")
+    if "last_seen" not in cols:
+        conn.execute("ALTER TABLE members ADD COLUMN last_seen TEXT NOT NULL DEFAULT ''")
+
+
 def init_db(conn: sqlite3.Connection, profile: profm.ProjectProfile | None = None) -> None:
     conn.executescript(SCHEMA)
+    _migrate(conn)
     conn.executescript(_triggers_sql())
     conn.executescript(FTS_SCHEMA)
     if profile:
@@ -443,6 +465,103 @@ def lookup_api_key(conn: sqlite3.Connection, raw_key: str) -> sqlite3.Row | None
     if not hmac.compare_digest(digest, row["secret_hash"]):
         return None
     return row
+
+
+def list_api_keys(conn: sqlite3.Connection, member_id: int) -> list[dict[str, Any]]:
+    rows = conn.execute(
+        "SELECT id, key_id, label, is_checker, created_at, last_used_at, revoked_at "
+        "FROM api_keys WHERE member_id = ? ORDER BY id DESC",
+        (member_id,),
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def revoke_api_key(conn: sqlite3.Connection, member_id: int, key_id: str, *, is_admin: bool = False) -> bool:
+    row = conn.execute("SELECT id, member_id, revoked_at FROM api_keys WHERE key_id = ?", (key_id.strip(),)).fetchone()
+    if not row:
+        raise StoreError(404, f"API key {key_id!r} not found")
+    if row["member_id"] != member_id and not is_admin:
+        raise StoreError(403, "you can only revoke your own API keys")
+    if row["revoked_at"]:
+        return False
+    conn.execute("UPDATE api_keys SET revoked_at = ? WHERE id = ?", (utc_now(), row["id"]))
+    return True
+
+
+def create_session(conn: sqlite3.Connection, member_id: int, days: int = 30) -> tuple[str, str]:
+    raw_tok = secrets.token_urlsafe(32)
+    tok_hash = hashlib.sha256(raw_tok.encode("utf-8")).hexdigest()
+    csrf = secrets.token_urlsafe(24)
+    now_dt = datetime.datetime.now(datetime.timezone.utc)
+    exp_dt = now_dt + datetime.timedelta(days=max(1, days))
+    conn.execute(
+        "INSERT INTO sessions(token_hash, member_id, csrf, created_at, expires_at) VALUES(?,?,?,?,?)",
+        (tok_hash, member_id, csrf, now_dt.strftime("%Y-%m-%dT%H:%M:%SZ"), exp_dt.strftime("%Y-%m-%dT%H:%M:%SZ")),
+    )
+    return raw_tok, csrf
+
+
+def lookup_session(conn: sqlite3.Connection, raw_tok: str) -> sqlite3.Row | None:
+    if not raw_tok:
+        return None
+    tok_hash = hashlib.sha256(raw_tok.encode("utf-8")).hexdigest()
+    row = conn.execute(
+        "SELECT s.csrf, s.expires_at, m.* FROM sessions s JOIN members m ON m.id = s.member_id "
+        "WHERE s.token_hash = ?",
+        (tok_hash,),
+    ).fetchone()
+    if not row or row["blocked"]:
+        return None
+    if row["expires_at"] < utc_now():
+        conn.execute("DELETE FROM sessions WHERE token_hash = ?", (tok_hash,))
+        return None
+    return row
+
+
+def delete_session(conn: sqlite3.Connection, raw_tok: str) -> None:
+    if not raw_tok:
+        return
+    tok_hash = hashlib.sha256(raw_tok.encode("utf-8")).hexdigest()
+    conn.execute("DELETE FROM sessions WHERE token_hash = ?", (tok_hash,))
+
+
+def upsert_github_member(
+    conn: sqlite3.Connection,
+    github_id: int,
+    login: str,
+    gh_created_at: str = "",
+    *,
+    admins: set[str] | frozenset[str] = frozenset(),
+    allowed_users: set[str] | frozenset[str] = frozenset(),
+    open_membership: bool = True,
+    trust_all: bool = False,
+) -> sqlite3.Row:
+    low = (login or "").strip().lower()
+    if not low:
+        raise StoreError(400, "empty GitHub login")
+    is_adm = low in {a.lower() for a in admins}
+    is_allow = is_adm or low in {u.lower() for u in allowed_users}
+    if not open_membership and not is_allow:
+        raise StoreError(403, f"GitHub user {login!r} is not on the allowlist for this library.")
+    now = utc_now()
+    row = conn.execute("SELECT * FROM members WHERE github_id = ? OR login = ?", (github_id, login)).fetchone()
+    if row:
+        if row["blocked"]:
+            raise StoreError(403, f"account {login!r} is blocked.")
+        trusted = 1 if (row["trusted"] or is_allow or trust_all) else 0
+        admin_flag = 1 if (row["is_admin"] or is_adm) else 0
+        conn.execute(
+            "UPDATE members SET login=?, github_id=?, gh_created_at=?, last_seen=?, trusted=?, is_admin=? WHERE id=?",
+            (login, github_id, gh_created_at or row["gh_created_at"], now, trusted, admin_flag, row["id"]),
+        )
+        return conn.execute("SELECT * FROM members WHERE id = ?", (row["id"],)).fetchone()
+    trusted = 1 if (is_allow or trust_all) else 0
+    conn.execute(
+        "INSERT INTO members(login, github_id, gh_created_at, last_seen, trusted, is_admin, blocked, created_at) "
+        "VALUES(?,?,?,?,?,?,0,?)",
+        (login, github_id, gh_created_at or "", now, trusted, 1 if is_adm else 0, now),
+    )
+    return conn.execute("SELECT * FROM members WHERE login = ?", (login,)).fetchone()
 
 
 def _log_event(conn: sqlite3.Connection, etype: str, ref_id: str, actor: Actor, summary: str) -> None:
@@ -620,6 +739,20 @@ def _hydrate_claim(conn: sqlite3.Connection, row: sqlite3.Row, *, full: bool = F
     ).fetchall()
     human_confs = sum(1 for c in confs if not c["is_machine"] and c["agrees"])
     machine_checks = sum(1 for c in confs if c["is_machine"] and c["agrees"])
+    mach_rows = [c for c in confs if c["is_machine"]]
+    latest_mc = None
+    if mach_rows:
+        m = mach_rows[-1]
+        latest_mc = {
+            "kit_version": m["kit_version"],
+            "agrees": bool(m["agrees"]),
+            "verdicts": json.loads(m["verdicts"]) if m["verdicts"] else None,
+            "note": m["note"],
+            "by": m["login"],
+            "model": m["model"],
+            "harness": m["harness"],
+            "created_at": m["created_at"],
+        }
     res = _result_counts(conn, cid, row["author_id"])
     probe_obj = json.loads(row["probe"]) if row["probe"] else None
 
@@ -642,6 +775,7 @@ def _hydrate_claim(conn: sqlite3.Connection, row: sqlite3.Row, *, full: bool = F
         "revision": row["revision"],
         "confirmations_count": human_confs,
         "machine_checks": machine_checks,
+        "latest_machine_check": latest_mc,
         "probe_mode": probe_obj.get("mode") if isinstance(probe_obj, dict) else None,
         "results": res,
         "results_text": res["text"],
@@ -1182,3 +1316,37 @@ def search_library(conn: sqlite3.Connection, q: str, limit: int = 20) -> list[di
         (fts_q, lim),
     ).fetchall()
     return [dict(r) for r in rows]
+
+
+def pending_checks(conn: sqlite3.Connection, toolchain: str = "", limit: int = 50) -> list[dict[str, Any]]:
+    """Measured synthetic claims that have no machine check for their current revision yet."""
+    tc_f = (toolchain or "").strip().lower()
+    rows = conn.execute(
+        "SELECT * FROM claims WHERE kind = 'measured' AND status NOT IN ('retired','superseded') "
+        "AND probe IS NOT NULL ORDER BY seq ASC"
+    ).fetchall()
+    out = []
+    for r in rows:
+        pr = json.loads(r["probe"])
+        if not isinstance(pr, dict) or pr.get("mode") != "synthetic":
+            continue
+        if tc_f and str(pr.get("toolchain") or "").lower() != tc_f:
+            continue
+        checked = conn.execute(
+            "SELECT 1 FROM confirmations WHERE claim_id = ? AND claim_revision = ? AND is_machine = 1 LIMIT 1",
+            (r["id"], r["revision"]),
+        ).fetchone()
+        if checked:
+            continue
+        out.append({
+            "id": r["id"],
+            "title": r["title"],
+            "isa": r["isa_pack"],
+            "revision": r["revision"],
+            "symptoms": json.loads(r["symptoms"] or "[]"),
+            "patterns": json.loads(r["patterns"] or "[]"),
+            "probe": pr,
+        })
+        if len(out) >= min(200, max(1, int(limit or 50))):
+            break
+    return out

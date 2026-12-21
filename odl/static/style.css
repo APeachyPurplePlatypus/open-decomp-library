@@ -477,6 +477,66 @@ footer.foot {
 }
 footer.foot a { color: var(--ink-2); }
 
+/* ------------------------------------------------------------------ Forms, Auth Controls, Notices & Verified Badges */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 0.4rem;
+  height: 2.15rem; padding: 0 0.85rem; border-radius: 6px;
+  border: 1px solid var(--line-strong); background: var(--panel-2); color: var(--ink);
+  font-size: 0.8rem; font-weight: 500; cursor: pointer; white-space: nowrap;
+  transition: border-color 140ms, background-color 140ms;
+}
+.btn:hover { border-color: var(--accent); text-decoration: none; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #ffffff; font-weight: 600; }
+.btn.primary:hover { filter: brightness(1.08); }
+.btn.bad { color: var(--bad); border-color: color-mix(in oklab, var(--bad) 45%, var(--line)); background: color-mix(in oklab, var(--bad) var(--tint), var(--panel)); }
+.btn.sm { height: 1.75rem; padding: 0 0.6rem; font-size: 0.74rem; }
+
+.who { display: inline-flex; align-items: center; gap: 0.45rem; font-size: 0.78rem; color: var(--ink-2); }
+.who form { margin: 0; }
+
+.notice {
+  border-radius: 10px; padding: 0.7rem 1rem; margin-bottom: 1rem; font-size: 0.82rem;
+  border: 1px solid var(--line); background: var(--panel);
+}
+.notice.ok { border-color: color-mix(in oklab, var(--good) 45%, var(--line)); background: color-mix(in oklab, var(--good) var(--tint), var(--panel)); }
+.notice.warn { border-color: color-mix(in oklab, var(--warn) 45%, var(--line)); background: color-mix(in oklab, var(--warn) var(--tint), var(--panel)); }
+.notice.bad { border-color: color-mix(in oklab, var(--bad) 45%, var(--line)); background: color-mix(in oklab, var(--bad) var(--tint), var(--panel)); }
+
+.verified-banner {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.6rem;
+  border-radius: 10px; padding: 0.75rem 1.05rem; margin-bottom: 1rem;
+  border: 1px solid color-mix(in oklab, var(--good) 48%, var(--line));
+  border-left: 4px solid var(--good);
+  background: color-mix(in oklab, var(--good) var(--tint), var(--panel));
+}
+.verified-banner .vhead { display: flex; align-items: center; gap: 0.5rem; font-weight: 600; color: var(--ink); }
+.verified-banner .vhead::before { content: ""; width: 0.55rem; height: 0.55rem; border-radius: 999px; background: var(--good); }
+
+form.f { display: grid; gap: 0.8rem; }
+form.f .row2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.8rem; }
+@media (max-width: 680px) { form.f .row2 { grid-template-columns: 1fr; } }
+form.f label.fld { display: grid; gap: 0.3rem; font-size: 0.78rem; color: var(--ink-2); font-weight: 500; }
+form.f input[type="text"], form.f input[type="search"], form.f select, form.f textarea {
+  width: 100%; border-radius: 6px; border: 1px solid var(--line-strong);
+  background: var(--page); color: var(--ink); padding: 0.48rem 0.65rem; font-size: 0.84rem;
+}
+form.f textarea { min-height: 5.5rem; resize: vertical; }
+form.f textarea.code { font-family: var(--font-mono); font-size: 0.78rem; min-height: 7.5rem; }
+form.f .checks { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+form.f label.chk {
+  display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.25rem 0.6rem;
+  border-radius: 5px; border: 1px solid var(--line); background: var(--panel-2);
+  font-size: 0.75rem; font-family: var(--font-mono); cursor: pointer;
+}
+details.fold { border: 1px solid var(--line); border-radius: 8px; padding: 0.65rem 0.9rem; background: var(--panel-2); }
+details.fold summary { cursor: pointer; font-weight: 600; font-size: 0.84rem; color: var(--ink); }
+details.fold[open] summary { margin-bottom: 0.75rem; }
+.key-reveal {
+  font-family: var(--font-mono); font-size: 0.84rem; padding: 0.75rem 0.9rem;
+  border-radius: 8px; background: var(--page); border: 1px solid var(--good);
+  word-break: break-all; margin: 0.5rem 0;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: 1ms !important; }
   .statcard, .volume, svg.hbar .fill, svg.hbar .stripes, svg.hbar .closedfill { animation: none !important; }

@@ -20,6 +20,7 @@ import sys
 
 from . import (
     __version__,
+    checker as checkerm,
     diff as diffm,
     importers as impm,
     isa as isam,
@@ -28,6 +29,7 @@ from . import (
     server as srvm,
     store,
     toolchains as tcm,
+    web_auth as authm,
 )
 
 
@@ -246,10 +248,32 @@ def _cmd_import_facts(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_checker(args: argparse.Namespace) -> int:
+    url = (args.url or os.environ.get("ODL_URL") or os.environ.get("LIBRARY_URL") or "").strip()
+    key = (os.environ.get("ODL_CHECKER_KEY") or os.environ.get("ODL_API_KEY") or "").strip()
+    if not url:
+        print("odl checker requires --url (or ODL_URL).", file=sys.stderr)
+        return 2
+    if not key and not args.dry_run:
+        print("odl checker requires ODL_CHECKER_KEY (or ODL_API_KEY) in the environment.", file=sys.stderr)
+        return 2
+    reg = tcm.discover_toolchains(config_path=args.toolchains)
+    if not reg:
+        print("no local compiler toolchains discovered.", file=sys.stderr)
+        return 2
+    if args.once:
+        res = checkerm.run_once(url, key, reg, dry_run=args.dry_run, toolchain_filter=args.toolchain or "")
+        print(f"done: pending={res['pending']} checked={res['checked']} passed={res['passed']} failed={res['failed']} skipped={res['skipped']}")
+        return 1 if res["failed"] else 0
+    checkerm.run_loop(url, key, reg, interval=args.interval, dry_run=args.dry_run, toolchain_filter=args.toolchain or "")
+    return 0
+
+
 def _cmd_serve(args: argparse.Namespace) -> int:
     prof = profm.load_profile(args.profile)
     base_url = args.base_url or f"http://{args.host}:{args.port}"
-    app = srvm.LibraryApp(args.db, prof, facts_path=args.facts or None, base_url=base_url)
+    auth_cfg = authm.AuthConfig.from_env(host=args.host, base_url=base_url, default_open=prof.public_read)
+    app = srvm.LibraryApp(args.db, prof, facts_path=args.facts or None, base_url=base_url, auth_cfg=auth_cfg)
     if args.seed_probes:
         conn = store.connect(args.db)
         try:
@@ -334,6 +358,14 @@ def main(argv: list[str] | None = None) -> int:
     p_imp.add_argument("--objdiff", default="")
     p_imp.add_argument("--toolchain", default="")
 
+    p_chk = sub.add_parser("checker", help="Poll pending synthetic probes and verify them with local compilers")
+    p_chk.add_argument("--url", default="", help="ODL server URL (or ODL_URL)")
+    p_chk.add_argument("--once", action="store_true", help="Run one verification pass and exit")
+    p_chk.add_argument("--dry-run", action="store_true", help="Verify locally without posting verdicts")
+    p_chk.add_argument("--interval", type=int, default=60, help="Polling interval in seconds")
+    p_chk.add_argument("--toolchain", default="", help="Only verify probes for this toolchain slug")
+    p_chk.add_argument("--toolchains", help="Path to a toolchains.json registry")
+
     p_srv = sub.add_parser("serve", help="Run The Open Decompilation Library HTTP + MCP server")
     p_srv.add_argument("--db", required=True)
     p_srv.add_argument("--facts", default="")
@@ -360,6 +392,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_key(args)
     if args.cmd == "import-facts":
         return _cmd_import_facts(args)
+    if args.cmd == "checker":
+        return _cmd_checker(args)
     if args.cmd == "serve":
         return _cmd_serve(args)
     return 2
