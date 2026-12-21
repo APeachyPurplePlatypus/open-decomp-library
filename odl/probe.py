@@ -187,8 +187,8 @@ _MSVC_DIRECTIVE = re.compile(
 )
 _MSVC_DATA = re.compile(r"^(?:DB|DW|DD|DQ|REAL4|REAL8|BYTE|WORD|DWORD|QWORD)\b", re.I)
 
-# GCC/Clang -S parser
-_GNU_LABEL = re.compile(r"^([A-Za-z_.$][A-Za-z0-9_.$@]*):\s*$")
+# GCC/Clang -S parser (handles trailing `// @sym` or `# @sym` comments emitted by Clang)
+_GNU_LABEL = re.compile(r"^([A-Za-z_.$][A-Za-z0-9_.$@]*):\s*(?:(?://|#|;).*)?$")
 # GNU objdump / llvm-objdump `-d -r` parser
 _OBJDUMP_FUNC = re.compile(r"^[0-9a-fA-F]+\s+<([^>]+)>:\s*$")
 _OBJDUMP_INSN = re.compile(
@@ -399,7 +399,8 @@ def extract_gnu_proc(asm_text: str, symbol: str) -> CompiledAsm:
         if _GNU_LABEL.match(stripped) and not stripped.startswith("."):
             break
         raw_block.append(raw)
-        code = stripped.split("#", 1)[0].split("//", 1)[0].strip()
+        code = stripped.split("//", 1)[0]
+        code = re.sub(r"(?:^|\s+)#(?:\s.*|$)", "", code).strip()
         if not code or code.startswith(".") or code.endswith(":"):
             continue
         norm = re.sub(r"\s+", " ", code).strip().lower()
