@@ -35,6 +35,13 @@ _MSVC_DATA = re.compile(r"^(?:DB|DW|DD|DQ|REAL4|REAL8|BYTE|WORD|DWORD|QWORD)\b",
 
 # GCC/Clang -S parser
 _GNU_LABEL = re.compile(r"^([A-Za-z_.$][A-Za-z0-9_.$@]*):\s*$")
+# GNU objdump / llvm-objdump `-d -r` parser
+_OBJDUMP_FUNC = re.compile(r"^[0-9a-fA-F]+\s+<([^>]+)>:\s*$")
+_OBJDUMP_INSN = re.compile(r"^\s*[0-9a-fA-F]+:\s+(?:[0-9a-fA-F]{2}(?:\s+[0-9a-fA-F]{2})*|[0-9a-fA-F]{8})\s+(.+?)\s*$")
+_OBJDUMP_RELOC = re.compile(r"^\s*[0-9a-fA-F]+:\s+(R_[A-Z0-9_]+)\s+(.+?)\s*$")
+# CodeWarrior PowerPC (`mwcceppc -S` / `-dis`) parser
+_MWCC_FUNC = re.compile(r"^(?:Hunk:\s+Kind=HUNK_GLOBAL_CODE\s+Name=\"([^\"]+)\"|([A-Za-z_.$][A-Za-z0-9_.$@]*):)\s*$")
+_MWCC_DIS_INSN = re.compile(r"^[0-9a-fA-F]{8}:\s+[0-9a-fA-F]{8}\s+(.+?)\s*$")
 
 
 class ProbeError(ValueError):
@@ -246,22 +253,141 @@ def extract_gnu_proc(asm_text: str, symbol: str) -> CompiledAsm:
     return CompiledAsm(found_name, instrs, "\n".join(raw_block), asm_text)
 
 
+def extract_objdump_proc(asm_text: str, symbol: str) -> CompiledAsm:
+    """Extract normalized instructions for `symbol` from GNU `objdump -d -r` or `llvm-objdump -d -r`."""
+    lines = asm_text.replace("\r\n", "\n").splitlines()
+    in_proc = False
+    found_name = ""
+    raw_block: list[str] = []
+    instrs: list[str] = []
+
+    for raw in lines:
+        fm = _OBJDUMP_FUNC.match(raw.strip())
+        if fm:
+            if in_proc:
+                break
+            if _symbol_matches(fm.group(1), symbol) or symbol in fm.group(1):
+                in_proc = True
+                found_name = fm.group(1)
+                raw_block.append(raw)
+            continue
+        if not in_proc:
+            continue
+        if not raw.strip():
+            continue
+        raw_block.append(raw)
+        rm = _OBJDUMP_RELOC.match(raw)
+        if rm and instrs:
+            rtype, target = rm.group(1).upper(), rm.group(2).strip()
+            if "SDA21" in rtype and "@sda21(r2)" not in instrs[-1]:
+                instrs[-1] = f"{instrs[-1]} {target}@sda21(r2)".strip()
+            elif "GPREL" in rtype and "$gp" not in instrs[-1]:
+                instrs[-1] = f"{instrs[-1]} {target}($gp)".strip()
+            elif target and target.lower() not in instrs[-1]:
+                instrs[-1] = f"{instrs[-1]} {target.lower()}".strip()
+            continue
+        im = _OBJDUMP_INSN.match(raw)
+        if im:
+            body = im.group(1).split("#", 1)[0].split(";", 1)[0].strip()
+            if not body:
+                continue
+            norm = re.sub(r"\s+", " ", body).strip().lower()
+            norm = re.sub(r",\s*", ", ", norm)
+            instrs.append(norm)
+
+    if not found_name:
+        available = [m.group(1) for ln in lines if (m := _OBJDUMP_FUNC.match(ln.strip()))]
+        raise ProbeError(f"symbol {symbol!r} not found in objdump output (found: {available[:10]})")
+    return CompiledAsm(found_name, instrs, "\n".join(raw_block), asm_text)
+
+
+def extract_mwcc_proc(asm_text: str, symbol: str) -> CompiledAsm:
+    """Extract normalized instructions from CodeWarrior PPC (`mwcceppc -S` or `-dis`) output."""
+    lines = asm_text.replace("\r\n", "\n").splitlines()
+    in_proc = False
+    found_name = ""
+    raw_block: list[str] = []
+    instrs: list[str] = []
+
+    for raw in lines:
+        stripped = raw.strip()
+        fm = _MWCC_FUNC.match(stripped)
+        if fm:
+            cand = fm.group(1) or fm.group(2) or ""
+            if in_proc and not cand.startswith("."):
+                break
+            if not in_proc and (_symbol_matches(cand, symbol) or symbol in cand):
+                in_proc = True
+                found_name = cand
+                raw_block.append(raw)
+            continue
+        if not in_proc:
+            continue
+        if stripped.startswith(".endfn") or stripped.startswith("Hunk:"):
+            break
+        raw_block.append(raw)
+        dm = _MWCC_DIS_INSN.match(stripped)
+        if dm:
+            body = dm.group(1).split(";", 1)[0].strip()
+        else:
+            body = stripped.split("#", 1)[0].split(";", 1)[0].strip()
+            if not body or body.startswith(".") or body.endswith(":"):
+                continue
+        if not body:
+            continue
+        norm = re.sub(r"\s+", " ", body).strip().lower()
+        norm = re.sub(r",\s*", ", ", norm)
+        instrs.append(norm)
+
+    if not found_name:
+        raise ProbeError(f"symbol {symbol!r} not found in MWCC assembly listing")
+    return CompiledAsm(found_name, instrs, "\n".join(raw_block), asm_text)
+
+
+def _extract_by_parser(parser_name: str, asm_text: str, symbol: str) -> CompiledAsm:
+    p = (parser_name or "gnu").lower()
+    if p == "msvc":
+        return extract_msvc_proc(asm_text, symbol)
+    if p == "objdump":
+        return extract_objdump_proc(asm_text, symbol)
+    if p == "mwcc":
+        return extract_mwcc_proc(asm_text, symbol)
+    return extract_gnu_proc(asm_text, symbol)
+
+
+def _find_disassembler(tc: tcm.Toolchain) -> list[str]:
+    if tc.disassembler:
+        return shlex.split(tc.disassembler, posix=(os.name != "nt"))
+    cands = (
+        ("mips-linux-gnu-objdump", "llvm-objdump", "objdump")
+        if tc.arch == "mips"
+        else ("powerpc-eabi-objdump", "powerpc-linux-gnu-objdump", "llvm-objdump", "objdump")
+    )
+    for exe in cands:
+        found = tcm.shutil.which(exe)
+        if found:
+            return [found]
+    return []
+
+
 def _compile_side(tc: tcm.Toolchain, source: str, flags: str, symbol: str, tag: str, work: pathlib.Path) -> CompiledAsm:
-    src_path = work / f"{tag}.cpp"
+    ext = ".c" if tc.driver == "ido" else ".cpp"
+    src_path = work / f"{tag}{ext}"
     asm_path = work / f"{tag}.asm"
-    obj_path = work / f"{tag}.obj"
+    obj_path = work / f"{tag}.o" if tc.driver != "msvc" else work / f"{tag}.obj"
     src_path.write_text(source, encoding="utf-8", newline="\n")
 
     flag_tokens = shlex.split(flags, posix=(tc.driver != "msvc"))
     env = os.environ.copy()
     env.update(tc.env)
+    wrap = list(tc.wrapper)
 
     if tc.driver == "msvc":
         if tc.include_dirs:
             prev = env.get("INCLUDE", "")
             env["INCLUDE"] = os.pathsep.join(list(tc.include_dirs) + ([prev] if prev else []))
         cmd = [
-            tc.compiler, "/nologo", "/c", "/FA",
+            *wrap, tc.compiler, "/nologo", "/c", "/FA",
             f"/Fa{asm_path}", f"/Fo{obj_path}",
             *flag_tokens,
             str(src_path),
@@ -273,12 +399,64 @@ def _compile_side(tc: tcm.Toolchain, source: str, flags: str, symbol: str, tag: 
         return extract_msvc_proc(asm_path.read_text(encoding="utf-8", errors="replace"), symbol)
 
     if tc.driver in ("gcc", "clang"):
-        cmd = [tc.compiler, "-S", "-o", str(asm_path), *flag_tokens, str(src_path)]
+        cmd = [*wrap, tc.compiler, "-S", "-o", str(asm_path), *flag_tokens, str(src_path)]
         p = subprocess.run(cmd, cwd=str(work), env=env, capture_output=True, text=True, timeout=COMPILE_TIMEOUT)
         if p.returncode != 0 or not asm_path.is_file():
             msg = ((p.stdout or "") + "\n" + (p.stderr or "")).strip()
             raise ProbeError(f"{tc.driver} compile failed for {tag} (exit {p.returncode}): {msg[:600]}")
         return extract_gnu_proc(asm_path.read_text(encoding="utf-8", errors="replace"), symbol)
+
+    if tc.driver == "mwcc":
+        # CodeWarrior PPC: compile to ELF object + disassemble with `-dis` (or configured objdump)
+        cmd = [*wrap, tc.compiler, "-c", "-proc", "gekko", *flag_tokens, "-o", str(obj_path), str(src_path)]
+        p = subprocess.run(cmd, cwd=str(work), env=env, capture_output=True, text=True, timeout=COMPILE_TIMEOUT)
+        if p.returncode != 0 or not obj_path.is_file():
+            msg = ((p.stdout or "") + "\n" + (p.stderr or "")).strip()
+            raise ProbeError(f"MWCC compile failed for {tag} (exit {p.returncode}): {msg[:600]}")
+        dis = _find_disassembler(tc)
+        if dis:
+            dp = subprocess.run([*dis, "-d", "-r", str(obj_path)], cwd=str(work), env=env, capture_output=True, text=True, timeout=COMPILE_TIMEOUT)
+            if dp.returncode == 0 and dp.stdout.strip():
+                return extract_objdump_proc(dp.stdout, symbol)
+        # Fallback: CodeWarrior built-in disassembler `-dis`
+        dp = subprocess.run([*wrap, tc.compiler, "-dis", str(obj_path)], cwd=str(work), env=env, capture_output=True, text=True, timeout=COMPILE_TIMEOUT)
+        if dp.returncode != 0:
+            raise ProbeError(f"MWCC disassemble failed for {tag}: {(dp.stderr or dp.stdout)[:400]}")
+        return extract_mwcc_proc(dp.stdout, symbol)
+
+    if tc.driver == "ido":
+        # SGI IDO 5.3 MIPS: compile `.c` -> `.o` then disassemble with objdump/llvm-objdump `-d -r`
+        cmd = [*wrap, tc.compiler, "-c", *flag_tokens, "-o", str(obj_path), str(src_path)]
+        p = subprocess.run(cmd, cwd=str(work), env=env, capture_output=True, text=True, timeout=COMPILE_TIMEOUT)
+        if p.returncode != 0 or not obj_path.is_file():
+            msg = ((p.stdout or "") + "\n" + (p.stderr or "")).strip()
+            raise ProbeError(f"IDO compile failed for {tag} (exit {p.returncode}): {msg[:600]}")
+        dis = _find_disassembler(tc)
+        if not dis:
+            raise ProbeError("IDO driver requires objdump or llvm-objdump (set toolchain.disassembler or install binutils/llvm)")
+        dp = subprocess.run([*dis, "-d", "-r", str(obj_path)], cwd=str(work), env=env, capture_output=True, text=True, timeout=COMPILE_TIMEOUT)
+        if dp.returncode != 0 or not dp.stdout.strip():
+            raise ProbeError(f"IDO disassemble failed for {tag}: {(dp.stderr or dp.stdout)[:400]}")
+        return extract_objdump_proc(dp.stdout, symbol)
+
+    if tc.driver == "command":
+        if not tc.command_template:
+            raise ProbeError(f"toolchain {tc.id!r} uses driver='command' without command_template")
+        rendered = tc.command_template.format(
+            compiler=tc.compiler,
+            src=str(src_path),
+            asm=str(asm_path),
+            obj=str(obj_path),
+            flags=flags,
+            symbol=symbol,
+        )
+        cmd = shlex.split(rendered, posix=(os.name != "nt"))
+        p = subprocess.run(cmd, cwd=str(work), env=env, capture_output=True, text=True, timeout=COMPILE_TIMEOUT)
+        if p.returncode != 0:
+            msg = ((p.stdout or "") + "\n" + (p.stderr or "")).strip()
+            raise ProbeError(f"command driver failed for {tag} (exit {p.returncode}): {msg[:600]}")
+        text = asm_path.read_text(encoding="utf-8", errors="replace") if asm_path.is_file() else (p.stdout or "")
+        return _extract_by_parser(tc.parser or "objdump", text, symbol)
 
     raise ProbeError(f"unsupported toolchain driver {tc.driver!r}")
 

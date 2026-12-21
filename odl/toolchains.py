@@ -19,8 +19,8 @@ from typing import Any
 
 @dataclasses.dataclass(frozen=True)
 class Toolchain:
-    id: str                         # e.g. 'x64/msvc-17.00', 'x86/msvc-17.00', 'x86/msvc-2008-sp1'
-    driver: str                     # 'msvc' | 'gcc' | 'clang' | 'command'
+    id: str                         # e.g. 'x64/msvc-17.00', 'x86/msvc-2008-sp1', 'ppc/mwcc-2.4.7', 'mips/ido-5.3'
+    driver: str                     # 'msvc' | 'gcc' | 'clang' | 'mwcc' | 'ido' | 'command'
     arch: str                       # 'x64' | 'x86' | 'arm' | 'arm64' | 'ppc' | 'mips'
     isa_pack: str                   # 'x64-msvc' | 'x86-msvc' | 'ppc-mwcc' | 'mips-ido' | 'base'
     compiler: str                   # executable path
@@ -29,9 +29,12 @@ class Toolchain:
     command_template: str = ""      # optional for driver='command'
     version: str = ""
     aliases: tuple[str, ...] = ()
+    wrapper: tuple[str, ...] = ()   # optional prefix command, e.g. ['wibo'] or ['wine'] or ['wsl', '--']
+    disassembler: str = ""          # optional objdump / llvm-objdump path for ELF object drivers (ido/mwcc)
+    parser: str = ""                # optional ASM parser override: 'msvc' | 'gnu' | 'mwcc' | 'objdump'
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        d: dict[str, Any] = {
             "id": self.id,
             "driver": self.driver,
             "arch": self.arch,
@@ -41,6 +44,13 @@ class Toolchain:
             "version": self.version,
             "aliases": list(self.aliases),
         }
+        if self.wrapper:
+            d["wrapper"] = list(self.wrapper)
+        if self.disassembler:
+            d["disassembler"] = self.disassembler
+        if self.parser:
+            d["parser"] = self.parser
+        return d
 
 
 def _probe_msvc_version(cl_path: pathlib.Path) -> tuple[str, str]:
@@ -81,13 +91,15 @@ def _vc_include_dirs(cl_path: pathlib.Path) -> tuple[str, ...]:
 def _discover_msvc_root(root: pathlib.Path, out: dict[str, Toolchain]) -> None:
     if not root.is_dir():
         return
-    # Standard VC/bin layouts across VS2003..VS2015
+    # Standard VC/bin layouts across VC 2003 Toolkit..VS2015
     candidates = [
         ("x64", "x64-msvc", "VC/bin/x86_amd64/cl.exe"),
         ("x64", "x64-msvc", "VC/bin/amd64/cl.exe"),
         ("x64", "x64-msvc", "VC/Bin/x86_x64/cl.exe"),
         ("x86", "x86-msvc", "VC/bin/cl.exe"),
         ("x86", "x86-msvc", "VC/Bin/cl.exe"),
+        ("x86", "x86-msvc", "bin/cl.exe"),
+        ("x86", "x86-msvc", "Bin/cl.exe"),
         ("arm", "base", "VC/bin/x86_arm/cl.exe"),
     ]
     vc_bases = [root]
@@ -155,6 +167,9 @@ def load_config_file(path: str | pathlib.Path) -> dict[str, Toolchain]:
             command_template=entry.get("command_template", ""),
             version=entry.get("version", ""),
             aliases=tuple(entry.get("aliases") or ()),
+            wrapper=tuple(entry.get("wrapper") or ()),
+            disassembler=entry.get("disassembler", ""),
+            parser=entry.get("parser", ""),
         )
         out[tc.id] = tc
     return out
@@ -176,13 +191,40 @@ def discover_toolchains(config_path: str | pathlib.Path | None = None,
             if part.strip():
                 roots.append(pathlib.Path(part.strip()))
 
-    # Look in CWD and repo parent for conventional portable toolchain folders (vs2012, vs2008, vs2005, vs2003)
+    # Look in CWD and repo parent for conventional portable toolchain folders (vs2012, vs2008/vc9sp1, vs2005, vs2003/vc71tk)
     repo_root = pathlib.Path(__file__).resolve().parent.parent
     for anchor in (pathlib.Path.cwd(), repo_root, repo_root.parent):
-        for folder in ("vs2012", "vs2008", "vs2005", "vs2003"):
+        for folder in (
+            "vs2012", "vs2008", "vc9sp1", "vs2005", "vs2003", "vc71tk",
+            "toolchains/vc9sp1", "toolchains/vc71tk",
+            "ext/spore-decomp/work/toolchain/vc9sp1", "ext/spore-decomp/work/toolchain/vc71tk",
+        ):
             cand = anchor / folder
             if cand.is_dir() and cand not in roots:
                 roots.append(cand)
+        # Conventional MWCC PPC & SGI IDO portable paths
+        for tid, drv, arch, pack, rels, aliases in (
+            (
+                "ppc/mwcc-2.4.7", "mwcc", "ppc", "ppc-mwcc",
+                ("toolchains/mwcc-2.4.7/mwcceppc.exe", "toolchains/mwcc/mwcceppc.exe", "mwcc/mwcceppc.exe"),
+                ("ppc/mwcc",),
+            ),
+            (
+                "mips/ido-5.3", "ido", "mips", "mips-ido",
+                ("toolchains/ido-5.3/cc", "toolchains/ido-5.3/cc.exe", "ido-5.3/cc"),
+                ("mips/ido",),
+            ),
+        ):
+            if tid in out:
+                continue
+            for rel in rels:
+                exe = anchor / rel
+                if exe.is_file():
+                    out[tid] = Toolchain(
+                        id=tid, driver=drv, arch=arch, isa_pack=pack,
+                        compiler=str(exe), version=tid.split("-")[-1], aliases=aliases,
+                    )
+                    break
 
     for r in roots:
         _discover_msvc_root(r, out)

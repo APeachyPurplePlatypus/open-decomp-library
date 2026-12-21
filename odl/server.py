@@ -32,7 +32,7 @@ READ_TOOLS = {
 WRITE_TOOLS = {
     "post_claim", "amend_claim", "confirm", "post_check", "challenge", "resolve_challenge",
     "retire_claim", "mark_duplicate", "applied", "tried", "record_match",
-    "create_section", "create_roadmap", "review_submit",
+    "create_section", "create_roadmap", "sync_roadmap", "review_submit",
 }
 
 STATIC_DIR = pathlib.Path(__file__).resolve().parent / "static"
@@ -582,6 +582,8 @@ class LibraryApp:
             return {"section": store.create_section(conn, actor, data)}
         if tool == "create_roadmap":
             return {"roadmap": store.create_roadmap(conn, actor, data)}
+        if tool == "sync_roadmap":
+            return store.sync_roadmap_progress(conn, actor, data)
         if tool == "review_submit":
             return {"review": store.submit_rubric_review(conn, self.profile, actor, data)}
         raise store.StoreError(404, f"unknown write tool {tool!r}")

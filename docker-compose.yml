@@ -1,7 +1,7 @@
 services:
   odl:
-    platform: linux/arm64
-    image: open-decomp-library:1
+    build: .
+    image: open-decomp-library:latest
     container_name: open-decomp-library
     restart: unless-stopped
     environment:
@@ -10,8 +10,8 @@ services:
       ODL_DB: /data/odl.sqlite3
       ODL_FACTS: /data/facts.sqlite3
       ODL_PROFILE: commons
-      ODL_BASE_URL: https://odl.hashemlabs.com
-      ODL_ADMINS: ${ODL_ADMINS:-chaosen3}
+      ODL_BASE_URL: ${ODL_BASE_URL:-http://127.0.0.1:8096}
+      ODL_ADMINS: ${ODL_ADMINS:-owner}
       ODL_OPEN_MEMBERSHIP: ${ODL_OPEN_MEMBERSHIP:-1}
       ODL_TRUST_PROXY: "1"
       ODL_BACKUP_HOURS: "24"

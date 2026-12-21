@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test-and-validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Validate all clean-room synthetic probes
+        run: python -m odl probe validate probes/
+
+      - name: Run full stdlib test suite
+        run: python -m unittest discover -s tests -p "test_*.py" -v
+
+      - name: Syntax-check vendored/progressive JS assets
+        run: |
+          node --check odl/static/odl.js
+          node --check odl/static/search.js
+          node --check odl/static/highlight.js
+
+      - name: Clean-room repository hygiene check
+        run: |
+          python -c "
+          import pathlib, sys
+          root = pathlib.Path('.')
+          bad = []
+          for p in root.rglob('*'):
+              if '.git' in p.parts or not p.is_file():
+                  continue
+              if p.suffix.lower() in ('.sqlite', '.sqlite3', '.db', '.exe', '.dll', '.pdb'):
+                  bad.append(str(p))
+          if bad:
+              print('Forbidden binary/DB artifacts in repo:', bad, file=sys.stderr)
+              sys.exit(1)
+          print('Clean-room hygiene check passed.')
+          "

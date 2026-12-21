@@ -494,3 +494,369 @@ def import_spore_repo(
         units=list(units_seen.values()),
         globals_=globals_out,
     )
+
+
+# ---------------------------------------------------------------------------- Roadmap Progress Sync (Clean-Room Markers / objdiff)
+
+_AT_ADDR_RE = re.compile(r"//\s*@\s*(0x[0-9a-fA-F]{6,16})\b")
+
+
+def scan_matched_targets(source_path: str | pathlib.Path) -> list[str]:
+    """Scan a decomp repo `src/` tree for `// @ 0x...` matched-function markers OR an objdiff JSON report.
+
+    Clean-room by design: reads only address/symbol match markers — never stores or copies source code.
+    """
+    p = pathlib.Path(source_path)
+    matched: set[str] = set()
+    if p.is_file():
+        data = json.loads(p.read_text(encoding="utf-8"))
+        for u in data.get("units") or []:
+            uname = str(u.get("name") or "")
+            for fn in u.get("functions") or []:
+                pct = float(fn.get("fuzzy_match_percent") or 0.0)
+                if pct < 99.999:
+                    continue
+                addr = fn.get("virtual_address") or fn.get("address")
+                if isinstance(addr, int) and addr > 0:
+                    matched.add(f"0x{addr:08x}")
+                elif isinstance(addr, str) and addr.strip():
+                    try:
+                        matched.add(store.norm_target(addr))
+                    except store.StoreError:
+                        pass
+                nm = str(fn.get("name") or "").strip()
+                if nm and uname:
+                    matched.add(f"unit:{uname}::{nm}")
+        return sorted(matched)
+
+    if p.is_dir():
+        scan_root = (p / "src") if (p / "src").is_dir() else p
+        for ext in ("*.cpp", "*.c", "*.cc", "*.cxx"):
+            for fp in scan_root.rglob(ext):
+                try:
+                    txt = fp.read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    continue
+                for m in _AT_ADDR_RE.finditer(txt):
+                    try:
+                        matched.add(store.norm_target(m.group(1)))
+                    except store.StoreError:
+                        pass
+        return sorted(matched)
+
+    raise FileNotFoundError(f"roadmap progress source not found: {source_path}")
+
+
+# ---------------------------------------------------------------------------- CC0 units.json & Generic Linker .map Facts Importers
+
+_COMPILER_SLUG_MAP = {
+    "vs2003": "x86/msvc-2003",
+    "vc71": "x86/msvc-2003",
+    "vs2005": "x86/msvc-2005",
+    "vc8": "x86/msvc-2005",
+    "vs2008": "x86/msvc-2008-sp1",
+    "vc9": "x86/msvc-2008-sp1",
+    "vs2012": "x64/msvc-17.00",
+    "vc11": "x64/msvc-17.00",
+    "mwcc": "ppc/mwcc-2.4.7",
+    "ido": "mips/ido-5.3",
+}
+
+
+def import_units_json(
+    units_json_path: str | pathlib.Path,
+    dest_facts_db: str | pathlib.Path,
+    *,
+    project_name: str = "f3decomp",
+    default_toolchain: str = "",
+    credit: str = "",
+) -> dict[str, Any]:
+    """Import CC0 `build/units.json` (used by f3_decomp / fnv_decomp) into a read-only `facts.sqlite3`."""
+    p = pathlib.Path(units_json_path)
+    data = json.loads(p.read_text(encoding="utf-8"))
+    raw_units = data.get("units") if isinstance(data, dict) else data
+    if isinstance(raw_units, dict):
+        unit_items = [{"source": k, **(v if isinstance(v, dict) else {})} for k, v in raw_units.items()]
+    elif isinstance(raw_units, list):
+        unit_items = raw_units
+    else:
+        raise ValueError("units.json missing 'units' list or mapping")
+
+    fns: list[dict[str, Any]] = []
+    units_out: list[dict[str, Any]] = []
+    seen_addr: set[str] = set()
+
+    for u in unit_items:
+        if not isinstance(u, dict):
+            continue
+        src_name = str(u.get("source") or u.get("unit") or u.get("name") or "unknown").strip()
+        comp_raw = str(u.get("compiler") or "").strip().lower()
+        tc = _COMPILER_SLUG_MAP.get(comp_raw, default_toolchain or comp_raw)
+        fl = u.get("flags") or ""
+        flags_str = " ".join(str(x) for x in fl) if isinstance(fl, list) else str(fl)
+        mod = src_name.split("/")[1] if src_name.startswith("src/") and "/" in src_name[4:] else src_name.split("/")[0]
+        u_fns = u.get("functions") or []
+        units_out.append({
+            "unit": src_name,
+            "module": mod,
+            "toolchain": tc,
+            "flags": flags_str,
+            "function_count": len(u_fns),
+        })
+        for fn in u_fns:
+            if not isinstance(fn, dict):
+                continue
+            addr_raw = str(fn.get("address") or "").strip()
+            if not addr_raw:
+                continue
+            try:
+                tref = store.norm_target(addr_raw)
+            except store.StoreError:
+                continue
+            if tref in seen_addr:
+                continue
+            seen_addr.add(tref)
+            sym = str(fn.get("symbol") or fn.get("name") or f"sub_{tref[2:]}").strip()
+            sz = int(fn.get("size") or 0)
+            fns.append({
+                "target_ref": tref,
+                "address": tref,
+                "size": max(0, sz),
+                "name": sym,
+                "decorated": sym if sym.startswith("?") else "",
+                "unit": src_name,
+                "module": mod,
+                "toolchain": tc,
+                "tier": "high",
+                "source": f"{project_name}/build/units.json",
+                "cite": f"// src: {project_name} {tref}",
+            })
+
+    return factsm.build_facts_db(
+        dest_facts_db,
+        meta={
+            "source": f"{project_name}/build/units.json",
+            "credit": credit or f"{project_name} (CC0 build/units.json metadata)",
+            "profile": project_name,
+        },
+        functions=fns,
+        units=units_out,
+    )
+
+
+_MSVC_MAP_ROW = re.compile(
+    r"^\s*[0-9a-fA-F]{4}:[0-9a-fA-F]{8}\s+(\S+)\s+([0-9a-fA-F]{8,16})\s+[fi]\s+(?:i\s+)?(\S+)"
+)
+_MWLD_MAP_ROW = re.compile(
+    r"^\s*([0-9a-fA-F]{8})\s+([0-9a-fA-F]{6,8})\s+([0-9a-fA-F]{8})\s+\d+\s+(\S+)\s+(\S+)"
+)
+_GNULD_MAP_ROW = re.compile(
+    r"^\s+0x([0-9a-fA-F]{6,16})\s+([A-Za-z_.$?][A-Za-z0-9_.$@?~<>:]*)\s*$"
+)
+
+
+def import_linker_map(
+    map_path: str | pathlib.Path,
+    dest_facts_db: str | pathlib.Path,
+    *,
+    project_name: str = "project",
+    toolchain: str = "",
+    credit: str = "",
+) -> dict[str, Any]:
+    """Import an MSVC, CodeWarrior (`mwld`), or GNU `ld` linker `.map` file into read-only `facts.sqlite3`."""
+    p = pathlib.Path(map_path)
+    fns: list[dict[str, Any]] = []
+    units_seen: dict[str, dict[str, Any]] = {}
+    seen_addr: set[str] = set()
+    cur_unit = ""
+
+    for raw in p.read_text(encoding="utf-8", errors="replace").splitlines():
+        m = _MSVC_MAP_ROW.match(raw)
+        if m:
+            sym, hex_va, unit = m.group(1), m.group(2), m.group(3)
+            tref = f"0x{int(hex_va, 16):08x}"
+            sz = 0
+        else:
+            m2 = _MWLD_MAP_ROW.match(raw)
+            if m2:
+                sz = int(m2.group(2), 16)
+                tref = f"0x{int(m2.group(3), 16):08x}"
+                sym, unit = m2.group(4), m2.group(5)
+            else:
+                # Track GNU ld current section/object line
+                s = raw.strip()
+                if s.endswith(".o") or s.endswith(".obj") or ".a(" in s:
+                    cur_unit = s.split()[-1]
+                m3 = _GNULD_MAP_ROW.match(raw)
+                if not m3:
+                    continue
+                tref = f"0x{int(m3.group(1), 16):08x}"
+                sym, unit, sz = m3.group(2), cur_unit or "linker.map", 0
+
+        if tref in seen_addr:
+            continue
+        seen_addr.add(tref)
+        fns.append({
+            "target_ref": tref,
+            "address": tref,
+            "size": sz,
+            "name": sym,
+            "decorated": sym if sym.startswith("?") else "",
+            "unit": unit,
+            "module": unit.split(":")[0] if ":" in unit else unit.split("/")[0],
+            "toolchain": toolchain,
+            "tier": "high",
+            "source": p.name,
+            "cite": f"// src: {project_name} {tref}",
+        })
+        u = units_seen.setdefault(unit, {"unit": unit, "module": unit.split("/")[0], "toolchain": toolchain, "flags": "", "function_count": 0})
+        u["function_count"] += 1
+
+    return factsm.build_facts_db(
+        dest_facts_db,
+        meta={
+            "source": p.name,
+            "credit": credit or f"{project_name} linker .map symbol index",
+            "profile": project_name,
+        },
+        functions=fns,
+        units=list(units_seen.values()),
+    )
+
+
+# ---------------------------------------------------------------------------- Read-Only f4decomp board/ Clean-Room Distiller
+
+_F4_TAG_TO_SECTION = {
+    "havok": "mw/havok",
+    "gamebryo": "mw/gamebryo",
+    "scaleform": "mw/scaleform",
+    "umbra": "mw/umbra",
+    "dinkumware": "mw/dinkumware",
+    "stl": "mw/dinkumware",
+}
+
+
+def distill_f4board_db(
+    board_db_path: str | pathlib.Path,
+    dest_bundle_json: str | pathlib.Path,
+    *,
+    statuses: tuple[str, ...] = ("confirmed", "proposed"),
+    toolchain_slug: str = "x64/msvc-17.00",
+    isa_pack: str = "x64-msvc",
+) -> dict[str, Any]:
+    """Read-only clean-room distiller from a legacy `f4decomp/board` SQLite DB -> `odl.bundle.v1` JSON.
+
+    Opens the source SQLite database strictly in read-only URI mode (`mode=ro`), filters every claim
+    through `odl.guard.check_content`, drops any game-address-bound project probes or guarded hits,
+    and preserves clean-room prose, symptoms, tags, and anonymized applied match counts.
+    """
+    import sqlite3 as _sq
+    from . import guard as guardm, isa as isam
+
+    src_p = pathlib.Path(board_db_path).resolve()
+    if not src_p.is_file():
+        raise FileNotFoundError(f"board SQLite not found: {src_p}")
+    uri = src_p.as_uri() + "?mode=ro"
+    conn = _sq.connect(uri, uri=True, timeout=15.0)
+    conn.row_factory = _sq.Row
+    try:
+        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+        if "claims" not in tables:
+            raise ValueError("source SQLite has no 'claims' table")
+        has_tags = "claim_tags" in tables
+        has_applied = "applied_records" in tables
+        has_dupes = "claim_duplicates" in tables
+        ph = ",".join("?" for _ in statuses)
+        rows = conn.execute(f"SELECT * FROM claims WHERE status IN ({ph}) ORDER BY seq ASC", statuses).fetchall()
+
+        pack = isam.load_pack(isa_pack)
+        valid_syms = set(pack.symptom_ids)
+        distilled: list[dict[str, Any]] = []
+        skipped_guard = 0
+        skipped_dupe = 0
+
+        for r in rows:
+            cid = str(r["id"])
+            if has_dupes:
+                if conn.execute("SELECT 1 FROM claim_duplicates WHERE claim_id = ?", (cid,)).fetchone():
+                    skipped_dupe += 1
+                    continue
+            title = str(r["title"] or "").strip()
+            body = str(r["body"] or "").strip()
+            fix = str(r["fix"] or "").strip()
+            if not title or not body:
+                continue
+            # Mandatory clean-room & secret guard (never leaks game bytes, listings, or secrets)
+            try:
+                guardm.check_content(title, "title")
+                guardm.check_content(body, "body")
+                guardm.check_content(fix, "fix")
+            except guardm.GuardRefusal:
+                skipped_guard += 1
+                continue
+
+            tags: list[str] = []
+            if has_tags:
+                tags = [str(t[0]).lower() for t in conn.execute("SELECT tag FROM claim_tags WHERE claim_id = ?", (cid,)).fetchall()]
+            raw_syms = json.loads(r["symptoms"] or "[]") if r["symptoms"] else []
+            syms = [s for s in raw_syms if isinstance(s, str) and s in valid_syms]
+            secs = [toolchain_slug, "x64/msvc"]
+            for tg in tags:
+                mapped = _F4_TAG_TO_SECTION.get(tg)
+                if mapped and mapped not in secs:
+                    secs.append(mapped)
+
+            applied_counts = {"matched": 0, "missed": 0, "partial": 0}
+            if has_applied:
+                for ar in conn.execute("SELECT outcome, COUNT(*) AS n FROM applied_records WHERE claim_id = ? GROUP BY outcome", (cid,)).fetchall():
+                    oc = str(ar["outcome"] or "").lower()
+                    if oc in applied_counts:
+                        applied_counts[oc] = int(ar["n"] or 0)
+
+            raw_kind = str(r["kind"] or "inferred")
+            # Distilled legacy claims drop game-address-bound probes, so measured claims downgrade cleanly to inferred
+            # until re-verified with a clean-room synthetic probe.
+            dist_kind = "inferred" if raw_kind == "measured" else raw_kind
+            distilled.append({
+                "id": cid,
+                "title": title,
+                "body": body,
+                "kind": dist_kind,
+                "isa_pack": isa_pack,
+                "status": str(r["status"] or "proposed"),
+                "fix": fix,
+                "size_band": str(r["size_band"] or ""),
+                "symptoms": syms,
+                "patterns": [],
+                "sections": secs,
+                "tags": tags + ["f4decomp-distilled"],
+                "provenance": {
+                    "source": "f4decomp-board",
+                    "orig_id": cid,
+                    "orig_kind": raw_kind,
+                    "orig_status": str(r["status"]),
+                    "applied_counts": applied_counts,
+                },
+            })
+    finally:
+        conn.close()
+
+    bundle = {
+        "schema": "odl.bundle.v1",
+        "exported_at": store.utc_now(),
+        "profile": "f4decomp",
+        "sections": [],
+        "claims": distilled,
+        "roadmaps": [],
+    }
+    out_p = pathlib.Path(dest_bundle_json)
+    out_p.parent.mkdir(parents=True, exist_ok=True)
+    out_p.write_text(json.dumps(bundle, indent=2), encoding="utf-8", newline="\n")
+    return {
+        "ok": True,
+        "out": str(out_p),
+        "distilled": len(distilled),
+        "skipped_guard": skipped_guard,
+        "skipped_duplicates": skipped_dupe,
+    }
+

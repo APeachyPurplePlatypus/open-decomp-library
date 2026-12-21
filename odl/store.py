@@ -1439,6 +1439,62 @@ def get_roadmap(conn: sqlite3.Connection, roadmap_id: str) -> dict[str, Any]:
     return d
 
 
+def sync_roadmap_progress(
+    conn: sqlite3.Connection,
+    actor: Actor,
+    data: dict[str, Any],
+) -> dict[str, Any]:
+    """Update roadmap target states (e.g. from objdiff report or repo // @ 0x... scan) and recount progress."""
+    matched_raw = data.get("matched") or []
+    held_raw = data.get("held") or []
+    open_raw = data.get("open") or []
+    rid_filter = str(data.get("roadmap_id") or "").strip().upper()
+
+    state_map: dict[str, str] = {}
+    for st, items in (("open", open_raw), ("held", held_raw), ("matched", matched_raw)):
+        for t in items:
+            try:
+                state_map[norm_target(t)] = st
+            except StoreError:
+                continue
+
+    if rid_filter:
+        rm_ids = [rid_filter]
+        if not conn.execute("SELECT 1 FROM roadmaps WHERE id = ?", (rid_filter,)).fetchone():
+            raise StoreError(404, f"roadmap {rid_filter!r} not found")
+    else:
+        rm_ids = [r["id"] for r in conn.execute("SELECT id FROM roadmaps WHERE status = 'active'").fetchall()]
+
+    updated = 0
+    touched_rms: list[str] = []
+    for rid in rm_ids:
+        rows = conn.execute("SELECT target_ref, state FROM roadmap_targets WHERE roadmap_id = ?", (rid,)).fetchall()
+        rm_changed = 0
+        for r in rows:
+            tref = r["target_ref"]
+            new_st = state_map.get(tref)
+            if new_st and new_st != r["state"]:
+                conn.execute(
+                    "UPDATE roadmap_targets SET state = ? WHERE roadmap_id = ? AND target_ref = ?",
+                    (new_st, rid, tref),
+                )
+                rm_changed += 1
+                updated += 1
+        if rm_changed:
+            _recount_roadmap(conn, rid)
+            touched_rms.append(rid)
+
+    if updated:
+        _log_event(conn, "roadmap.sync", ",".join(touched_rms) or rid_filter or "all", actor, f"Synced {updated} roadmap target(s)")
+        _log_audit(conn, actor, "sync_roadmap", ",".join(touched_rms) or "all", True, f"updated={updated}")
+
+    return {
+        "updated": updated,
+        "roadmaps_touched": touched_rms,
+        "roadmaps": [get_roadmap(conn, rid) for rid in rm_ids],
+    }
+
+
 def submit_rubric_review(conn: sqlite3.Connection, profile: profm.ProjectProfile, actor: Actor, data: dict[str, Any]) -> dict[str, Any]:
     tgt = norm_target(data.get("target") or data.get("address"))
     verdict = str(data.get("verdict") or "").strip().lower()

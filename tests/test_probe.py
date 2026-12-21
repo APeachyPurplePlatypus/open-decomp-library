@@ -56,6 +56,57 @@ class ProbeValidationTests(unittest.TestCase):
             doc = json.loads(p.read_text(encoding="utf-8"))
             probe.validate_probe_doc(doc)
 
+    def test_objdump_and_mwcc_parsers_handle_mips_and_ppc_probes(self):
+        mips_a = """
+00000000 <read_counter>:
+   0: 8f820000  lw v0,0($gp)
+      0: R_MIPS_GPREL16 g_counter
+   4: 03e00008  jr ra
+   8: 24420001  addiu v0,v0,1
+"""
+        mips_b = """
+00000000 <read_counter>:
+   0: 3c020000  lui v0,0x0
+      0: R_MIPS_HI16 g_counter
+   4: 8c420000  lw v0,0(v0)
+      4: R_MIPS_LO16 g_counter
+   8: 03e00008  jr ra
+   c: 24420001  addiu v0,v0,1
+"""
+        pa = probe.extract_objdump_proc(mips_a, "read_counter")
+        pb = probe.extract_objdump_proc(mips_b, "read_counter")
+        doc_mips = json.loads((PROBES_DIR / "mips-ido-5.3" / "mips_gp_rel.json").read_text(encoding="utf-8"))
+        ok, checks = probe._eval_expect(doc_mips["probe"]["expect"], pa, pb)
+        self.assertTrue(ok, checks)
+
+        ppc_a = """
+00000000 <scale_f32>:
+   0: c0020000  lfs f0,0(r2)
+      0: R_PPC_EMB_SDA21 .sdata2
+   4: ec210072  fmuls f1,f1,f0
+   8: 4e800020  blr
+"""
+        ppc_b = """
+00000000 <scale_f32>:
+   0: 3c600000  lis r3,0
+   4: c0030000  lfs f0,0(r3)
+   8: ec210072  fmuls f1,f1,f0
+   c: 4e800020  blr
+"""
+        qa = probe.extract_objdump_proc(ppc_a, "scale_f32")
+        qb = probe.extract_objdump_proc(ppc_b, "scale_f32")
+        doc_ppc = json.loads((PROBES_DIR / "ppc-mwcc-2.4.7" / "ppc_sdata2_float.json").read_text(encoding="utf-8"))
+        ok2, checks2 = probe._eval_expect(doc_ppc["probe"]["expect"], qa, qb)
+        self.assertTrue(ok2, checks2)
+
+        mwcc_dis = """
+Hunk: Kind=HUNK_GLOBAL_CODE Name="mask_low"
+00000000: 5463063E clrlwi r3,r3,24
+00000004: 4E800020 blr
+"""
+        mw = probe.extract_mwcc_proc(mwcc_dis, "mask_low")
+        self.assertEqual(mw.instructions, ["clrlwi r3, r3, 24", "blr"])
+
 
 class LiveCompilerProbeTests(unittest.TestCase):
     @classmethod

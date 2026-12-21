@@ -6,15 +6,13 @@ param(
     [string]$ContextTar = '',
     [switch]$BuildOnly
 )
-# Deploy The Open Decompilation Library to CHAOSEN3-PI5 (Portainer env 12) as its own standalone stack.
-# Never touches stack 146 (f4decomp-library) or its volume.
+# Deploy The Open Decompilation Library to a Portainer Docker endpoint as its own standalone stack.
 # Token is loaded from user env var PORTAINER_TOKEN via ptn_lib.ps1 and never printed.
 $ErrorActionPreference = 'Stop'
-$ENVID = 12
-$PI_IP = '10.41.6.150'
+$ENVID = if ($env:ODL_PORTAINER_ENV) { [int]$env:ODL_PORTAINER_ENV } else { 12 }
 $STACK_NAME = 'open-decomp-library'
 $IMAGE = "open-decomp-library:$Tag"
-if (-not $BaseUrl) { $BaseUrl = "http://${PI_IP}:${Port}" }
+if (-not $BaseUrl) { $BaseUrl = "http://127.0.0.1:${Port}" }
 
 $repo = $PSScriptRoot
 $ptnLib = Join-Path (Split-Path $repo -Parent) 'tools\ptn_lib.ps1'
@@ -31,7 +29,7 @@ if (-not $ContextTar) {
 }
 if (-not (Test-Path $ContextTar)) { throw "Context tar missing: $ContextTar" }
 
-# 2. Build linux/arm64 image on CHAOSEN3-PI5 via Portainer Docker API
+# 2. Build linux/arm64 image on Portainer Docker endpoint via API
 $dk = "$PB/endpoints/$ENVID/docker"
 "building $IMAGE (linux/arm64) on env $ENVID..."
 $out = Invoke-WebRequest -SkipCertificateCheck -Method Post `

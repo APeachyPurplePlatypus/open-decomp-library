@@ -270,11 +270,52 @@ def _cmd_import_facts(args: argparse.Namespace) -> int:
         res = impm.import_spore_repo(args.input, args.out, profile=prof)
     elif args.format == "objdiff-report":
         res = impm.import_objdiff_report(args.input, args.out, project_name=args.profile or "objdiff", toolchain=args.toolchain or "")
+    elif args.format == "units-json":
+        res = impm.import_units_json(args.input, args.out, project_name=args.profile or "f3decomp", default_toolchain=args.toolchain or "")
+    elif args.format == "linker-map":
+        res = impm.import_linker_map(args.input, args.out, project_name=args.profile or "project", toolchain=args.toolchain or "")
     else:
         print(f"unsupported facts format {args.format!r}", file=sys.stderr)
         return 2
     print(json.dumps(res, indent=2))
     return 0
+
+
+def _cmd_sync_roadmaps(args: argparse.Namespace) -> int:
+    matched = impm.scan_matched_targets(args.source)
+    payload: dict[str, object] = {"matched": matched}
+    if args.roadmap:
+        payload["roadmap_id"] = args.roadmap
+    if args.db:
+        conn = store.connect(args.db)
+        try:
+            m = store.ensure_member(conn, args.actor, trusted=True, is_admin=True)
+            actor = store.Actor(member_id=m["id"], login=m["login"], is_admin=True, model="sync", harness="odl sync-roadmaps")
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                res = store.sync_roadmap_progress(conn, actor, payload)
+                conn.execute("COMMIT")
+            except Exception:
+                conn.execute("ROLLBACK")
+                raise
+        finally:
+            conn.close()
+        print(json.dumps({"scanned_matched": len(matched), **res}, indent=2))
+        return 0
+    url = (args.url or os.environ.get("ODL_URL") or "").strip()
+    key = (os.environ.get("ODL_API_KEY") or os.environ.get("ODL_CHECKER_KEY") or "").strip()
+    if not url or not key:
+        print("odl sync-roadmaps requires --db FILE or (--url URL with ODL_API_KEY in env).", file=sys.stderr)
+        return 2
+    res = checkerm._api_call(url, "sync_roadmap", payload, key)
+    print(json.dumps({"scanned_matched": len(matched), **res}, indent=2))
+    return 0 if res.get("ok") else 1
+
+
+def _cmd_distill_board(args: argparse.Namespace) -> int:
+    res = impm.distill_f4board_db(args.board_db, args.out)
+    print(json.dumps(res, indent=2))
+    return 0 if res.get("ok") else 1
 
 
 def _cmd_checker(args: argparse.Namespace) -> int:
@@ -408,12 +449,23 @@ def main(argv: list[str] | None = None) -> int:
     p_kc.add_argument("--checker", action="store_true")
 
     p_imp = sub.add_parser("import-facts", help="Build a read-only facts.sqlite3 from project symbols")
-    p_imp.add_argument("--format", required=True, choices=["spore-names", "spore-repo", "objdiff-report"])
+    p_imp.add_argument("--format", required=True, choices=["spore-names", "spore-repo", "objdiff-report", "units-json", "linker-map"])
     p_imp.add_argument("--input", required=True)
     p_imp.add_argument("--out", required=True)
     p_imp.add_argument("--profile", default="spore")
     p_imp.add_argument("--objdiff", default="")
     p_imp.add_argument("--toolchain", default="")
+
+    p_srm = sub.add_parser("sync-roadmaps", help="Update roadmap progress from a decomp repo (// @ 0x...) or objdiff JSON report")
+    p_srm.add_argument("--source", required=True, help="Repo directory or objdiff JSON report path")
+    p_srm.add_argument("--db", default="", help="Local ODL SQLite DB path (mutually exclusive with --url)")
+    p_srm.add_argument("--url", default="", help="Remote ODL base URL (uses ODL_API_KEY)")
+    p_srm.add_argument("--roadmap", default="", help="Optional single roadmap ID (e.g. RM001)")
+    p_srm.add_argument("--actor", default="progress-sync")
+
+    p_dist = sub.add_parser("distill-board", help="Read-only clean-room distiller from legacy f4decomp board SQLite -> odl.bundle.v1 JSON")
+    p_dist.add_argument("--board-db", required=True, help="Path to legacy board SQLite file (opened strictly read-only)")
+    p_dist.add_argument("--out", required=True, help="Output odl.bundle.v1 JSON path")
 
     p_chk = sub.add_parser("checker", help="Poll pending synthetic probes and verify them with local compilers")
     p_chk.add_argument("--url", default="", help="ODL server URL (or ODL_URL)")
@@ -460,6 +512,10 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_key(args)
     if args.cmd == "import-facts":
         return _cmd_import_facts(args)
+    if args.cmd == "sync-roadmaps":
+        return _cmd_sync_roadmaps(args)
+    if args.cmd == "distill-board":
+        return _cmd_distill_board(args)
     if args.cmd == "checker":
         return _cmd_checker(args)
     if args.cmd == "backup":
