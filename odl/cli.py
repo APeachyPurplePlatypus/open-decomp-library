@@ -6,6 +6,7 @@ Subcommands:
   odl diff [--isa PACK] [--symbol NAME] [--explain] [--json] [--query --url URL] [FILE|-]
   odl decompme <SLUG_OR_URL> [--isa PACK] [--toolchain TC] [--url URL] [--no-query] [--explain] [--json]
   odl watch <PATH...> [--cmd CMD] [--diff-file FILE] [--isa PACK] [--toolchain TC] [--url URL] [--no-query] [--once]
+  odl skill [--install DIR]
   odl toolchains [--toolchains FILE] [--json]
   odl probe validate <PATH> | verify <PATH> [--toolchains FILE] [--show-asm] [--json]
   odl init --db FILE [--profile commons] [--seed-probes DIR] [--seed-roadmaps FILE] [--admin LOGIN]
@@ -19,6 +20,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import pathlib
 import sys
 
 from . import (
@@ -206,6 +208,20 @@ def _cmd_watch(args: argparse.Namespace) -> int:
         json_mode=args.json,
         explain=args.explain,
     )
+
+
+def _cmd_skill(args: argparse.Namespace) -> int:
+    text = srvm.render_skill_md()
+    if args.install:
+        dest = pathlib.Path(args.install)
+        if dest.name.lower() != "skill.md":
+            dest = dest / "SKILL.md"
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(text, encoding="utf-8", newline="\n")
+        print(f"Installed ODL Agent Skill -> {dest}")
+        return 0
+    sys.stdout.write(text)
+    return 0
 
 
 def _cmd_probe(args: argparse.Namespace) -> int:
@@ -549,6 +565,9 @@ def main(argv: list[str] | None = None) -> int:
     p_w.add_argument("--explain", action="store_true", help="Print per-symptom matching reasons")
     p_w.add_argument("--json", action="store_true", help="Output one JSON object per cycle (NDJSON)")
 
+    p_sk = sub.add_parser("skill", help="Print or install the drop-in ODL Agent Skill (SKILL.md)")
+    p_sk.add_argument("--install", default="", help="Target skill directory (e.g. .agents/skills/odl-decomp) or SKILL.md path")
+
     p_pr = sub.add_parser("probe", help="Validate and verify clean-room synthetic compiler probes")
     pr_sub = p_pr.add_subparsers(dest="probe_action", required=True)
     p_val = pr_sub.add_parser("validate", help="Validate probe JSON schema and clean-room seatbelts")
@@ -656,6 +675,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_decompme(args)
     if args.cmd == "watch":
         return _cmd_watch(args)
+    if args.cmd == "skill":
+        return _cmd_skill(args)
     if args.cmd == "probe":
         return _cmd_probe(args)
     if args.cmd == "init":

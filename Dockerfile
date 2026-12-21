@@ -19,6 +19,7 @@ COPY odl/ /app/odl/
 COPY profiles/ /app/profiles/
 COPY probes/ /app/probes/
 COPY seeds/ /app/seeds/
+COPY skills/ /app/skills/
 COPY RULES.md README.md pyproject.toml /app/
 
 USER odl

@@ -37,6 +37,7 @@ WRITE_TOOLS = {
 }
 
 STATIC_DIR = pathlib.Path(__file__).resolve().parent / "static"
+SKILL_MD_PATH = pathlib.Path(__file__).resolve().parent.parent / "skills" / "odl-decomp" / "SKILL.md"
 
 # Fixed static allowlist (never arbitrary directory traversal)
 STATIC_FILES: dict[str, tuple[str, str]] = {
@@ -65,6 +66,16 @@ STATIC_FILES: dict[str, tuple[str, str]] = {
     "fonts/Katagami-OFL.txt": ("text/plain; charset=utf-8", "public, max-age=86400"),
     "fonts/IoskeleyMono-OFL.txt": ("text/plain; charset=utf-8", "public, max-age=86400"),
 }
+
+
+def render_skill_md() -> str:
+    """Return the canonical drop-in Agent Skill (`skills/odl-decomp/SKILL.md`)."""
+    if SKILL_MD_PATH.is_file():
+        return SKILL_MD_PATH.read_text(encoding="utf-8")
+    return (
+        "---\nname: odl-decomp\ndescription: Use The Open Decompilation Library via MCP and zero-leak local CLI.\n---\n\n"
+        "# The Open Decompilation Library (`odl`)\n\nSee `/start.md` for MCP and CLI onboarding.\n"
+    )
 
 
 def render_start_md(profile: profm.ProjectProfile, base_url: str, roadmaps: list[dict[str, Any]]) -> str:
@@ -118,6 +129,13 @@ codex mcp add odl-{profile.id} --url {base}/mcp
     }}
   }}
 }}
+```
+
+**Drop-in Agent Skill (`SKILL.md` for Antigravity / Claude Code / Codex / OpenCode / Cursor):**
+```sh
+curl -fsSL {base}/skill.md -o .agents/skills/odl-decomp/SKILL.md
+# Or via the local CLI:
+python -m odl skill --install .agents/skills/odl-decomp
 ```
 
 ## 3. Standard Agent Loop
@@ -746,7 +764,7 @@ class LibraryApp:
     <a class="pip-cell cert" href="/catalog"><span>VERIFIED</span><strong>{mc_cnt}/{c_cnt}</strong></a>
     <a class="pip-cell" href="/roadmaps"><span>ROADMAPS</span><strong>{r_cnt:02d}</strong></a>
     {f'<a class="pip-cell good" href="/facts"><span>SYMBOLS</span><strong>{facts_cnt:,}</strong></a>' if facts_cnt is not None else f'<a class="pip-cell" href="/sections"><span>SECTIONS</span><strong>{s_cnt:02d}</strong></a>'}
-    <span class="pip-cell grow"><a href="/workers">WORKERS</a> · <a href="/feed.xml">ATOM</a> · <a href="/export/bundle.json">SYNC BUNDLE</a> · <a href="/start.md">MCP /mcp</a></span>
+    <span class="pip-cell grow"><a href="/workers">WORKERS</a> · <a href="/skill.md">SKILL.MD</a> · <a href="/feed.xml">ATOM</a> · <a href="/export/bundle.json">SYNC BUNDLE</a> · <a href="/start.md">MCP /mcp</a></span>
   </div>
   <div class="pip-subfoot">
     <span>THE OPEN DECOMPILATION LIBRARY // PROFILE {ui.esc(p.id).upper()} // ZERO-LEAK CLEAN ROOM</span>
@@ -2588,6 +2606,9 @@ def make_handler(app: LibraryApp):
                     conn.close()
                 md = render_start_md(app.profile, app.base_url, rms)
                 return self._send(200, md.encode("utf-8"), "text/markdown; charset=utf-8")
+
+            if path == "/skill.md":
+                return self._send(200, render_skill_md().encode("utf-8"), "text/markdown; charset=utf-8", [("Cache-Control", "public, max-age=300")])
 
             if path == "/rubric":
                 if "application/json" in (self.headers.get("Accept") or ""):

@@ -8,8 +8,9 @@ import sys
 import tempfile
 import threading
 import unittest
+import urllib.request
 
-from odl import cli, companion, importers, profiles, server, store, web_auth
+from odl import cli, companion, guard, importers, profiles, server, store, web_auth
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -218,6 +219,41 @@ class CompanionCliTests(unittest.TestCase):
         j = json.loads(buf.getvalue().strip())
         self.assertEqual(j["isa"], "x86-msvc")
         self.assertIn("register-swap", j["symptoms"])
+
+    def test_skill_endpoint_cli_install_and_latest_profiles(self):
+        # 1. GET /skill.md serves clean-room YAML-frontmatter Markdown and /start.md links it
+        with urllib.request.urlopen(self.base + "/skill.md", timeout=10) as r:
+            self.assertEqual(r.status, 200)
+            self.assertIn("text/markdown", r.headers.get("Content-Type", ""))
+            skill_txt = r.read().decode("utf-8")
+        self.assertTrue(skill_txt.startswith("---\nname: odl-decomp\n"))
+        self.assertIn("odl watch", skill_txt)
+        self.assertIn("odl decompme", skill_txt)
+        guard.check_content(skill_txt, "skill.md")
+
+        with urllib.request.urlopen(self.base + "/start.md", timeout=10) as r2:
+            start_txt = r2.read().decode("utf-8")
+        self.assertIn("/skill.md", start_txt)
+
+        # 2. `odl skill --install <dir>` writes SKILL.md cleanly
+        dest_dir = pathlib.Path(self.td.name) / "ws_skills" / "odl-decomp"
+        buf = io.StringIO()
+        old_stdout = sys.stdout
+        try:
+            sys.stdout = buf
+            rc = cli.main(["skill", "--install", str(dest_dir)])
+        finally:
+            sys.stdout = old_stdout
+        self.assertEqual(rc, 0)
+        installed = dest_dir / "SKILL.md"
+        self.assertTrue(installed.is_file())
+        self.assertEqual(installed.read_text(encoding="utf-8"), skill_txt)
+
+        # 3. Verify latest profiles (saints-row-4 x64, nwn1 Diamond 1.69)
+        sr4 = profiles.load_profile("saints-row-4")
+        self.assertEqual(sr4.default_isa, "x64-msvc")
+        nwn1 = profiles.load_profile("nwn1")
+        self.assertIn("Diamond 1.69", nwn1.title)
 
 
 if __name__ == "__main__":

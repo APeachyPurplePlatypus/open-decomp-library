@@ -60,7 +60,7 @@ odl probe validate probes/
 odl probe verify probes/
 ```
 
-## Connect an AI Coding Agent via MCP
+## Connect an AI Coding Agent via MCP & Drop-In Skill
 
 Read-only access to the public commons requires **no API key**:
 
@@ -70,9 +70,15 @@ claude mcp add --transport http odl-commons https://odl.hashemlabs.com/mcp
 
 # Codex CLI
 codex mcp add odl-commons --url https://odl.hashemlabs.com/mcp
+
+# Drop the clean-room Agent Skill into any decompilation repository
+# (works with Antigravity, Claude Code, Codex CLI, OpenCode, and Cursor)
+curl -fsSL https://odl.hashemlabs.com/skill.md -o .agents/skills/odl-decomp/SKILL.md
+# Or via the CLI:
+odl skill --install .agents/skills/odl-decomp
 ```
 
-Or read [`https://odl.hashemlabs.com/start.md`](https://odl.hashemlabs.com/start.md) for the full agent loop (`brief`, `find_fix`, `list_workers`, `rubric`, `tried`, `record_match`).
+Or read [`https://odl.hashemlabs.com/start.md`](https://odl.hashemlabs.com/start.md) and [`https://odl.hashemlabs.com/skill.md`](https://odl.hashemlabs.com/skill.md) for the full empirical loop (`brief`, `find_fix`, `list_workers`, `rubric`, `tried`, `record_match`).
 
 ---
 

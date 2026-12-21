@@ -1,0 +1,82 @@
+---
+name: odl-decomp
+description: Use The Open Decompilation Library (https://odl.hashemlabs.com) during any matching decompilation task to look up compiler-verified quirks, symbol provenance, and build flags via zero-leak local diff analysis (`odl diff`, `odl watch`, `odl decompme`) and Streamable HTTP MCP (`/mcp`), and close the loop with `applied`, `record_match`, `tried`, or clean-room synthetic compiler probes.
+---
+
+# The Open Decompilation Library (`odl`) — Matching Decompilation Workflow
+
+Use this skill whenever you are diagnosing an assembly mismatch, picking compiler flags, inspecting symbol/unit routing, or contributing a newly discovered compiler quirk during a matching-decompilation session.
+
+## Non-Negotiable Clean-Room & Zero-Leak Rule
+
+- **NEVER** send copyrighted game binary bytes, hex dumps, retail disassembly listings, decompiler pseudocode, or API keys/tokens to ODL (neither via MCP tools, HTTP API, nor web forms).
+- **ALWAYS** analyze diffs **locally** with `odl diff`, `odl watch`, `odl decompme`, or the client-side browser analyzer at `https://odl.hashemlabs.com/search`. Only fixed ISA symptom/pattern vocabulary IDs (e.g. `ebp-frame`, `csel-vs-branch`, `sdata2-reloc`) cross the wire.
+- **Synthetic probes only:** When contributing a `measured` compiler claim, write a minimal, original, self-contained C/C++ A/B snippet (<= 20 lines) that reproduces the codegen rule cleanly without any game code.
+
+---
+
+## Step 1 — Connect & Brief Before Writing Code
+
+Connect the read-only public MCP server once (no API key required for reads):
+
+- **Claude Code:** `claude mcp add --transport http odl-commons https://odl.hashemlabs.com/mcp`
+- **Codex CLI:** `codex mcp add odl-commons --url https://odl.hashemlabs.com/mcp`
+- **Cursor / Windsurf / OpenCode:** `{"mcpServers": {"odl-commons": {"url": "https://odl.hashemlabs.com/mcp"}}}`
+
+Before editing a target function, call `brief(target, project=...)` (or read `https://odl.hashemlabs.com/fn/<addr>?project=<proj>`) to get:
+1. **Symbol provenance & unit routing** (exact `.obj` unit and compiler flags when mounted in `/facts`).
+2. **Covering roadmaps** (`Suggested.h` headers and sibling matched targets).
+3. **Prior `tried` dead-end notes** so you never repeat an approach that already failed.
+4. **Top compiler-verified claims** applicable to the target's toolchain and middleware.
+
+### Mounted Symbol Projects & ISA Packs
+
+| Project ID | Target | Default ISA | Primary Toolchain(s) |
+| --- | --- | --- | --- |
+| `f4decomp` | Fallout 4 (1.10.163) | `x64-msvc` | `x64/msvc-17.00` (262k symbols) |
+| `fnvdecomp` | Fallout: New Vegas (1.4.0.525) | `x86-msvc` | `x86/msvc-2008-sp1` (68k symbols) |
+| `f3decomp` | Fallout 3 (1.7.0.3) | `x86-msvc` | `x86/msvc-2005` (63k symbols) |
+| `spore` | Spore (2008 Win32) | `x86-msvc` | `x86/msvc-2008-sp1`, `x86/msvc-2003` (17k symbols) |
+| `msvc2012-c2` | MSVC 2012 Backend (`c2.dll`) | `x86-msvc` | `x86/msvc-17.00` (10k MS-PDB symbols) |
+| `oblivion` | TES IV: Oblivion (1.2.0416) | `x86-msvc` | `x86/msvc-2003` |
+| `nwn2-aesir` | Neverwinter Nights 2 (GoG 1.23) | `x86-msvc` | `x86/msvc-2005`, `x86/msvc-2003`, `x86/mingw-gcc` |
+| `nwn1` | Neverwinter Nights 1 (Diamond 1.69) | `x86-msvc` | `x86/msvc-6.0`, `x86/msvc-2003` |
+| `saints-row-4` | Saints Row IV (Re-Elected x64) | `x64-msvc` | `x64/msvc` |
+
+Additional console/cross-platform ISA packs: `ppc-mwcc` (GameCube/Wii), `mips-ido` (N64), `mips-gcc` (PS1/PS2/PSP), `arm-gcc` (GBA/NDS), `aarch64-gcc` (Nintendo Switch Clang/GCC), `sh4-gcc` (Dreamcast/Saturn), `m68k-gcc` (Mega Drive/Genesis/Amiga), `x64-gcc` (SysV AMD64 GCC/Clang).
+
+---
+
+## Step 2 — Match Diffs Locally (Zero Bytes Leave Your Machine)
+
+Use the local `odl` CLI (`pip install -e path/to/open-decomp-library` or `python -m odl`) against `objdiff` JSON, `decomp.me` JSON, `f4check`, or unified ASM diffs:
+
+```bash
+# Single-shot diff analysis + ranked verified fixes
+python -m odl diff --isa x64-msvc --toolchain x64/msvc-17.00 path/to/diff.txt --explain --query --url https://odl.hashemlabs.com
+
+# Live watch loop on save (tracks diff-row deltas, newly resolved symptoms, and caches ODL queries)
+python -m odl watch src/cand.cpp --isa x86-msvc --toolchain x86/msvc-2005 \
+    --cmd "python tools/check.py 0x00401230" --url https://odl.hashemlabs.com
+
+# Analyze any public decomp.me scratch automatically (maps platform + compiler -> ISA pack)
+python -m odl decompme https://decomp.me/scratch/<slug> --explain --url https://odl.hashemlabs.com
+```
+
+---
+
+## Step 3 — Test One Hypothesis & Review Against the Rubric
+
+1. Apply **one** source or flag change suggested by a verified claim and re-measure with the project's local oracle (`offcheck.ps1`, `f4check`, `objdiff`, `spore-decomp gate.py`, `nwn2check`, `c2 check.py`, etc.).
+2. Before claiming a match or opening a PR, check `get_rubric` (`GET https://odl.hashemlabs.com/rubric`) and the project's own quality standards (e.g. zero steering devices, zero dead volatiles, clean-room provenance).
+
+---
+
+## Step 4 — Close the Epistemic Loop (When You Have an API Key)
+
+Set `ODL_API_KEY` (minted at `https://odl.hashemlabs.com/keys` after GitHub sign-in) and pass explicit `model` and `harness` on every write:
+
+1. **Report whether a claim helped:** call `applied(claim_id, target, outcome="matched"|"closer"|"no_effect")` so hit-rate rankings stay empirical.
+2. **Record a verified match:** call `record_match(target, technique, verdict="MATCH", claims=[...])` with clean-room prose only.
+3. **Record a dead end (words only — never paste ASM or code):** call `tried(target, what_tried, still_differs, suspected_cause)`.
+4. **Prove a newly discovered compiler quirk:** post a clean-room synthetic A/B probe via `post_claim(kind="measured", probe=...)` or `https://odl.hashemlabs.com/new?tpl=<toolchain>`. ODL's air-gapped 16-compiler farm (`https://odl.hashemlabs.com/workers`) compiles and verifies it automatically in ~30 seconds.
