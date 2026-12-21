@@ -1,0 +1,62 @@
+{
+  "id": "m68k-gcc",
+  "extends": "base",
+  "arch": "m68k",
+  "description": "Motorola 68000 / 68k (Sega Mega Drive / Genesis, Amiga, Neo Geo GCC: %d0-%d7, %a0-%a7, linkw/unlk, moveq/addq, moveml).",
+  "symptoms": [
+    {
+      "id": "addr-vs-data-reg",
+      "help": "M68k address (%a0-%a7) vs data (%d0-%d7) register assignment or lea/movea choice differs",
+      "title_keywords": ["address[\\s_.-]*register", "data[\\s_.-]*register", "%[ad][0-7]", "\\bmovea[wl]?\\b", "\\blea\\b"],
+      "body_keywords": ["address register", "data register", "%[ad][0-7]"]
+    },
+    {
+      "id": "link-frame",
+      "help": "linkw %fp / unlk %fp frame pointer setup vs %sp-relative addressing differs",
+      "title_keywords": ["\\blinkw?\\b", "\\bunlk\\b", "frame[\\s_.-]*pointer", "%fp", "omit-frame-pointer"],
+      "body_keywords": ["\\blinkw?\\b", "\\bunlk\\b", "omit-frame-pointer"]
+    },
+    {
+      "id": "moveq-quick",
+      "help": "short 8-bit quick immediate (moveq / addql / subql) vs full immediate encoding differs",
+      "title_keywords": ["\\bmoveq\\b", "\\baddq[bwl]?\\b", "\\bsubq[bwl]?\\b", "quick[\\s_.-]*immediate"],
+      "body_keywords": ["\\bmoveq\\b", "\\baddq[bwl]?\\b", "\\bsubq[bwl]?\\b"]
+    }
+  ],
+  "patterns": [
+    {
+      "id": "movem-save",
+      "help": "moveml callee-saved register list mask differs",
+      "title_keywords": ["\\bmovem[wl]?\\b", "callee[\\s_.-]*saved", "register[\\s_.-]*mask"],
+      "body_keywords": ["\\bmovem[wl]?\\b"]
+    },
+    {
+      "id": "width-extend",
+      "help": "extw/extl/extbl sign extension vs zero-extended byte/word load differs",
+      "title_keywords": ["\\bextb?[wl]\\b", "(?:zero|sign)[\\s_.-]*extend\\w*", "\\bmove[bw]\\b"],
+      "body_keywords": ["\\bextb?[wl]\\b", "\\bmove[bw]\\b"]
+    },
+    {
+      "id": "shift-mul",
+      "help": "asrl/lsrl/lsll shift vs mulsw/muluw/mulsl multiply differs",
+      "title_keywords": ["\\b[al]s[rl][bwl]?\\b", "\\bmul[su][wl]?\\b", "signed[\\s_.-]*shift"],
+      "body_keywords": ["\\b[al]s[rl][bwl]?\\b", "\\bmul[su][wl]?\\b"]
+    }
+  ],
+  "asm": {
+    "registers": "%(?:[ad][0-7]|sp|fp|pc|sr|ccr)\\b",
+    "frame_ops": "^(?:linkw?\\s+%fp,|addaw?\\s+#|lea\\s+%sp@\\()",
+    "fp_setup": "^linkw?\\s+%fp\\b",
+    "store_ops": "^(?:move[bwl]|movem[wl]|clr[bwl])\\s+[^,]+,\\s*%[as]",
+    "load_ops": "^(?:move[bwl]|movem[wl])\\s+%[as][^,]+,",
+    "branch_cond": "^b(?:eq|ne|lt|le|gt|ge|hi|ls|cc|cs|pl|mi|vc|vs)[swl]?\\b",
+    "branch_uncond": "^(?:bra[swl]?|jmp)\\b",
+    "call_ops": "^(?:bsr[swl]?|jsr)\\b",
+    "ret_ops": "^rts\\b",
+    "const_load": "(?:^moveq\\b|#0x[0-9a-f]+|#-?\\d+)",
+    "stack_slot": "%(sp|fp)@\\((-?(?:0x[0-9a-f]+|\\d+))\\)",
+    "extra_detectors": [
+      "m68k-gcc-patterns"
+    ]
+  }
+}

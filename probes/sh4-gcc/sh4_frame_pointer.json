@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "sh4-gcc-frame-pointer",
+  "title": "On SuperH SH-4 GCC (Dreamcast), -fno-omit-frame-pointer sets up mov r15, r14 while -fomit-frame-pointer omits the r14 frame pointer",
+  "sections": ["sh4/gcc"],
+  "isa": "sh4-gcc",
+  "symptoms": ["frame-size", "flags"],
+  "patterns": ["pr-save"],
+  "fix": "Toggle -fno-omit-frame-pointer vs -fomit-frame-pointer when SH-4 prologues differ by mov r15, r14.",
+  "notes": "Clean-room SH-4 GCC frame pointer probe.",
+  "probe": {
+    "toolchain": "sh4/gcc",
+    "flags": "-O2 -m4-single -fno-omit-frame-pointer",
+    "flags_b": "-O2 -m4-single -fomit-frame-pointer",
+    "symbol": "sh_call",
+    "source_a": "extern int sh_ext(int x);\nint sh_call(int x) {\n    return sh_ext(x + 1) + 2;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["\\bmov\\s+r15,\\s*r14\\b"],
+      "b_absent": ["\\bmov\\s+r15,\\s*r14\\b"],
+      "summary": "-fno-omit-frame-pointer saves r14 and copies r15 into r14; -fomit-frame-pointer leaves r14 untouched."
+    }
+  }
+}

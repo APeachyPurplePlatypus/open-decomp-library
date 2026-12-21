@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "m68k-gcc-ext-signed-vs-unsigned",
+  "title": "On Motorola 68000 GCC (Mega Drive), loading signed short sign-extends with extl whereas unsigned short zero-extends without extl",
+  "sections": ["m68k/gcc"],
+  "isa": "m68k-gcc",
+  "symptoms": ["extent"],
+  "patterns": ["width-extend"],
+  "fix": "Match signed short vs unsigned short pointer types when M68k emits extl vs zero-extension.",
+  "notes": "Clean-room M68k GCC 16-to-32-bit sign-extension probe.",
+  "probe": {
+    "toolchain": "m68k/gcc",
+    "flags": "-O2 -m68000",
+    "symbol": "read_word",
+    "source_a": "int read_word(const short* p) {\n    return p[1];\n}\n",
+    "source_b": "int read_word(const unsigned short* p) {\n    return p[1];\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["\\bextl\\b"],
+      "b_absent": ["\\bextl\\b"],
+      "summary": "Signed short sign-extends 16-to-32 bits with `extl`; unsigned short clears upper bits without `extl`."
+    }
+  }
+}

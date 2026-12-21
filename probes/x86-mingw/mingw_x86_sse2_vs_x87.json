@@ -1,0 +1,27 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "mingw-x86-sse2-vs-x87",
+  "title": "On MinGW Win32 x86 GCC, -msse2 -mfpmath=sse emits scalar mulss/addss while -mfpmath=387 emits x87 fld/fmul/fadd",
+  "sections": ["x86/mingw-gcc", "x86/msvc"],
+  "isa": "x86-msvc",
+  "symptoms": ["x87-fpu-stack", "flags"],
+  "patterns": [],
+  "fix": "Toggle -msse2 -mfpmath=sse vs -mfpmath=387 when MinGW Win32 x86 code mixes scalar SSE and x87 FPU math.",
+  "notes": "Clean-room MinGW Win32 x86 floating-point codegen probe.",
+  "probe": {
+    "toolchain": "x86/mingw-gcc",
+    "flags": "-O2 -msse2 -mfpmath=sse",
+    "flags_b": "-O2 -mfpmath=387",
+    "symbol": "mgw_fma",
+    "source_a": "float mgw_fma(float a, float b, float c) {\n    return a * b + c;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["\\bmulss\\b", "\\baddss\\b"],
+      "b_contains": ["\\bfmul"],
+      "b_absent": ["\\bmulss\\b"],
+      "summary": "-msse2 -mfpmath=sse performs arithmetic in xmm registers (mulss/addss); -mfpmath=387 uses the x87 FPU stack."
+    }
+  }
+}

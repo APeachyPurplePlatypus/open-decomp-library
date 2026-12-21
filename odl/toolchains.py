@@ -154,6 +154,8 @@ def _discover_msvc_root(root: pathlib.Path, out: dict[str, Toolchain]) -> None:
                 aliases.append(f"{eff_arch}/msvc-2005")
             elif major_minor == "13.10":
                 aliases.append(f"{eff_arch}/msvc-2003")
+            elif major_minor == "12.00":
+                aliases.extend([f"{eff_arch}/msvc-6.0", f"{eff_arch}/vc6", f"{eff_arch}/vc6pp5"])
             out[tid] = Toolchain(
                 id=tid,
                 driver="msvc",
@@ -211,8 +213,8 @@ def discover_toolchains(config_path: str | pathlib.Path | None = None,
     repo_root = pathlib.Path(__file__).resolve().parent.parent
     for anchor in (pathlib.Path.cwd(), repo_root, repo_root.parent):
         for folder in (
-            "vs2012", "vs2008", "vc9sp1", "vs2005", "vs2003", "vc71tk",
-            "toolchains/vc9sp1", "toolchains/vc71tk",
+            "vs2012", "vs2008", "vc9sp1", "vs2005", "vs2003", "vc71tk", "vc6", "vc6pp5",
+            "toolchains/vc9sp1", "toolchains/vc71tk", "toolchains/vc6",
             "ext/spore-decomp/work/toolchain/vc9sp1", "ext/spore-decomp/work/toolchain/vc71tk",
         ):
             cand = anchor / folder
@@ -229,6 +231,11 @@ def discover_toolchains(config_path: str | pathlib.Path | None = None,
                 "mips/ido-5.3", "ido", "mips", "mips-ido",
                 ("toolchains/ido-5.3/cc", "toolchains/ido-5.3/cc.exe", "ido-5.3/cc"),
                 ("mips/ido",),
+            ),
+            (
+                "arm/mwccarm", "mwcc", "arm", "arm-gcc",
+                ("toolchains/mwccarm/mwccarm.exe", "mwccarm/mwccarm.exe"),
+                ("arm/mwcc-nds",),
             ),
         ):
             if tid in out:
@@ -249,27 +256,43 @@ def discover_toolchains(config_path: str | pathlib.Path | None = None,
     llvm_obj = shutil.which("llvm-objdump") or ""
     host_mach = platform.machine().lower()
     is_x64_host = host_mach in ("x86_64", "amd64")
+    is_arm64_host = host_mach in ("aarch64", "arm64")
 
     gnu_specs = [
         ("arm/gcc", "gcc", "arm", "arm-gcc", ("arm-none-eabi-gcc",), ("arm-none-eabi-objdump",),
-         ("arm/arm-none-eabi-gcc", "arm/agbcc", "arm/mwcc"), ()),
+         ("arm/arm-none-eabi-gcc", "arm/agbcc"), (), True),
+        ("aarch64/gcc", "gcc", "arm64", "aarch64-gcc",
+         ("aarch64-linux-gnu-gcc", "gcc") if is_arm64_host else ("aarch64-linux-gnu-gcc",),
+         ("aarch64-linux-gnu-objdump", "objdump"),
+         ("arm64/gcc", "switch/gcc"), (), False),
+        ("aarch64/clang", "clang", "arm64", "aarch64-gcc", ("clang",),
+         ("aarch64-linux-gnu-objdump", "objdump"),
+         ("arm64/clang", "switch/clang"),
+         () if is_arm64_host else ("--target=aarch64-linux-gnu",), True),
         ("mips/gcc", "gcc", "mips", "mips-gcc", ("mipsel-linux-gnu-gcc",), ("mipsel-linux-gnu-objdump",),
-         ("mips/mipsel-gcc", "mips/ee-gcc", "mips/psyq"), ()),
+         ("mips/mipsel-gcc", "mips/ee-gcc", "mips/psyq"), (), True),
+        ("sh4/gcc", "gcc", "sh4", "sh4-gcc", ("sh4-linux-gnu-gcc",), ("sh4-linux-gnu-objdump",),
+         ("sh4/dreamcast-gcc", "sh/gcc"), (), False),
+        ("m68k/gcc", "gcc", "m68k", "m68k-gcc", ("m68k-linux-gnu-gcc",), ("m68k-linux-gnu-objdump",),
+         ("m68k/megadrive-gcc", "m68k/genesis-gcc"), (), False),
+        ("x86/mingw-gcc", "gcc", "x86", "x86-msvc", ("i686-w64-mingw32-gcc",), ("i686-w64-mingw32-objdump",),
+         ("x86/mingw", "x86/mingw-gcc-3x"), (), False),
         ("x64/gcc", "gcc", "x64", "x64-gcc",
          ("x86_64-linux-gnu-gcc", "gcc") if is_x64_host else ("x86_64-linux-gnu-gcc",),
          ("x86_64-linux-gnu-objdump", "objdump"),
-         ("x64/linux-gcc", "host/gcc"), ()),
+         ("x64/linux-gcc", "host/gcc"), (), True),
         ("x64/clang", "clang", "x64", "x64-gcc", ("clang",), ("objdump",),
          ("x64/llvm-clang", "host/clang"),
-         () if is_x64_host else ("--target=x86_64-linux-gnu",)),
+         () if is_x64_host else ("--target=x86_64-linux-gnu",), True),
     ]
-    for tid, driver, arch, pack, exes, dis_exes, aliases, xflags in gnu_specs:
+    for tid, driver, arch, pack, exes, dis_exes, aliases, xflags, prefer_llvm in gnu_specs:
         if tid in out:
             continue
         found = next((shutil.which(e) for e in exes if shutil.which(e)), None)
         if not found:
             continue
-        dis = llvm_obj or next((shutil.which(d) for d in dis_exes if shutil.which(d)), "")
+        tgt_dis = next((shutil.which(d) for d in dis_exes if shutil.which(d)), "")
+        dis = (llvm_obj or tgt_dis) if prefer_llvm else (tgt_dis or llvm_obj)
         out[tid] = Toolchain(
             id=tid,
             driver=driver,

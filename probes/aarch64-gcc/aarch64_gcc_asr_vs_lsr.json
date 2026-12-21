@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "aarch64-gcc-asr-vs-lsr",
+  "title": "On AArch64 GCC, signed right shift emits asr while unsigned right shift emits lsr",
+  "sections": ["aarch64/gcc"],
+  "isa": "aarch64-gcc",
+  "symptoms": ["extent"],
+  "patterns": ["width-extend"],
+  "fix": "Check signed vs unsigned integer types when AArch64 right shift uses asr instead of lsr.",
+  "notes": "Clean-room AArch64 GCC shift-signedness probe.",
+  "probe": {
+    "toolchain": "aarch64/gcc",
+    "flags": "-O2",
+    "symbol": "shr3",
+    "source_a": "int shr3(int x) {\n    return x >> 3;\n}\n",
+    "source_b": "unsigned int shr3(unsigned int x) {\n    return x >> 3;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["\\basr\\b"],
+      "b_contains": ["\\blsr\\b"],
+      "summary": "Signed int right shift compiles to arithmetic shift `asr`; unsigned int compiles to logical shift `lsr`."
+    }
+  }
+}

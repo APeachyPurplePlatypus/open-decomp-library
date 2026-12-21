@@ -13,11 +13,19 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 RUN apt-get update \
  && ARCH="$(dpkg --print-architecture)" \
  && X64_PKGS="gcc-x86-64-linux-gnu g++-x86-64-linux-gnu" \
- && if [ "$ARCH" = "amd64" ]; then X64_PKGS="gcc g++"; fi \
+ && ARM64_PKGS="gcc g++" \
+ && if [ "$ARCH" = "amd64" ]; then X64_PKGS="gcc g++"; ARM64_PKGS="gcc-aarch64-linux-gnu g++-aarch64-linux-gnu"; fi \
  && apt-get install -y --no-install-recommends \
       gcc-arm-none-eabi \
       gcc-mipsel-linux-gnu \
+      gcc-sh4-linux-gnu \
+      binutils-sh4-linux-gnu \
+      gcc-m68k-linux-gnu \
+      binutils-m68k-linux-gnu \
+      gcc-mingw-w64-i686 \
+      binutils-mingw-w64-i686 \
       $X64_PKGS \
+      $ARM64_PKGS \
       clang \
       llvm \
  && rm -rf /var/lib/apt/lists/* \

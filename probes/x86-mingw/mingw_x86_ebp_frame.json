@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "mingw-x86-ebp-frame",
+  "title": "On MinGW Win32 x86 GCC (NWN2 / Legacy Win32), -fno-omit-frame-pointer emits push ebp / mov ebp, esp while -fomit-frame-pointer omits ebp setup",
+  "sections": ["x86/mingw-gcc", "x86/msvc"],
+  "isa": "x86-msvc",
+  "symptoms": ["ebp-frame", "flags", "frame-size"],
+  "patterns": [],
+  "fix": "Toggle -fno-omit-frame-pointer vs -fomit-frame-pointer on Win32 MinGW x86 units when ebp frame setup differs.",
+  "notes": "Clean-room MinGW Win32 x86 GCC frame-pointer probe (relevant to vendored MinGW DLLs in Project Aesir / NWN2).",
+  "probe": {
+    "toolchain": "x86/mingw-gcc",
+    "flags": "-O2 -fno-omit-frame-pointer",
+    "flags_b": "-O2 -fomit-frame-pointer",
+    "symbol": "mgw_frame",
+    "source_a": "extern int mgw_ext(int x);\nint mgw_frame(int x) {\n    return mgw_ext(x + 1) + 3;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["\\bpush\\s+ebp\\b", "\\bmov\\s+ebp,\\s*esp\\b"],
+      "b_absent": ["\\bmov\\s+ebp,\\s*esp\\b"],
+      "summary": "-fno-omit-frame-pointer emits push ebp / mov ebp, esp; -fomit-frame-pointer addresses args directly from esp."
+    }
+  }
+}

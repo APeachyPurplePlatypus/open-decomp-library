@@ -1685,10 +1685,15 @@ class LibraryApp:
                 ("x86/msvc-2008-sp1", "MSVC 2008 SP1"),
                 ("x86/msvc-2005", "MSVC 2005"),
                 ("x86/msvc-2003", "VC 2003"),
+                ("x86/mingw-gcc", "MinGW x86"),
                 ("ppc/mwcc-2.4.7", "MWCC PPC"),
                 ("mips/ido-5.3", "SGI IDO 5.3"),
                 ("arm/gcc", "ARM GBA/DS"),
+                ("aarch64/clang", "ARM64 Switch"),
+                ("aarch64/gcc", "ARM64 GCC"),
                 ("mips/gcc", "MIPS PS1/PS2"),
+                ("sh4/gcc", "SH-4 Dreamcast"),
+                ("m68k/gcc", "M68k Genesis"),
                 ("x64/gcc", "x64 GCC"),
                 ("x64/clang", "x64 Clang"),
             )
@@ -1697,7 +1702,7 @@ class LibraryApp:
 
         body = (
             '<div class="head"><div><h1>New Library Claim</h1>'
-            '<div class="sub">Share a compiler quirk, middleware pattern, or clean-room A/B probe — measured probes auto-verify on our air-gapped 11-compiler farm (~30s). Never paste game bytes or disassembly.</div></div>'
+            '<div class="sub">Share a compiler quirk, middleware pattern, or clean-room A/B probe — measured probes auto-verify on our air-gapped 16-compiler farm (~30s). Never paste game bytes or disassembly.</div></div>'
             '<div><a class="btn sm" href="/workers">Live compilers &rarr;</a></div></div>'
             '<div class="card"><div class="body">'
             f'<form class="f" id="odl-new-claim-form" method="post" action="/new"{auto_tpl_attr}><input type="hidden" name="csrf" value="{ui.esc(user["csrf"])}">'

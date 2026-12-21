@@ -55,11 +55,21 @@ def map_decompme_target(platform: str, compiler: str) -> tuple[str, str]:
         return "mips-ido", "mips/ido-5.3"
     if any(k in p for k in ("ps1", "ps2", "psp", "n64")) or any(k in c for k in ("ee-gcc", "mips", "psyq", "ccpsx")):
         return "mips-gcc", "mips/gcc"
-    if any(k in p for k in ("gba", "nds", "n3ds", "switch", "arm")) or any(k in c for k in ("agbcc", "arm", "mwccarm")):
+    if any(k in both for k in ("switch", "aarch64", "arm64")):
+        return "aarch64-gcc", ("aarch64/gcc" if "gcc" in c and "clang" not in c else "aarch64/clang")
+    if any(k in both for k in ("dreamcast", "saturn", "sh4", "sh2", "superh")):
+        return "sh4-gcc", "sh4/gcc"
+    if any(k in both for k in ("megadrive", "genesis", "m68k", "amiga", "neogeo")):
+        return "m68k-gcc", "m68k/gcc"
+    if any(k in p for k in ("gba", "nds", "n3ds", "arm")) or any(k in c for k in ("agbcc", "arm", "mwccarm")):
         return "arm-gcc", "arm/gcc"
+    if "mingw" in both:
+        return "x86-msvc", "x86/mingw-gcc"
     if any(k in both for k in ("win64", "x64", "amd64")) and any(k in both for k in ("msvc", "vc", "cl")):
         return "x64-msvc", "x64/msvc-17.00"
     if any(k in both for k in ("win32", "msvc", "vc6", "vc7", "vc8", "vc9", "vc10", "vc11")):
+        if any(k in c for k in ("6.0", "vc6", "12.00")):
+            return "x86-msvc", "x86/msvc-6.0"
         if any(k in c for k in ("7.1", "71", "2003", "13.10")):
             return "x86-msvc", "x86/msvc-2003"
         if any(k in c for k in ("8.0", "80", "2005", "14.00")):

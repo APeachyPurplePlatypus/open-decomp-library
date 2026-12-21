@@ -1,0 +1,27 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "aarch64-clang-tail-call",
+  "title": "On AArch64 Clang (Switch), -O2 tail-calls a matching callee with b while -fno-optimize-sibling-calls emits bl + ret",
+  "sections": ["aarch64/clang"],
+  "isa": "aarch64-gcc",
+  "symptoms": ["tail-call", "flags"],
+  "patterns": ["return-shape"],
+  "fix": "Check -foptimize-sibling-calls or stack-escaping locals when AArch64 Clang emits b vs bl + ret.",
+  "notes": "Clean-room AArch64 Clang sibling-call optimization probe.",
+  "probe": {
+    "toolchain": "aarch64/clang",
+    "flags": "-O2",
+    "flags_b": "-O2 -fno-optimize-sibling-calls",
+    "symbol": "fwd_call",
+    "source_a": "extern int target_fn(int a, int b);\nint fwd_call(int a, int b) {\n    return target_fn(a + 1, b);\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["^b\\s+"],
+      "a_absent": ["^bl\\s+"],
+      "b_contains": ["^bl\\s+", "^ret\\b"],
+      "summary": "Default -O2 emits a direct tail branch `b`; -fno-optimize-sibling-calls saves lr and emits `bl` + `ret`."
+    }
+  }
+}

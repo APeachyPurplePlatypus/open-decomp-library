@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "mingw-x86-movzx-vs-movsx",
+  "title": "On MinGW Win32 x86 GCC, unsigned char widens via movzx while signed char sign-extends via movsx",
+  "sections": ["x86/mingw-gcc", "x86/msvc"],
+  "isa": "x86-msvc",
+  "symptoms": ["extent"],
+  "patterns": ["width-extend"],
+  "fix": "Match unsigned char vs signed char pointer types when movzx and movsx disagree in Win32 MinGW x86 code.",
+  "notes": "Clean-room MinGW Win32 x86 byte-widening probe.",
+  "probe": {
+    "toolchain": "x86/mingw-gcc",
+    "flags": "-O2",
+    "symbol": "mgw_byte",
+    "source_a": "int mgw_byte(const unsigned char* p) {\n    return p[2];\n}\n",
+    "source_b": "int mgw_byte(const signed char* p) {\n    return p[2];\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["\\bmovzx\\b"],
+      "b_contains": ["\\bmovsx\\b"],
+      "summary": "unsigned char zero-extends with `movzx`; signed char sign-extends with `movsx`."
+    }
+  }
+}

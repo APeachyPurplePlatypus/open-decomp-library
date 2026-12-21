@@ -72,6 +72,11 @@ class CompanionCliTests(unittest.TestCase):
         self.assertEqual(companion.map_decompme_target("gba", "agbcc"), ("arm-gcc", "arm/gcc"))
         self.assertEqual(companion.map_decompme_target("win32", "msvc8.0"), ("x86-msvc", "x86/msvc-2005"))
         self.assertEqual(companion.map_decompme_target("win32", "msvc11.0"), ("x86-msvc", "x86/msvc-17.00"))
+        self.assertEqual(companion.map_decompme_target("win32", "vc6"), ("x86-msvc", "x86/msvc-6.0"))
+        self.assertEqual(companion.map_decompme_target("win32", "mingw-gcc"), ("x86-msvc", "x86/mingw-gcc"))
+        self.assertEqual(companion.map_decompme_target("switch", "clang-8.0"), ("aarch64-gcc", "aarch64/clang"))
+        self.assertEqual(companion.map_decompme_target("dreamcast", "sh4-gcc"), ("sh4-gcc", "sh4/gcc"))
+        self.assertEqual(companion.map_decompme_target("megadrive", "m68k-gcc"), ("m68k-gcc", "m68k/gcc"))
         self.assertEqual(companion.map_decompme_target("x86_64", "clang19"), ("x64-gcc", "x64/clang"))
 
     def test_decompme_live_mock_compile_and_offline_file_query_odl(self):

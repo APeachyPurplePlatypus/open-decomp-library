@@ -594,6 +594,71 @@
         source_b: "",
         a_has: "\\bmulss\\b",
         b_has: "\\bdivss\\b"
+      },
+      "aarch64/clang": {
+        label: "AArch64 Clang / LLVM (Switch)",
+        isa: "aarch64-gcc",
+        sections: ["aarch64/clang"],
+        symbol: "probe_fn",
+        flags: "-O2 -fno-omit-frame-pointer",
+        flags_b: "-O2 -fomit-frame-pointer",
+        summary: "-fno-omit-frame-pointer emits stp x29, x30 frame setup.",
+        source_a: "extern int ext_fn(int x);\nint probe_fn(int x) {\n    return ext_fn(x + 1) + 2;\n}\n",
+        source_b: "",
+        a_has: "stp\\s+x29,\\s*x30",
+        b_has: "\\bbl\\b"
+      },
+      "aarch64/gcc": {
+        label: "AArch64 GCC (ARM64)",
+        isa: "aarch64-gcc",
+        sections: ["aarch64/gcc"],
+        symbol: "probe_fn",
+        flags: "-O2",
+        flags_b: "-O2",
+        summary: "Signed right shift emits asr while unsigned emits lsr on AArch64.",
+        source_a: "int probe_fn(int x) {\n    return x >> 3;\n}\n",
+        source_b: "unsigned int probe_fn(unsigned int x) {\n    return x >> 3;\n}\n",
+        a_has: "\\basr\\b",
+        b_has: "\\blsr\\b"
+      },
+      "sh4/gcc": {
+        label: "SuperH SH-4 GCC (Dreamcast)",
+        isa: "sh4-gcc",
+        sections: ["sh4/gcc"],
+        symbol: "probe_fn",
+        flags: "-O2 -m4-single",
+        flags_b: "-O2 -m4-single",
+        summary: "Unsigned char widens with extu.b while signed char sign-extends with exts.b.",
+        source_a: "int probe_fn(unsigned char x) {\n    return x + 1;\n}\n",
+        source_b: "int probe_fn(signed char x) {\n    return x + 1;\n}\n",
+        a_has: "extu\\.b",
+        b_has: "exts\\.b"
+      },
+      "m68k/gcc": {
+        label: "Motorola 68000 GCC (Mega Drive)",
+        isa: "m68k-gcc",
+        sections: ["m68k/gcc"],
+        symbol: "probe_fn",
+        flags: "-O2 -m68000 -fno-omit-frame-pointer",
+        flags_b: "-O2 -m68000 -fomit-frame-pointer",
+        summary: "-fno-omit-frame-pointer emits linkw %fp / unlk %fp.",
+        source_a: "extern int ext_fn(int x);\nint probe_fn(int x) {\n    return ext_fn(x + 1) + 2;\n}\n",
+        source_b: "",
+        a_has: "linkw?\\s+%fp",
+        b_has: "\\brts\\b"
+      },
+      "x86/mingw-gcc": {
+        label: "MinGW Win32 x86 GCC",
+        isa: "x86-msvc",
+        sections: ["x86/mingw-gcc", "x86/msvc"],
+        symbol: "probe_fn",
+        flags: "-O2 -fno-omit-frame-pointer",
+        flags_b: "-O2 -fomit-frame-pointer",
+        summary: "-fno-omit-frame-pointer emits push ebp / mov ebp, esp on Win32 MinGW.",
+        source_a: "extern int ext_fn(int x);\nint probe_fn(int x) {\n    return ext_fn(x + 1) + 2;\n}\n",
+        source_b: "",
+        a_has: "push\\s+ebp",
+        b_has: "\\bcall\\b"
       }
     };
 

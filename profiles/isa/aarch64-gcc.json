@@ -1,0 +1,62 @@
+{
+  "id": "aarch64-gcc",
+  "extends": "base",
+  "arch": "arm64",
+  "description": "64-bit ARMv8-A / AArch64 (Nintendo Switch Clang/LLVM, GCC: x0-x30/w0-w30/v0-v31, csel, cbz/tbnz, adrp, stp/ldp).",
+  "symptoms": [
+    {
+      "id": "adrp-literal",
+      "help": "ADRP/ADD page-relative symbol load vs movz/movk or literal-pool ldr differs",
+      "title_keywords": ["\\badrp\\b", "literal[\\s_.-]*pool", "page[\\s_.-]*relative", "\\bmovz\\b|\\bmovk\\b"],
+      "body_keywords": ["\\badrp\\b", "\\bmovz\\b", "\\bmovk\\b", "page-relative"]
+    },
+    {
+      "id": "csel-vs-branch",
+      "help": "branchless csel/csinc/cset vs conditional branch (b.cond / cbz) differs",
+      "title_keywords": ["\\bcsel\\b", "\\bcsinc\\b", "\\bcset\\b", "conditional[\\s_.-]*select", "branchless"],
+      "body_keywords": ["\\bcsel\\b", "\\bcsinc\\b", "\\bcset\\b", "branchless"]
+    },
+    {
+      "id": "stp-ldp-frame",
+      "help": "stp x29, x30 / ldp frame-pointer or callee-saved pair layout differs",
+      "title_keywords": ["\\bstp\\b", "\\bldp\\b", "x29,\\s*x30", "frame[\\s_.-]*pointer"],
+      "body_keywords": ["\\bstp\\b", "\\bldp\\b", "x29,\\s*x30", "omit-frame-pointer"]
+    }
+  ],
+  "patterns": [
+    {
+      "id": "width-extend",
+      "help": "uxtb/uxth/sxtb/sxth/sxtw or ldrb/ldrsb/ldrh/ldrsh extension differs",
+      "title_keywords": ["\\b[us]xt[bhw]\\b", "\\bldrs?[bhw]\\b", "(?:zero|sign)[\\s_.-]*extend\\w*"],
+      "body_keywords": ["\\b[us]xt[bhw]\\b", "\\bldrs?[bhw]\\b"]
+    },
+    {
+      "id": "cbz-branch",
+      "help": "cbz/cbnz/tbz/tbnz compact branch vs cmp + b.eq/b.ne differs",
+      "title_keywords": ["\\bcbn?z\\b", "\\btbn?z\\b", "compare[\\s_.-]*and[\\s_.-]*branch"],
+      "body_keywords": ["\\bcbn?z\\b", "\\btbn?z\\b"]
+    },
+    {
+      "id": "simd-neon",
+      "help": "AArch64 FP/NEON scalar ops (fmadd/fadd/fmov/scvtf/fcvtzs) differ",
+      "title_keywords": ["\\bfmadd\\b", "\\bneon\\b", "\\bfmov\\b", "\\bscvtf\\b", "\\bfcvtzs\\b", "ffast-math"],
+      "body_keywords": ["\\bfmadd\\b", "\\bfmov\\b", "\\bscvtf\\b", "fp-contract"]
+    }
+  ],
+  "asm": {
+    "registers": "\\b(?:[xw](?:[12]?\\d|30|zr)|sp|lr|fp|[vsdqbh](?:[12]?\\d|3[01]))\\b",
+    "frame_ops": "^(?:sub|add)\\s+sp,\\s*sp,\\s*#",
+    "fp_setup": "^(?:mov\\s+x29,\\s*sp|stp\\s+x29,\\s*x30,\\s*\\[sp)",
+    "store_ops": "^(?:str[bh]?|stp|sturb?|stlr[bh]?)\\b",
+    "load_ops": "^(?:ldr(?:s?[bhw])?|ldp|ldur(?:s?[bhw])?|ldar[bh]?)\\b",
+    "branch_cond": "^(?:b\\.(?:eq|ne|cs|hs|cc|lo|mi|pl|vs|vc|hi|ls|ge|lt|gt|le)|cbn?z|tbn?z)\\b",
+    "branch_uncond": "^b\\s+",
+    "call_ops": "^(?:bl|blr)\\b",
+    "ret_ops": "^ret\\b",
+    "const_load": "(?:^adrp\\b|^mov[znk]\\b)",
+    "stack_slot": "\\[(sp|x29),\\s*#(-?(?:0x[0-9a-f]+|\\d+))\\]",
+    "extra_detectors": [
+      "aarch64-gcc-patterns"
+    ]
+  }
+}

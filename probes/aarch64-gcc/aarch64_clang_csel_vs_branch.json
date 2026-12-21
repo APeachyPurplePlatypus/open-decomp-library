@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "aarch64-clang-csel-vs-branch",
+  "title": "On AArch64 Clang (Switch), a pure ternary selects branchlessly with csel whereas a side-effecting call arm emits a conditional branch",
+  "sections": ["aarch64/clang"],
+  "isa": "aarch64-gcc",
+  "symptoms": ["csel-vs-branch", "branch-layout"],
+  "patterns": [],
+  "fix": "Separate pure value selection from side-effecting calls when csel and conditional b.cond/cbz diverge on AArch64 Clang.",
+  "notes": "Clean-room AArch64 Clang/LLVM probe (Nintendo Switch / ARM64).",
+  "probe": {
+    "toolchain": "aarch64/clang",
+    "flags": "-O2",
+    "symbol": "pick_val",
+    "source_a": "int pick_val(int cond, int a, int b) {\n    return cond > 0 ? a : b;\n}\n",
+    "source_b": "extern int fallback(int x);\nint pick_val(int cond, int a, int b) {\n    if (cond > 0) return a;\n    return fallback(b);\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["\\bcsel\\b"],
+      "b_absent": ["\\bcsel\\b"],
+      "summary": "Pure ternary compiles to cmp + csel with no branch; side-effecting call arm forces a conditional branch."
+    }
+  }
+}

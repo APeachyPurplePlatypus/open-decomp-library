@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "mingw-x86-stdcall-vs-cdecl",
+  "title": "On MinGW Win32 x86 GCC, __attribute__((stdcall)) pops 8 bytes with ret 0x8 while __attribute__((cdecl)) emits plain ret",
+  "sections": ["x86/mingw-gcc", "x86/msvc"],
+  "isa": "x86-msvc",
+  "symptoms": ["calling-conv"],
+  "patterns": ["return-shape"],
+  "fix": "Check __stdcall vs __cdecl declarations on Win32 MinGW functions when callee cleanup `ret N` disagrees with plain `ret`.",
+  "notes": "Clean-room MinGW Win32 x86 calling-convention probe.",
+  "probe": {
+    "toolchain": "x86/mingw-gcc",
+    "flags": "-O2",
+    "symbol": "mgw_add",
+    "source_a": "int __attribute__((stdcall)) mgw_add(int a, int b) {\n    return a + b;\n}\n",
+    "source_b": "int __attribute__((cdecl)) mgw_add(int a, int b) {\n    return a + b;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["\\bret\\s+(?:0x)?8\\b"],
+      "b_contains": ["^ret$"],
+      "summary": "stdcall emits callee stack cleanup `ret 0x8`; cdecl leaves stack cleanup to the caller and emits plain `ret`."
+    }
+  }
+}

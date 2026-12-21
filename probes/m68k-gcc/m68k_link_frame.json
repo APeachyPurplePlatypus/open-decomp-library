@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "m68k-gcc-link-frame",
+  "title": "On Motorola 68000 GCC (Mega Drive), -fno-omit-frame-pointer emits linkw %fp / unlk %fp while -fomit-frame-pointer omits linkw",
+  "sections": ["m68k/gcc"],
+  "isa": "m68k-gcc",
+  "symptoms": ["link-frame", "frame-size", "flags"],
+  "patterns": [],
+  "fix": "Toggle -fno-omit-frame-pointer vs -fomit-frame-pointer when M68k prologues differ by linkw %fp / unlk %fp.",
+  "notes": "Clean-room M68k GCC frame-pointer probe (Sega Mega Drive / Genesis / Amiga).",
+  "probe": {
+    "toolchain": "m68k/gcc",
+    "flags": "-O2 -m68000 -fno-omit-frame-pointer",
+    "flags_b": "-O2 -m68000 -fomit-frame-pointer",
+    "symbol": "m68k_call",
+    "source_a": "extern int m68k_ext(int x);\nint m68k_call(int x) {\n    return m68k_ext(x + 1) + 2;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["\\blinkw?\\s+%fp", "\\bunlk\\s+%fp"],
+      "b_absent": ["\\blinkw?\\s+%fp"],
+      "summary": "-fno-omit-frame-pointer establishes `%fp` with `linkw %fp,#0` and tears it down with `unlk %fp`; -fomit-frame-pointer omits both."
+    }
+  }
+}

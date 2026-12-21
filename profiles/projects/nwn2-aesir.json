@@ -6,7 +6,7 @@
   "public_read": true,
   "default_isa": "x86-msvc",
   "isa_packs": ["x86-msvc"],
-  "inherits_sections": ["x86/msvc-2005", "x86/msvc-2003", "x86/msvc", "mw/aurora", "mw/granny2", "mw/miles", "mw/bink", "mw/dinkumware"],
+  "inherits_sections": ["x86/msvc-2005", "x86/msvc-2003", "x86/mingw-gcc", "x86/msvc", "mw/aurora", "mw/granny2", "mw/miles", "mw/bink", "mw/dinkumware"],
   "oracles": ["byte-match", "asm-contrast"],
   "upstream_repo": "https://nwn2.dnd35tools.top/",
   "sections": [

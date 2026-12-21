@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "sh4-gcc-extu-vs-exts",
+  "title": "On SuperH SH-4 GCC (Dreamcast), unsigned char widens via extu.b while signed char sign-extends via exts.b",
+  "sections": ["sh4/gcc"],
+  "isa": "sh4-gcc",
+  "symptoms": ["extent"],
+  "patterns": ["width-extend"],
+  "fix": "Check unsigned char vs signed char types when SH-4 GCC emits extu.b instead of exts.b.",
+  "notes": "Clean-room SH-4 GCC byte sign/zero extension probe (Sega Dreamcast / Saturn).",
+  "probe": {
+    "toolchain": "sh4/gcc",
+    "flags": "-O2 -m4-single",
+    "symbol": "widen_b",
+    "source_a": "int widen_b(unsigned char x) {\n    return (int)x + 3;\n}\n",
+    "source_b": "int widen_b(signed char x) {\n    return (int)x + 3;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["\\bextu\\.b\\b"],
+      "b_contains": ["\\bexts\\.b\\b"],
+      "summary": "unsigned char zero-extends with `extu.b`; signed char sign-extends with `exts.b`."
+    }
+  }
+}

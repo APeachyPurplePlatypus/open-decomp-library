@@ -121,7 +121,7 @@ def _cmp_key(row: str | None, pack: isam.IsaPack) -> str | None:
         return None
     if pack.arch in ("x64", "x86"):
         return re.sub(r"^(j[a-z]+) [+-]?(?:0x)?[0-9a-f]+$", r"\1 T", c)
-    if pack.arch in ("ppc", "mips", "arm"):
+    if pack.arch in ("ppc", "mips", "arm", "arm64", "sh4", "m68k"):
         if pack.asm.branch_cond.match(c) or pack.asm.branch_uncond.match(c):
             return re.sub(r"\b(?:0x[0-9a-f]+|\.?l_[0-9a-f]+|lbl_[0-9a-f]+|\.?loc_[0-9a-f]+|[0-9a-f]+)$", "T", c)
     return c
@@ -776,6 +776,75 @@ def _det_red_zone(ctx: dict[str, Any]) -> None:
         add_sym("red-zone", "SysV negative [rsp-N] red-zone access appears on one side only (-mno-red-zone)", 2)
 
 
+def _det_aarch64_gcc(ctx: dict[str, Any]) -> None:
+    orig, new, add_sym, add_pat = ctx["orig"], ctx["new"], ctx["add_sym"], ctx["add_pat"]
+    both = orig + new
+    ap = sum(1 for r in both if re.match(r"^(?:adrp|movz|movk)\b", r))
+    if ap:
+        add_sym("adrp-literal", "AArch64 ADRP page-relative or movz/movk constant materialization differs", ap)
+    cs = sum(1 for r in both if re.match(r"^(?:csel|csinc|csinv|csneg|cset|csetm)\b", r))
+    if cs:
+        add_sym("csel-vs-branch", "AArch64 conditional select (csel/cset) vs branch differs", cs)
+    has_fp = lambda rs: any(re.search(r"\bstp\s+x29,\s*x30\b|\bmov\s+x29,\s*sp\b", r) for r in rs)
+    if has_fp(orig) != has_fp(new):
+        add_sym("stp-ldp-frame", "AArch64 x29/x30 frame-pointer stp/ldp setup differs (-fno-omit-frame-pointer)", 2)
+    wx = sum(1 for r in both if re.match(r"^(?:[us]xt[bhw]|ldrs?[bhw])\b", r))
+    if wx:
+        add_pat("width-extend", wx, "AArch64 uxt/sxt or ldrsb/ldrsh/ldrsw width extension differs")
+    cb = sum(1 for r in both if re.match(r"^(?:cbn?z|tbn?z)\b", r))
+    if cb:
+        add_pat("cbz-branch", cb, "AArch64 cbz/cbnz/tbz/tbnz branch encoding differs")
+    fp = sum(1 for r in both if re.match(r"^(?:fmadd|fmsub|fnmadd|fadd|fmul|fdiv|fmov|scvtf|fcvtzs)\b", r))
+    if fp:
+        add_pat("simd-neon", fp, "AArch64 floating-point / NEON ops differ")
+
+
+def _det_sh4_gcc(ctx: dict[str, Any]) -> None:
+    orig, new, add_sym, add_pat = ctx["orig"], ctx["new"], ctx["add_sym"], ctx["add_pat"]
+    both = orig + new
+    ds = sum(1 for r in both if re.match(r"^(?:bf/s|bt/s|nop)\b", r))
+    if ds:
+        add_sym("delay-slot", "SH-4 branch delay-slot scheduling (bf/s, bt/s, nop) differs", ds)
+    pc = sum(1 for r in both if re.search(r"mov\.[lw]\s+.*(?:pc|<)", r) or re.match(r"^fldi[01]\b", r))
+    if pc:
+        add_sym("pc-pool", "SH-4 PC-relative constant pool load differs", pc)
+    tb = sum(1 for r in both if re.match(r"^(?:cmp/|tst|movt)\b", r))
+    if tb:
+        add_sym("t-bit-cmp", "SH-4 T-bit comparison or movt materialization differs", tb)
+    wx = sum(1 for r in both if re.match(r"^ext[su]\.[bw]\b", r))
+    if wx:
+        add_pat("width-extend", wx, "SH-4 extu/exts byte/word extension differs")
+    pr = sum(1 for r in both if re.search(r"\b(?:sts\.l\s+pr|lds\.l\s+.*pr)\b", r))
+    if pr:
+        add_pat("pr-save", pr, "SH-4 link register (pr) save/restore differs")
+    fp = sum(1 for r in both if re.match(r"^(?:fmov|fmac|fadd|fmul|fdiv|fsub|fldi[01])\b", r))
+    if fp:
+        add_pat("fpu-fpscr", fp, "SH-4 FPU instructions or precision mode differ")
+
+
+def _det_m68k_gcc(ctx: dict[str, Any]) -> None:
+    orig, new, add_sym, add_pat = ctx["orig"], ctx["new"], ctx["add_sym"], ctx["add_pat"]
+    both = orig + new
+    has_link = lambda rs: any(re.match(r"^(?:linkw?|unlk)\b", r) for r in rs)
+    if has_link(orig) != has_link(new):
+        add_sym("link-frame", "M68k linkw %fp / unlk %fp frame-pointer setup differs", 2)
+    ad = sum(1 for r in both if re.match(r"^(?:movea[wl]?|lea)\b", r))
+    if ad:
+        add_sym("addr-vs-data-reg", "M68k address vs data register moves (movea/lea) differ", ad)
+    mq = sum(1 for r in both if re.match(r"^(?:moveq|addq[bwl]?|subq[bwl]?)\b", r))
+    if mq:
+        add_sym("moveq-quick", "M68k quick immediate encoding (moveq/addq/subq) differs", mq)
+    mm = sum(1 for r in both if re.match(r"^movem[wl]?\b", r))
+    if mm:
+        add_pat("movem-save", mm, "M68k movem callee-saved register mask differs")
+    wx = sum(1 for r in both if re.match(r"^extb?[wl]\b", r))
+    if wx:
+        add_pat("width-extend", wx, "M68k extw/extl/extbl sign extension differs")
+    sm = sum(1 for r in both if re.match(r"^(?:[al]s[rl][bwl]?|mul[su][wl]?)\b", r))
+    if sm:
+        add_pat("shift-mul", sm, "M68k shift vs multiply instruction choice differs")
+
+
 EXTRA_DETECTORS = {
     "home-slot": _det_home_slot,
     "eh-frame-x64": _det_eh_x64,
@@ -793,6 +862,9 @@ EXTRA_DETECTORS = {
     "mips-ido-patterns": _det_mips_ido,
     "mips-gcc-patterns": _det_mips_gcc,
     "arm-gcc-patterns": _det_arm_gcc,
+    "aarch64-gcc-patterns": _det_aarch64_gcc,
+    "sh4-gcc-patterns": _det_sh4_gcc,
+    "m68k-gcc-patterns": _det_m68k_gcc,
 }
 
 

@@ -188,6 +188,37 @@ class DiffAnalyzerTests(unittest.TestCase):
         self.assertIn("load-order", r86["symptoms"])
         self.assertIn("width-extend", r86["patterns"])
 
+    def test_aarch64_sh4_and_m68k_isa_packs(self):
+        # AArch64 (Nintendo Switch / ARM64)
+        a64 = isa.load_pack("aarch64-gcc")
+        r_a64 = diff.analyse_diff(
+            "--- target\n+++ cand\n-stp x29, x30, [sp, #-16]!\n-mov x29, sp\n-csel w0, w1, w2, gt\n-fmadd s0, s1, s2, s3\n+fmul s0, s1, s2\n+fadd s0, s0, s3\n",
+            a64,
+        )
+        self.assertIn("stp-ldp-frame", r_a64["symptoms"])
+        self.assertIn("csel-vs-branch", r_a64["symptoms"])
+        self.assertIn("simd-neon", r_a64["patterns"])
+
+        # SuperH SH-4 (Sega Dreamcast)
+        sh4 = isa.load_pack("sh4-gcc")
+        r_sh4 = diff.analyse_diff(
+            "--- target\n+++ cand\n-extu.b r4, r0\n-fmac fr0, fr5, fr6\n-bf/s 10\n-nop\n+exts.b r4, r0\n+fmul fr5, fr6\n+fadd fr0, fr6\n",
+            sh4,
+        )
+        self.assertIn("delay-slot", r_sh4["symptoms"])
+        self.assertIn("width-extend", r_sh4["patterns"])
+        self.assertIn("fpu-fpscr", r_sh4["patterns"])
+
+        # Motorola 68000 (Sega Mega Drive / Genesis)
+        m68k = isa.load_pack("m68k-gcc")
+        r_m68k = diff.analyse_diff(
+            "--- target\n+++ cand\n-linkw %fp,#0\n-asrl #2,%d0\n-extl %d0\n-unlk %fp\n+lsrl #2,%d0\n",
+            m68k,
+        )
+        self.assertIn("link-frame", r_m68k["symptoms"])
+        self.assertIn("shift-mul", r_m68k["patterns"])
+        self.assertIn("width-extend", r_m68k["patterns"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "m68k-gcc-volatile-reload",
+  "title": "On Motorola 68000 GCC (Mega Drive), volatile int* reloads memory twice while plain const int* loads once and doubles in a register",
+  "sections": ["m68k/gcc"],
+  "isa": "m68k-gcc",
+  "symptoms": ["load-order", "extent"],
+  "patterns": [],
+  "fix": "Check volatile qualification on hardware VDP/MMIO pointers when M68k emits duplicate memory loads.",
+  "notes": "Clean-room M68k GCC volatile memory-reload probe.",
+  "probe": {
+    "toolchain": "m68k/gcc",
+    "flags": "-O2 -m68000",
+    "symbol": "m68k_read2",
+    "source_a": "int m68k_read2(const volatile int* p) {\n    return *p + *p;\n}\n",
+    "source_b": "int m68k_read2(const int* p) {\n    return *p + *p;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["\\bmovel\\b"],
+      "b_contains": ["\\bmovel\\b"],
+      "summary": "volatile prevents CSE and issues two memory reads from `(%a0)`; plain pointer loads once and adds `%d0` to itself."
+    }
+  }
+}

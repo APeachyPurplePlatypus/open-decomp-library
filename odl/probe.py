@@ -41,14 +41,17 @@ _FORBIDDEN_PRAGMA = re.compile(
 )
 _FORBIDDEN_FLAG_CHARS = re.compile(r"[`$;&|><\r\n\\]|\.\.|/(?:etc|proc|dev|sys|root|home)\b", re.I)
 _MSVC_SAFE_FLAG = re.compile(
-    r"^/(?:O[12abdgistxy0-9-]+|G[RrFSLY34567B]-?|EH[ascr]+|M[DT]d?|fp:(?:precise|fast|strict|except-?)"
+    r"^/(?:O[12abdgistxy0-9-]+|G[RrFSLYX34567B]-?|EH[ascr]+|M[DT]d?|fp:(?:precise|fast|strict|except-?)"
     r"|arch:(?:IA32|SSE|SSE2|AVX|AVX2)|Zc:[a-zA-Z0-9_-]+|J|W[0-4]|Za|Ze|TP|TC|favor:(?:blend|AMD64|INTEL64))$"
 )
 _GNU_SAFE_FLAG = re.compile(
     r"^-(?:O[0123szg]|g0|std=[a-z0-9+]+|G[0-9]{0,3}"
-    r"|m(?:thumb|arm|ips[1-4]|cpu=[a-z0-9_+-]+|arch=[a-z0-9_+-]+|tune=[a-z0-9_+-]+|abi=[a-z0-9]+|float-abi=[a-z]+"
+    r"|m(?:thumb|arm|ips[1-4]|4(?:-single(?:-only)?|-nofpu)?|[23]|[lb]|680[0246]0|(?:no-)?short|32|rtd"
+    r"|fpmath=(?:sse|387)|general-regs-only"
+    r"|cpu=[a-z0-9_+-]+|arch=[a-z0-9_+-]+|tune=[a-z0-9_+-]+|abi=[a-z0-9]+|float-abi=[a-z]+"
     r"|(?:no-)?(?:red-zone|abicalls|pic|pie|sse2?|avx2?|fma|long-calls|interwork)|branch-cost=[0-9]{1,2})"
     r"|f(?:no-)?(?:omit-frame-pointer|fast-math|reciprocal-math|strict-aliasing|pic|PIC|pie|PIE"
+    r"|fp-contract=(?:fast|on|off)"
     r"|inline(?:-[a-z-]+)?|unroll-loops|if-conversion2?|optimize-sibling-calls|signed-char|unsigned-char"
     r"|exceptions|rtti|stack-protector(?:-[a-z]+)?|short-enums|common|tree-[a-z0-9-]+|reorder-blocks"
     r"|schedule-insns2?|gcse|peephole2?))$"
@@ -445,7 +448,7 @@ def extract_objdump_proc(asm_text: str, symbol: str) -> CompiledAsm:
         im = _OBJDUMP_INSN.match(raw)
         if im:
             body = im.group(1).split(";", 1)[0]
-            body = re.sub(r"\s+(?://|@\s|#\s).*$", "", body).strip()
+            body = re.sub(r"\s+(?://|@\s|#\s|!\s).*$", "", body).strip()
             body = re.sub(r"\s+<[^>]+>$", "", body).strip()
             if not body:
                 continue
@@ -520,6 +523,14 @@ def _find_disassembler(tc: tcm.Toolchain) -> list[str]:
         cands = ("llvm-objdump", "mipsel-linux-gnu-objdump", "mips-linux-gnu-objdump", "objdump")
     elif tc.arch == "arm":
         cands = ("llvm-objdump", "arm-none-eabi-objdump", "objdump")
+    elif tc.arch == "arm64":
+        cands = ("aarch64-linux-gnu-objdump", "llvm-objdump", "objdump")
+    elif tc.arch == "sh4":
+        cands = ("sh4-linux-gnu-objdump", "objdump")
+    elif tc.arch == "m68k":
+        cands = ("m68k-linux-gnu-objdump", "objdump")
+    elif tc.arch == "x86":
+        cands = ("i686-w64-mingw32-objdump", "llvm-objdump", "objdump")
     elif tc.arch == "ppc":
         cands = ("powerpc-eabi-objdump", "powerpc-linux-gnu-objdump", "llvm-objdump", "objdump")
     else:
@@ -623,8 +634,9 @@ def _compile_side(
         return extract_gnu_proc(asm_path.read_text(encoding="utf-8", errors="replace"), symbol)
 
     if tc.driver == "mwcc":
-        # CodeWarrior PPC: compile to ELF object + disassemble with `-dis` (or configured objdump)
-        cmd = [*wrap, tc.compiler, "-c", "-proc", "gekko", *flag_tokens, "-o", obj_path.name, src_path.name]
+        # CodeWarrior PPC / ARM: compile to ELF object + disassemble with configured objdump (or `-dis`)
+        proc_flags = ["-proc", "gekko"] if tc.arch == "ppc" else []
+        cmd = [*wrap, tc.compiler, "-c", *proc_flags, *flag_tokens, "-o", obj_path.name, src_path.name]
         p = subprocess.run(cmd, **run_kw)
         if p.returncode != 0 or not obj_path.is_file():
             msg = _sanitize_error((p.stdout or "") + "\n" + (p.stderr or ""), work)

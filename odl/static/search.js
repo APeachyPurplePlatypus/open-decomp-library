@@ -215,7 +215,7 @@
     if (pack.arch === "x64" || pack.arch === "x86") {
       return c.replace(/^(j[a-z]+) [+-]?(?:0x)?[0-9a-f]+$/, "$1 T");
     }
-    if (pack.arch === "ppc" || pack.arch === "mips" || pack.arch === "arm") {
+    if (pack.arch === "ppc" || pack.arch === "mips" || pack.arch === "arm" || pack.arch === "arm64" || pack.arch === "sh4" || pack.arch === "m68k") {
       if (pack.asm.branchCond.test(c) || pack.asm.branchUncond.test(c)) {
         return c.replace(/\b(?:0x[0-9a-f]+|\.?l_[0-9a-f]+|lbl_[0-9a-f]+|\.?loc_[0-9a-f]+|[0-9a-f]+)$/, "T");
       }
@@ -749,6 +749,48 @@
       if (ds || orig.filter(function (x) { return x === "nop"; }).length !== new_.filter(function (x) { return x === "nop"; }).length) {
         addSym("delay-slot", "branch delay-slot instruction or nop padding differs", Math.max(1, ds));
       }
+    }
+    if (dets.has("aarch64-gcc-patterns")) {
+      var ap = both.filter(function (r) { return /^(?:adrp|movz|movk)\b/.test(r); }).length;
+      if (ap) addSym("adrp-literal", "AArch64 ADRP or movz/movk constant load differs", ap);
+      var cs = both.filter(function (r) { return /^(?:csel|csinc|csinv|csneg|cset|csetm)\b/.test(r); }).length;
+      if (cs) addSym("csel-vs-branch", "AArch64 conditional select vs branch differs", cs);
+      var hasA64Fp = function (rs) { return rs.some(function (r) { return /\bstp\s+x29,\s*x30\b|\bmov\s+x29,\s*sp\b/.test(r); }); };
+      if (hasA64Fp(orig) !== hasA64Fp(new_)) addSym("stp-ldp-frame", "AArch64 x29/x30 frame-pointer setup differs", 2);
+      var wxA64 = both.filter(function (r) { return /^(?:[us]xt[bhw]|ldrs?[bhw])\b/.test(r); }).length;
+      if (wxA64) addPat("width-extend", wxA64, "AArch64 uxt/sxt or sign/zero-extending load differs");
+      var cbA64 = both.filter(function (r) { return /^(?:cbn?z|tbn?z)\b/.test(r); }).length;
+      if (cbA64) addPat("cbz-branch", cbA64, "AArch64 cbz/cbnz/tbz/tbnz branch differs");
+      var fpA64 = both.filter(function (r) { return /^(?:fmadd|fmsub|fnmadd|fadd|fmul|fdiv|fmov|scvtf|fcvtzs)\b/.test(r); }).length;
+      if (fpA64) addPat("simd-neon", fpA64, "AArch64 FP/NEON ops differ");
+    }
+    if (dets.has("sh4-gcc-patterns")) {
+      var ds4 = both.filter(function (r) { return /^(?:bf\/s|bt\/s|nop)\b/.test(r); }).length;
+      if (ds4) addSym("delay-slot", "SH-4 branch delay-slot scheduling differs", ds4);
+      var pc4 = both.filter(function (r) { return /mov\.[lw]\s+.*(?:pc|<)/.test(r) || /^fldi[01]\b/.test(r); }).length;
+      if (pc4) addSym("pc-pool", "SH-4 PC-relative constant pool load differs", pc4);
+      var tb4 = both.filter(function (r) { return /^(?:cmp\/|tst|movt)\b/.test(r); }).length;
+      if (tb4) addSym("t-bit-cmp", "SH-4 T-bit comparison differs", tb4);
+      var wx4 = both.filter(function (r) { return /^ext[su]\.[bw]\b/.test(r); }).length;
+      if (wx4) addPat("width-extend", wx4, "SH-4 extu/exts extension differs");
+      var pr4 = both.filter(function (r) { return /\b(?:sts\.l\s+pr|lds\.l\s+.*pr)\b/.test(r); }).length;
+      if (pr4) addPat("pr-save", pr4, "SH-4 link register (pr) save/restore differs");
+      var fp4 = both.filter(function (r) { return /^(?:fmov|fmac|fadd|fmul|fdiv|fsub|fldi[01])\b/.test(r); }).length;
+      if (fp4) addPat("fpu-fpscr", fp4, "SH-4 FPU ops differ");
+    }
+    if (dets.has("m68k-gcc-patterns")) {
+      var hasLk = function (rs) { return rs.some(function (r) { return /^(?:linkw?|unlk)\b/.test(r); }); };
+      if (hasLk(orig) !== hasLk(new_)) addSym("link-frame", "M68k linkw %fp / unlk %fp frame setup differs", 2);
+      var ad6 = both.filter(function (r) { return /^(?:movea[wl]?|lea)\b/.test(r); }).length;
+      if (ad6) addSym("addr-vs-data-reg", "M68k address vs data register moves differ", ad6);
+      var mq6 = both.filter(function (r) { return /^(?:moveq|addq[bwl]?|subq[bwl]?)\b/.test(r); }).length;
+      if (mq6) addSym("moveq-quick", "M68k quick immediate encoding differs", mq6);
+      var mm6 = both.filter(function (r) { return /^movem[wl]?\b/.test(r); }).length;
+      if (mm6) addPat("movem-save", mm6, "M68k movem save mask differs");
+      var wx6 = both.filter(function (r) { return /^extb?[wl]\b/.test(r); }).length;
+      if (wx6) addPat("width-extend", wx6, "M68k extw/extl sign extension differs");
+      var sm6 = both.filter(function (r) { return /^(?:[al]s[rl][bwl]?|mul[su][wl]?)\b/.test(r); }).length;
+      if (sm6) addPat("shift-mul", sm6, "M68k shift vs multiply choice differs");
     }
 
     var orderedSyms = Object.keys(symWhy).sort(function (a, b) { return (symSup[b] - symSup[a]) || a.localeCompare(b); });

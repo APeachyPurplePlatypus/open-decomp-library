@@ -1,0 +1,62 @@
+{
+  "id": "sh4-gcc",
+  "extends": "base",
+  "arch": "sh4",
+  "description": "SuperH SH-4 (Sega Dreamcast / Saturn GCC: r0-r15, fr0-fr15, pr, T-bit cmp, PC-relative constant pools, branch delay slots).",
+  "symptoms": [
+    {
+      "id": "delay-slot",
+      "help": "SH-4 branch delay-slot scheduling (bf/s, bt/s, rts + filled slot vs nop) differs",
+      "title_keywords": ["delay[\\s_.-]*slot", "\\bbf/s\\b", "\\bbt/s\\b", "\\bbra\\b", "\\brts\\b"],
+      "body_keywords": ["delay[\\s_.-]*slot", "\\bbf/s\\b", "\\bbt/s\\b", "delayed branch"]
+    },
+    {
+      "id": "pc-pool",
+      "help": "16-bit PC-relative constant pool load (mov.l @(disp,pc) / mov.w) vs mov #imm differs",
+      "title_keywords": ["constant[\\s_.-]*pool", "pc[\\s_.-]*relative", "mov\\.[lw].*pc", "literal[\\s_.-]*pool"],
+      "body_keywords": ["constant[\\s_.-]*pool", "pc-relative", "mov\\.l"]
+    },
+    {
+      "id": "t-bit-cmp",
+      "help": "SH-4 T-bit comparison (cmp/eq, cmp/gt, cmp/hi, tst, movt) differs",
+      "title_keywords": ["t[\\s_.-]*bit", "\\bcmp/(?:eq|gt|ge|hi|hs|pl|pz)\\b", "\\bmovt\\b", "\\btst\\b"],
+      "body_keywords": ["t-bit", "\\bcmp/(?:eq|gt|ge|hi|hs)\\b", "\\bmovt\\b"]
+    }
+  ],
+  "patterns": [
+    {
+      "id": "width-extend",
+      "help": "extu.b/extu.w/exts.b/exts.w unsigned vs signed widening differs",
+      "title_keywords": ["\\bext[su]\\.[bw]\\b", "(?:zero|sign)[\\s_.-]*extend\\w*", "mov\\.[bw]"],
+      "body_keywords": ["\\bext[su]\\.[bw]\\b"]
+    },
+    {
+      "id": "pr-save",
+      "help": "sts.l pr,@-r15 / lds.l @r15+,pr procedure-return link register save differs",
+      "title_keywords": ["\\bsts\\.l\\s+pr\\b", "\\blds\\.l\\b.*pr", "link[\\s_.-]*register", "\\bpr\\b"],
+      "body_keywords": ["sts\\.l\\s+pr", "lds\\.l.*pr"]
+    },
+    {
+      "id": "fpu-fpscr",
+      "help": "SH-4 FPU fmov/fmac/fadd/fmul or fpscr precision mode (-m4-single vs -m4) differs",
+      "title_keywords": ["\\bfmac\\b", "\\bfpscr\\b", "-m4-single", "\\bfmov\\b", "double[\\s_.-]*precision"],
+      "body_keywords": ["\\bfmac\\b", "\\bfpscr\\b", "-m4-single", "fpu"]
+    }
+  ],
+  "asm": {
+    "registers": "\\b(?:r(?:1[0-5]|[0-9])|fr(?:1[0-5]|[0-9])|dr(?:1[024]|[02468])|pr|gbr|macl|mach|fpul|fpscr)\\b",
+    "frame_ops": "^add\\s+#-?(?:0x[0-9a-f]+|\\d+),\\s*r15\\b",
+    "fp_setup": "^mov\\s+r15,\\s*r14\\b",
+    "store_ops": "^(?:mov\\.[bwl]|fmov(?:\\.s)?|sts\\.l)\\s+[^,]+,\\s*@",
+    "load_ops": "^(?:mov\\.[bwl]|fmov(?:\\.s)?|lds\\.l)\\s+@",
+    "branch_cond": "^(?:bf|bt)(?:/s)?\\b",
+    "branch_uncond": "^(?:bra|jmp)\\b",
+    "call_ops": "^(?:bsr|jsr)\\b",
+    "ret_ops": "^rts\\b",
+    "const_load": "(?:mov\\.[lw]\\s+[0-9a-f]+\\s+<|@\\([^)]*pc\\)|\\bfldi[01]\\b)",
+    "stack_slot": "@\\((-?(?:0x[0-9a-f]+|\\d+)),(r15|r14)\\)",
+    "extra_detectors": [
+      "sh4-gcc-patterns"
+    ]
+  }
+}

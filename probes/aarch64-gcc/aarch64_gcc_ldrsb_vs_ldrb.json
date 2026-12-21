@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "aarch64-gcc-ldrsb-vs-ldrb",
+  "title": "On AArch64 GCC, loading signed char emits ldrsb while loading unsigned char emits ldrb",
+  "sections": ["aarch64/gcc"],
+  "isa": "aarch64-gcc",
+  "symptoms": ["extent"],
+  "patterns": ["width-extend"],
+  "fix": "Match signed char vs unsigned char pointer types when ldrsb and ldrb disagree on AArch64.",
+  "notes": "Clean-room AArch64 GCC byte load sign-extension probe.",
+  "probe": {
+    "toolchain": "aarch64/gcc",
+    "flags": "-O2",
+    "symbol": "read_b",
+    "source_a": "int read_b(const signed char* p) {\n    return p[2];\n}\n",
+    "source_b": "int read_b(const unsigned char* p) {\n    return p[2];\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["\\bldrsb\\b"],
+      "b_contains": ["\\bldrb\\b"],
+      "summary": "signed char loads sign-extending `ldrsb`; unsigned char loads zero-extending `ldrb`."
+    }
+  }
+}

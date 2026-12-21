@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "aarch64-gcc-frame-pointer",
+  "title": "On AArch64 GCC, -fno-omit-frame-pointer sets up mov x29, sp after stp x29, x30 whereas -fomit-frame-pointer omits x29 frame setup",
+  "sections": ["aarch64/gcc"],
+  "isa": "aarch64-gcc",
+  "symptoms": ["stp-ldp-frame", "flags", "frame-size"],
+  "patterns": [],
+  "fix": "Toggle -fno-omit-frame-pointer vs -fomit-frame-pointer when AArch64 prologues differ by mov x29, sp / stp x29, x30.",
+  "notes": "Clean-room AArch64 GCC frame-pointer probe.",
+  "probe": {
+    "toolchain": "aarch64/gcc",
+    "flags": "-O2 -fno-omit-frame-pointer",
+    "flags_b": "-O2 -fomit-frame-pointer",
+    "symbol": "call_leaf",
+    "source_a": "extern int helper(int x);\nint call_leaf(int x) {\n    return helper(x + 1) + 5;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["\\bmov\\s+x29,\\s*sp\\b"],
+      "b_absent": ["\\bmov\\s+x29,\\s*sp\\b"],
+      "summary": "-fno-omit-frame-pointer chains x29 to sp in the prologue; -fomit-frame-pointer saves only x30 without mov x29, sp."
+    }
+  }
+}

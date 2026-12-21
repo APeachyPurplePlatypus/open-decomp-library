@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "sh4-gcc-volatile-reload",
+  "title": "On SuperH SH-4 GCC (Dreamcast), volatile int* reloads memory on every access while plain const int* caches the load in a register",
+  "sections": ["sh4/gcc"],
+  "isa": "sh4-gcc",
+  "symptoms": ["load-order", "extent"],
+  "patterns": [],
+  "fix": "Check volatile qualification on hardware MMIO or shared pointers when SH-4 emits duplicate mov.l loads.",
+  "notes": "Clean-room SH-4 GCC volatile memory-reload probe.",
+  "probe": {
+    "toolchain": "sh4/gcc",
+    "flags": "-O2 -m4-single",
+    "symbol": "read_twice",
+    "source_a": "int read_twice(const volatile int* p) {\n    return *p + *p;\n}\n",
+    "source_b": "int read_twice(const int* p) {\n    return *p + *p;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["\\bmov\\.l\\s+@r4"],
+      "b_contains": ["\\bmov\\.l\\s+@r4"],
+      "summary": "volatile forces two separate `mov.l @r4` reads; plain pointer loads once and doubles via `add`."
+    }
+  }
+}
