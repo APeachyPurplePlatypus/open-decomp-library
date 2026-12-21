@@ -8,7 +8,7 @@ import threading
 import unittest
 import urllib.request
 
-from odl import facts, profiles, server, store, web_auth
+from odl import facts, importers, profiles, server, store, web_auth
 
 
 class CrossProjectTwinMatcherTests(unittest.TestCase):
@@ -159,6 +159,56 @@ class CrossProjectTwinMatcherTests(unittest.TestCase):
         payload = json.loads(rpc["result"]["content"][0]["text"])
         self.assertEqual(payload["twin_count"], 1)
         self.assertEqual(payload["twins"][0]["project_count"], 3)
+
+    def test_mwcc_demangler_and_dtk_console_twins(self):
+        # CodeWarrior C++ mangling decode + normalization
+        self.assertEqual(facts.decode_mwcc_mangled("calc__11J3DMaterialFPA4_Cf"), ("J3DMaterial::calc", "J3DMaterial"))
+        self.assertEqual(facts.decode_mwcc_mangled("__ct__7JKRHeapFPvUl"), ("JKRHeap::JKRHeap", "JKRHeap"))
+        self.assertEqual(facts.decode_mwcc_mangled("__dt__7JKRHeapFv"), ("JKRHeap::~JKRHeap", "JKRHeap"))
+        self.assertEqual(facts.decode_mwcc_mangled("alloc__Q27JKernel7JKRHeapFUli"), ("JKernel::JKRHeap::alloc", "JKernel::JKRHeap"))
+        self.assertEqual(facts.decode_mwcc_mangled("__vt__11J3DMaterial"), ("", ""))
+        self.assertEqual(facts.normalize_twin_key("initialize__11J3DMaterialFv"), ("j3dmaterial::initialize", "J3DMaterial::initialize"))
+
+        # Import two tiny synthetic dtk projects (TP + TWW) and match JSystem + Dolphin twins
+        gc_dir = self.root / "gc_facts"
+        gc_dir.mkdir()
+        tp_sym = self.root / "tp_symbols.txt"
+        tp_spl = self.root / "tp_splits.txt"
+        tww_sym = self.root / "tww_symbols.txt"
+        tp_spl.write_text(
+            "Sections:\n\t.text type:code align:8\n\n"
+            "JSystem/J3D/J3DMaterial.cpp:\n\t.text start:0x80316000 end:0x80317000\n"
+            "dolphin/os/OSThread.c:\n\t.text start:0x80341000 end:0x80342000\n",
+            encoding="utf-8",
+        )
+        tp_sym.write_text(
+            "initialize__11J3DMaterialFv = .text:0x80316240; // type:function size:0x50 scope:global\n"
+            "OSCreateThread = .text:0x8034128C; // type:function size:0x1E8 scope:global\n"
+            "g_osActiveThread = .sdata:0x80450010; // type:object size:0x4 scope:global\n",
+            encoding="utf-8",
+        )
+        tww_sym.write_text(
+            "initialize__11J3DMaterialFv = .text:0x802de600; // type:function size:0x50 scope:global\n"
+            "OSCreateThread = .text:0x8030803C; // type:function size:0x1E8 scope:global\n",
+            encoding="utf-8",
+        )
+        r_tp = importers.import_dtk_symbols(tp_sym, gc_dir / "zeldaret-tp.sqlite3", splits_path=tp_spl, project_name="zeldaret-tp")
+        r_tww = importers.import_dtk_symbols(tww_sym, gc_dir / "zeldaret-tww.sqlite3", project_name="zeldaret-tww")
+        self.assertEqual(r_tp["functions"], 2)
+        self.assertEqual(r_tp["units"], 2)
+        self.assertEqual(r_tp["globals"], 1)
+        self.assertEqual(r_tww["functions"], 2)
+
+        tw = facts.find_twins(gc_dir, "J3DMaterial", min_projects=2)
+        self.assertEqual(tw["twin_count"], 1)
+        self.assertEqual(tw["twins"][0]["display"], "J3DMaterial::initialize")
+        self.assertEqual(set(tw["twins"][0]["projects"].keys()), {"zeldaret-tp", "zeldaret-tww"})
+        self.assertEqual(tw["twins"][0]["projects"]["zeldaret-tp"]["unit"], "JSystem/J3D/J3DMaterial.cpp")
+
+        # New console project profiles load cleanly
+        for pid in ("melee", "zeldaret-tp", "zeldaret-tww"):
+            p = profiles.load_profile(pid)
+            self.assertEqual(p.default_isa, "ppc-mwcc")
 
 
 if __name__ == "__main__":

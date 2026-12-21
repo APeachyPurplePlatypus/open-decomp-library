@@ -1,0 +1,35 @@
+{
+  "id": "zeldaret-tp",
+  "title": "Zelda: Twilight Princess (GZ2E01) Shelf",
+  "subtitle": "The Open Decompilation Library — GameCube PowerPC Profile (MWCC 2.4.7)",
+  "mode": "project",
+  "public_read": true,
+  "default_isa": "ppc-mwcc",
+  "isa_packs": ["ppc-mwcc"],
+  "inherits_sections": ["ppc/mwcc-2.4.7", "ppc/mwcc"],
+  "oracles": ["byte-match", "asm-contrast"],
+  "upstream_repo": "zeldaret/tp",
+  "sections": [
+    {"slug": "ppc/mwcc", "kind": "toolchain", "title": "CodeWarrior PowerPC (GC/Wii)", "arch": "ppc", "compiler": "mwcc", "isa_pack": "ppc-mwcc"},
+    {"slug": "ppc/mwcc-2.4.7", "kind": "toolchain", "title": "CodeWarrior GC 2.4.7 (2.7)", "arch": "ppc", "compiler": "mwcc", "version": "2.4.7", "isa_pack": "ppc-mwcc", "parent_slug": "ppc/mwcc"},
+    {"slug": "proj/zeldaret-tp", "kind": "project", "title": "Zelda: Twilight Princess (GZ2E01)", "arch": "ppc", "compiler": "mwcc", "version": "2.4.7", "isa_pack": "ppc-mwcc", "parent_slug": "ppc/mwcc-2.4.7"}
+  ],
+  "flag_variants": {
+    "default": "-O4,p -nodefaults -fp hard -Cpp_exceptions off -RTTI off -inline auto -sdata 8 -sdata2 8",
+    "accepted": [
+      "-O4,p -nodefaults -fp hard -Cpp_exceptions off -RTTI off -inline auto -sdata 8 -sdata2 8",
+      "-O4,s -nodefaults -fp hard -Cpp_exceptions off -RTTI off -inline deferred -sdata 8 -sdata2 8"
+    ]
+  },
+  "policy": {
+    "forbidden_note": "Never post GameCube DOL/REL bytes, retail assets, or disassembly listings. Clean-room C++ idioms and public zeldaret/tp dtk symbol metadata only."
+  },
+  "rubric": {
+    "version": "zeldaret-tp-v1",
+    "summary": "Clean-room verification rubric for Zelda: Twilight Princess (GZ2E01, MWCC 2.4.7).",
+    "checks": [
+      {"id": "TP-1", "severity": "blocker", "title": "MWCC 2.4.7 exact codegen", "rule": "Compiles byte-exact under CodeWarrior GC 2.4.7 with matching JSystem/Dolphin SDK inline & SDA2 layout."},
+      {"id": "TP-2", "severity": "blocker", "title": "Clean-room provenance", "rule": "Zero retail binary dumps or disassembly; cite zeldaret/tp public dtk symbols and JSystem/TWW twins."}
+    ]
+  }
+}

@@ -1,0 +1,35 @@
+{
+  "id": "melee",
+  "title": "Super Smash Bros. Melee (GALE01) Shelf",
+  "subtitle": "The Open Decompilation Library — GameCube PowerPC Profile (MWCC 1.2.5n)",
+  "mode": "project",
+  "public_read": true,
+  "default_isa": "ppc-mwcc",
+  "isa_packs": ["ppc-mwcc"],
+  "inherits_sections": ["ppc/mwcc-1.2.5n", "ppc/mwcc"],
+  "oracles": ["byte-match", "asm-contrast"],
+  "upstream_repo": "doldecomp/melee",
+  "sections": [
+    {"slug": "ppc/mwcc", "kind": "toolchain", "title": "CodeWarrior PowerPC (GC/Wii)", "arch": "ppc", "compiler": "mwcc", "isa_pack": "ppc-mwcc"},
+    {"slug": "ppc/mwcc-1.2.5n", "kind": "toolchain", "title": "CodeWarrior GC 1.2.5n", "arch": "ppc", "compiler": "mwcc", "version": "1.2.5n", "isa_pack": "ppc-mwcc", "parent_slug": "ppc/mwcc"},
+    {"slug": "proj/melee", "kind": "project", "title": "Super Smash Bros. Melee (GALE01)", "arch": "ppc", "compiler": "mwcc", "version": "1.2.5n", "isa_pack": "ppc-mwcc", "parent_slug": "ppc/mwcc-1.2.5n"}
+  ],
+  "flag_variants": {
+    "default": "-O4,p -nodefaults -fp hard -Cpp_exceptions off -enum int -fp_contract on -inline auto",
+    "accepted": [
+      "-O4,p -nodefaults -fp hard -Cpp_exceptions off -enum int -fp_contract on -inline auto",
+      "-O4,p -nodefaults -fp hard -Cpp_exceptions off -enum int -fp_contract off -inline deferred"
+    ]
+  },
+  "policy": {
+    "forbidden_note": "Never post GameCube DOL bytes, retail assets, or disassembly listings. Clean-room C/C++ idioms and public doldecomp/melee dtk symbol metadata only."
+  },
+  "rubric": {
+    "version": "melee-v1",
+    "summary": "Clean-room verification rubric for Super Smash Bros. Melee (GC 1.02, MWCC 1.2.5n).",
+    "checks": [
+      {"id": "MELEE-1", "severity": "blocker", "title": "MWCC 1.2.5n exact codegen", "rule": "Compiles byte-exact under CodeWarrior GC 1.2.5n with matching .sdata2 constant pooling and register order."},
+      {"id": "MELEE-2", "severity": "blocker", "title": "Clean-room provenance", "rule": "Zero retail ROM/DOL bytes or disassembly; reference public Dolphin SDK & doldecomp/melee symbol names only."}
+    ]
+  }
+}

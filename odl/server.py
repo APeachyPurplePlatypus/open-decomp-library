@@ -2874,11 +2874,11 @@ class LibraryApp:
             f'<span class="pill ok">{len(all_dbs)} mounted symbol DBs · read-only</span></header><div class="body">'
             f'<div class="chips" role="navigation" aria-label="Middleware presets">{preset_chips}</div>'
             '<form class="search-bar" method="get" action="/facts/twins">'
-            f'<input type="search" name="q" value="{ui.esc(q_str)}" placeholder="Class or symbol (NiNode, NiAVObject::Update, hkReferencedObject, TESForm, Scaleform::String)...">'
+            f'<input type="search" name="q" value="{ui.esc(q_str)}" placeholder="Class or symbol (NiNode, hkReferencedObject, TESForm, J3DMaterial, JKRHeap, GXSet, OSCreateThread)...">'
             f'{min_sel}'
             '<button type="submit" class="btn primary">Match Twins</button>'
             '</form>'
-            '<p class="small muted">Normalizes calling conventions, return types, template arguments, and <code class="mono">RE::</code>/<code class="mono">Spore::</code> prefixes to align identical methods across sibling games and compilers. Also available via <code class="mono">GET /api/v1/facts/twins?q=...</code> and MCP <code class="mono">facts_twins</code>.</p>'
+            '<p class="small muted">Normalizes MSVC &amp; CodeWarrior C++ mangling, calling conventions, return types, template arguments, and <code class="mono">RE::</code>/<code class="mono">Spore::</code> prefixes to align identical methods across sibling PC &amp; console games. Also available via <code class="mono">GET /api/v1/facts/twins?q=...</code> and MCP <code class="mono">facts_twins</code>.</p>'
             '</div></div>'
         )
         table_card = (
@@ -2894,7 +2894,7 @@ class LibraryApp:
         )
         body = (
             '<div class="head"><div><h1>Cross-Project Middleware Twin Matcher</h1>'
-            '<div class="sub">Align identical Gamebryo, Havok, Scaleform, and Creation Engine methods side-by-side across games, addresses, and MSVC generations.</div></div>'
+            '<div class="sub">Align identical Gamebryo, Havok, Scaleform, Dolphin SDK, and Nintendo JSystem methods side-by-side across PC &amp; console games, addresses, and compiler generations.</div></div>'
             '<div class="side"><a class="btn sm" href="/facts">&larr; Symbols</a><a class="btn sm" href="/playground?mode=matrix">Compiler Matrix &rarr;</a></div></div>'
             + search_card
             + table_card

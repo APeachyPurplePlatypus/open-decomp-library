@@ -103,6 +103,9 @@ _PROJECT_TITLES = {
     "saints-row-4": "Saints Row IV",
     "jedi-outcast": "Jedi Outcast",
     "jedi-academy": "Jedi Academy",
+    "melee": "Super Smash Bros. Melee",
+    "zeldaret-tp": "Zelda: Twilight Princess",
+    "zeldaret-tww": "Zelda: The Wind Waker",
 }
 
 
@@ -579,8 +582,11 @@ TWIN_PRESETS: tuple[dict[str, str], ...] = (
     {"label": "Bethesda BSFadeNode", "query": "BSFadeNode", "family": "Creation / Gamebryo"},
     {"label": "Havok hkReferencedObject", "query": "hkReferencedObject", "family": "Havok"},
     {"label": "Havok hkpWorld", "query": "hkpWorld", "family": "Havok"},
-    {"label": "Havok hkMemoryRouter", "query": "hkMemoryRouter", "family": "Havok"},
     {"label": "Scaleform String", "query": "Scaleform::String", "family": "Scaleform"},
+    {"label": "JSystem J3DMaterial", "query": "J3DMaterial", "family": "Nintendo JSystem"},
+    {"label": "JSystem JKRHeap", "query": "JKRHeap", "family": "Nintendo JSystem"},
+    {"label": "Dolphin GXSet", "query": "GXSet", "family": "Dolphin SDK"},
+    {"label": "Dolphin OSCreateThread", "query": "OSCreateThread", "family": "Dolphin SDK"},
 )
 
 _CALL_CONV_RE = re.compile(
@@ -668,8 +674,104 @@ def _decode_msvc_mangled(s: str) -> str:
     return "::".join([*scope, leaf]) if scope else leaf
 
 
+_MWCC_SPECIAL_OPS = {
+    "__nw": "operator new",
+    "__dl": "operator delete",
+    "__nwa": "operator new[]",
+    "__dla": "operator delete[]",
+    "__as": "operator=",
+    "__eq": "operator==",
+    "__ne": "operator!=",
+    "__pl": "operator+",
+    "__mi": "operator-",
+    "__ml": "operator*",
+    "__dv": "operator/",
+    "__vc": "operator[]",
+    "__cl": "operator()",
+}
+
+
+def decode_mwcc_mangled(s: str) -> tuple[str, str]:
+    """Decode Metrowerks CodeWarrior C++ mangled names (`foo__11J3DMaterialFv`) -> `(clean_name, class_name)`."""
+    raw = (s or "").strip()
+    if not raw or raw.startswith("?"):
+        return raw, ""
+    if raw.startswith("__vt__") or raw.startswith("@"):
+        return "", ""
+    idx = raw.find("__", 1)
+    if idx < 0:
+        return raw, ""
+    # Handle __ct__ / __dt__ / __nw__ prefixes where '__' begins at index 0
+    if raw.startswith(("__ct__", "__dt__")):
+        prefix = raw[:4]
+        rest = raw[6:]
+    elif raw.startswith("__") and raw[2:].find("__") > 0:
+        end_op = raw.find("__", 2)
+        op_tok = raw[:end_op]
+        if op_tok in _MWCC_SPECIAL_OPS:
+            prefix = op_tok
+            rest = raw[end_op + 2:]
+        else:
+            return raw, ""
+    else:
+        prefix = raw[:idx]
+        rest = raw[idx + 2:]
+
+    if not rest:
+        return raw, ""
+    # Free function: func__F...
+    if rest.startswith("F"):
+        leaf = _MWCC_SPECIAL_OPS.get(prefix, prefix)
+        return leaf, ""
+
+    # Qualified class scope: Q<count><len><part>... or <len><Class>
+    scope: list[str] = []
+    pos = 0
+    if rest.startswith("Q") and len(rest) >= 3 and rest[1].isdigit():
+        cnt = int(rest[1])
+        pos = 2
+        for _ in range(cnt):
+            m = re.match(r"(\d+)", rest[pos:])
+            if not m:
+                return raw, ""
+            nlen = int(m.group(1))
+            pos += len(m.group(1))
+            part = rest[pos:pos + nlen]
+            if len(part) != nlen:
+                return raw, ""
+            scope.append(part)
+            pos += nlen
+    elif rest[0].isdigit():
+        m = re.match(r"(\d+)", rest)
+        if not m:
+            return raw, ""
+        nlen = int(m.group(1))
+        pos = len(m.group(1))
+        part = rest[pos:pos + nlen]
+        if len(part) != nlen:
+            return raw, ""
+        scope.append(part)
+        pos += nlen
+    else:
+        return raw, ""
+
+    # Remaining suffix should be a function signature (F/CF) or end of static member
+    tail = rest[pos:]
+    if tail and not tail.startswith(("F", "CF", "VF", "CVF")):
+        return raw, ""
+
+    cls = "::".join(scope)
+    if prefix == "__ct":
+        leaf = scope[-1]
+    elif prefix == "__dt":
+        leaf = "~" + scope[-1]
+    else:
+        leaf = _MWCC_SPECIAL_OPS.get(prefix, prefix)
+    return f"{cls}::{leaf}", cls
+
+
 def normalize_twin_key(name: str) -> tuple[str, str]:
-    """Normalize a demangled or MSVC-mangled C++/GCC symbol into (canonical_lower, clean_display)."""
+    """Normalize a demangled, MSVC-mangled, or MWCC-mangled C++/C symbol into (canonical_lower, clean_display)."""
     s = (name or "").strip()
     if not s:
         return "", ""
@@ -677,6 +779,11 @@ def normalize_twin_key(name: str) -> tuple[str, str]:
         s = _decode_msvc_mangled(s)
         if not s:
             return "", ""
+    elif "__" in s and "::" not in s and "(" not in s:
+        mw_clean, _ = decode_mwcc_mangled(s)
+        if not mw_clean:
+            return "", ""
+        s = mw_clean
     # Strip parameter list starting at the first '(' not belonging to operator()
     op_paren = s.find("operator()")
     if op_paren >= 0:

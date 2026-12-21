@@ -1290,3 +1290,175 @@ def import_portboard(
         globals_=globs_out,
     )
 
+
+_DTK_SYM_RE = re.compile(
+    r"^\s*([^\s=]+)\s*=\s*([A-Za-z0-9_.$-]+):0x([0-9a-fA-F]+)\s*;(?:\s*//(.*))?$"
+)
+_DTK_SPLIT_SEC_RE = re.compile(
+    r"^\s+([A-Za-z0-9_.$-]+)\s+start:0x([0-9a-fA-F]+)\s+end:0x([0-9a-fA-F]+)"
+)
+_DTK_KV_RE = re.compile(r"\b([a-zA-Z0-9_]+):([^\s]+)")
+
+
+def _parse_dtk_splits(splits_path: str | pathlib.Path) -> tuple[dict[str, list[tuple[int, int, str]]], list[str]]:
+    """Parse a `decomp-toolkit` `splits.txt` into per-section sorted `(start, end, unit)` intervals."""
+    by_sec: dict[str, list[tuple[int, int, str]]] = {}
+    units_seen: list[str] = []
+    seen_set: set[str] = set()
+    cur_unit = ""
+    for raw in pathlib.Path(splits_path).read_text(encoding="utf-8", errors="replace").splitlines():
+        if not raw.strip() or raw.lstrip().startswith("#"):
+            continue
+        if not raw[0].isspace() and raw.rstrip().endswith(":"):
+            hdr = raw.rstrip()[:-1].strip()
+            if hdr == "Sections":
+                cur_unit = ""
+            else:
+                cur_unit = hdr
+                if cur_unit not in seen_set:
+                    seen_set.add(cur_unit)
+                    units_seen.append(cur_unit)
+            continue
+        if not cur_unit:
+            continue
+        m = _DTK_SPLIT_SEC_RE.match(raw)
+        if not m:
+            continue
+        sec, st_h, en_h = m.group(1), m.group(2), m.group(3)
+        by_sec.setdefault(sec, []).append((int(st_h, 16), int(en_h, 16), cur_unit))
+    for intervals in by_sec.values():
+        intervals.sort(key=lambda t: t[0])
+    return by_sec, units_seen
+
+
+def _lookup_dtk_unit(
+    by_sec: dict[str, list[tuple[int, int, str]]],
+    starts_by_sec: dict[str, list[int]],
+    sec: str,
+    addr: int,
+) -> str:
+    import bisect
+    intervals = by_sec.get(sec)
+    if not intervals:
+        return ""
+    starts = starts_by_sec[sec]
+    i = bisect.bisect_right(starts, addr) - 1
+    if i >= 0:
+        st, en, unit = intervals[i]
+        if st <= addr < en:
+            return unit
+    return ""
+
+
+def import_dtk_symbols(
+    symbols_path: str | pathlib.Path,
+    dest_facts_db: str | pathlib.Path,
+    *,
+    splits_path: str | pathlib.Path = "",
+    project_name: str = "dtk",
+    toolchain: str = "ppc/mwcc-2.4.7",
+    source: str = "",
+    credit: str = "",
+    cite_prefix: str = "",
+) -> dict[str, Any]:
+    """Import clean-room `decomp-toolkit` (`dtk`) `symbols.txt` (+ optional `splits.txt`) into `facts.sqlite3`.
+
+    Used across GameCube & Wii decompilations (Super Smash Bros. Melee, Zelda: Twilight Princess,
+    Zelda: The Wind Waker, Mario Kart: Double Dash, Paper Mario TTYD, Metroid Prime, etc.).
+    Strictly metadata: symbol names, addresses, sizes, and split translation units — zero bytes or code.
+    """
+    by_sec: dict[str, list[tuple[int, int, str]]] = {}
+    split_units: list[str] = []
+    if splits_path and pathlib.Path(splits_path).is_file():
+        by_sec, split_units = _parse_dtk_splits(splits_path)
+    starts_by_sec = {sec: [t[0] for t in ivs] for sec, ivs in by_sec.items()}
+
+    src_label = source or f"decomp-toolkit symbols.txt ({project_name})"
+    cite_pfx = cite_prefix or project_name
+
+    functions: list[dict[str, Any]] = []
+    globals_: list[dict[str, Any]] = []
+    unit_counts: dict[str, int] = {u: 0 for u in split_units}
+    seen_fn_refs: set[str] = set()
+
+    for raw in pathlib.Path(symbols_path).read_text(encoding="utf-8", errors="replace").splitlines():
+        m = _DTK_SYM_RE.match(raw)
+        if not m:
+            continue
+        sym_raw, sec, addr_hex, comment = m.group(1), m.group(2), m.group(3), m.group(4) or ""
+        addr_int = int(addr_hex, 16)
+        addr_str = f"0x{addr_int:08x}"
+        kv = dict(_DTK_KV_RE.findall(comment))
+        sym_type = kv.get("type", "").lower()
+        size_val = None
+        if "size" in kv:
+            try:
+                size_val = int(kv["size"], 0)
+            except ValueError:
+                size_val = None
+        unit = _lookup_dtk_unit(by_sec, starts_by_sec, sec, addr_int) or sec
+
+        if sym_type == "function" or (not sym_type and sec in (".text", ".init")):
+            if addr_str in seen_fn_refs:
+                continue
+            seen_fn_refs.add(addr_str)
+            clean_name, cls = factsm.decode_mwcc_mangled(sym_raw)
+            if not clean_name:
+                clean_name = sym_raw
+            tier = "low" if re.match(r"^(?:fn|func|sub)_[0-9A-Fa-f]+$", sym_raw) else "high"
+            functions.append({
+                "target_ref": addr_str,
+                "address": addr_str,
+                "size": size_val,
+                "name": clean_name,
+                "decorated": sym_raw if clean_name != sym_raw else "",
+                "unit": unit,
+                "module": project_name,
+                "toolchain": toolchain,
+                "class_name": cls,
+                "tier": tier,
+                "source": src_label,
+                "cite": f"// @ {addr_str} ({cite_pfx} dtk symbols.txt)",
+            })
+            unit_counts[unit] = unit_counts.get(unit, 0) + 1
+        elif sym_type == "object":
+            # Index named data objects (skip anonymous lbl_/lit_/@ placeholders to keep FTS crisp)
+            if re.match(r"^(?:lbl_|lit_|@|gap_)", sym_raw):
+                continue
+            globals_.append({
+                "target_ref": addr_str,
+                "name": sym_raw,
+                "type": kv.get("data", "object"),
+                "section": sec,
+                "unit": unit,
+                "tier": "high",
+                "source": src_label,
+            })
+
+    units_out = [
+        {
+            "unit": u,
+            "module": project_name,
+            "source_file": u if u.endswith((".c", ".cpp", ".cc", ".s")) else "",
+            "toolchain": toolchain,
+            "flags": [],
+            "defines": [],
+            "function_count": cnt,
+        }
+        for u, cnt in sorted(unit_counts.items())
+        if cnt > 0
+    ]
+
+    return factsm.build_facts_db(
+        dest_facts_db,
+        meta={
+            "source": src_label,
+            "credit": credit or f"Public decomp-toolkit symbol map ({project_name})",
+            "profile": project_name,
+        },
+        functions=functions,
+        units=units_out,
+        globals_=globals_,
+    )
+
+
