@@ -1004,10 +1004,10 @@ class LibraryApp:
             inh = len(_project_applicable_claims(pr, claims))
             tc_list = [s["slug"] for s in pr.sections if s.get("kind") == "toolchain" and s.get("version")]
             tc_label = " + ".join(tc_list[:2]) or pr.default_isa
-            access = "PRIVATE" if not pr.public_read else "OPEN"
+            access = "SOURCE REF" if pr.source_status else ("PRIVATE" if not pr.public_read else "OPEN")
             oracles = ", ".join(pr.oracles)
             pct = min(100, int(round(100 * inh / max(1, len(claims)))))
-            flt_txt = f"{name} {ver} {tc_label} {stack_summary} {pr.id} {pr.default_isa}"
+            flt_txt = f"{name} {ver} {tc_label} {stack_summary} {pr.id} {pr.default_isa} {pr.source_status}"
             sel_attr = "true" if idx == 0 else "false"
             proj_meta_list.append({
                 "id": pr.id, "name": name, "ver": ver, "access": access,
@@ -1032,7 +1032,7 @@ class LibraryApp:
             "tc": "multi-compiler", "isa": "x64-msvc", "mw": "—", "oracles": "—",
             "claims": len(claims), "pct": 100, "href": "/catalog",
         }
-        fp_acc_cls = "ok" if fp["access"] == "OPEN" else "warn"
+        fp_acc_cls = "accent" if fp["access"] == "SOURCE REF" else ("ok" if fp["access"] == "OPEN" else "warn")
         pip_archives_html = (
             '<div class="term-section-bar">'
             f'<h2>&gt; DECOMPILATION PROJECTS [{len(proj_rows):02d}]</h2>'
@@ -1335,6 +1335,19 @@ class LibraryApp:
                 f"<td class='mono small'>{ui.esc(', '.join(c['sections']))}</td></tr>"
             )
         flags_default = (pr.flag_variants or {}).get("default") or "—"
+        flags_accepted = [str(f) for f in ((pr.flag_variants or {}).get("accepted") or []) if str(f) != flags_default]
+        flags_extra_html = (
+            '<p class="small"><strong>Other verified flag sets:</strong><br>'
+            + "<br>".join(f'<code class="mono">{ui.esc(f)}</code>' for f in flags_accepted[:6])
+            + "</p>"
+            if flags_accepted
+            else ""
+        )
+        source_status_html = (
+            f'<p class="small"><strong>Source status:</strong> <span class="pill accent">{ui.esc(pr.source_status)}</span></p>'
+            if pr.source_status
+            else ""
+        )
         proj_facts = next((d for d in factsm.list_facts_dbs(self.facts_path) if d["project"] == pr.id), None)
         sym_pill = f'<a class="btn sm" href="/facts?project={ui.esc(pr.id)}">Symbols ({proj_facts["functions"]:,}) &rarr;</a>' if proj_facts else ""
         c2_pill = (
@@ -1360,7 +1373,9 @@ class LibraryApp:
             + f'<div class="card"><div class="cover">{cov}</div><div class="body">'
             + f'<p><strong>Inherited sections:</strong></p><div class="chips">{sec_pills}</div>'
             + f'<p class="small"><strong>Default flags:</strong><br><code class="mono">{ui.esc(flags_default)}</code></p>'
+            + flags_extra_html
             + f'<p class="small"><strong>Oracles:</strong> <span class="mono">{ui.esc(", ".join(pr.oracles))}</span></p>'
+            + source_status_html
             + (f'<p class="small"><strong>Upstream repo:</strong> <span class="mono">{ui.esc(pr.upstream_repo)}</span></p>' if pr.upstream_repo else "")
             + f'<p class="small muted">{ui.esc((pr.policy or {}).get("forbidden_note", ""))}</p>'
             + '</div></div></div></div>'

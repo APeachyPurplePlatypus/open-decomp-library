@@ -249,11 +249,26 @@ class CompanionCliTests(unittest.TestCase):
         self.assertTrue(installed.is_file())
         self.assertEqual(installed.read_text(encoding="utf-8"), skill_txt)
 
-        # 3. Verify latest profiles (saints-row-4 x64, nwn1 Diamond 1.69)
+        # 3. Verify latest profiles (saints-row-4 x64, nwn1 Diamond 1.69, Jedi Academy/Outcast official GPLv2 refs)
         sr4 = profiles.load_profile("saints-row-4")
         self.assertEqual(sr4.default_isa, "x64-msvc")
         nwn1 = profiles.load_profile("nwn1")
         self.assertIn("Diamond 1.69", nwn1.title)
+        jka = profiles.load_profile("jedi-academy")
+        jko = profiles.load_profile("jedi-outcast")
+        self.assertIn("GPLv2", jka.source_status)
+        self.assertIn("GPLv2", jko.source_status)
+        self.assertIn("/Ob1", jka.flag_variants["default"])
+        self.assertIn("/GA", jka.flag_variants["default"])
+        self.assertIn("/ML", jka.flag_variants["default"])
+        self.assertTrue(any("/Op" in f for f in jka.flag_variants["accepted"]))
+        with urllib.request.urlopen(self.base + "/", timeout=10) as rh:
+            home_html = rh.read().decode("utf-8")
+        self.assertIn("SOURCE REF", home_html)
+        with urllib.request.urlopen(self.base + "/shelf/jedi-academy", timeout=10) as rs:
+            shelf_html = rs.read().decode("utf-8")
+        self.assertIn("Official GPLv2 source released", shelf_html)
+        self.assertIn("/Op", shelf_html)
 
 
 if __name__ == "__main__":

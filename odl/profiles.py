@@ -31,6 +31,7 @@ class ProjectProfile:
     policy: dict[str, Any]
     rubric: dict[str, Any]
     upstream_repo: str = ""
+    source_status: str = ""
 
     def load_default_isa(self) -> isam.IsaPack:
         return isam.load_pack(self.default_isa)
@@ -72,6 +73,7 @@ class ProjectProfile:
             "inherits_sections": list(self.inherits_sections),
             "oracles": list(self.oracles),
             "upstream_repo": self.upstream_repo,
+            "source_status": self.source_status,
             "flag_variants": self.flag_variants,
             "policy": self.policy,
             "rubric": self.rubric,
@@ -119,4 +121,5 @@ def load_profile(name_or_path: str, extra_dirs: list[str | pathlib.Path] | None 
         policy=dict(raw.get("policy") or {}),
         rubric=dict(raw.get("rubric") or {}),
         upstream_repo=str(raw.get("upstream_repo") or ""),
+        source_status=str(raw.get("source_status") or ""),
     )

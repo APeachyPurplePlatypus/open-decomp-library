@@ -1,37 +1,39 @@
 {
   "id": "jedi-academy",
   "title": "Jedi Knight: Jedi Academy (1.01) Shelf",
-  "subtitle": "The Open Decompilation Library — Raven id Tech 3 / Ghoul2 Win32 x86 Profile (VC++ .NET 2002 / 2003)",
+  "subtitle": "Official GPLv2 Source Reference (Raven Software, 2013) — VC++ .NET 2002/2003 & id Tech 3 / Ghoul2 Ground-Truth Profile",
   "mode": "project",
   "public_read": true,
   "default_isa": "x86-msvc",
   "isa_packs": ["x86-msvc"],
   "inherits_sections": ["x86/msvc-2003", "x86/msvc", "mw/idtech3", "mw/dinkumware"],
-  "oracles": ["byte-match", "asm-contrast"],
-  "upstream_repo": "JACoders/OpenJK (Raven GPL source lineage)",
+  "oracles": ["asm-contrast", "byte-match"],
+  "upstream_repo": "JACoders/OpenJK (Raven Software 2013 GPLv2 release)",
+  "source_status": "Official GPLv2 source released (Raven Software, 2013)",
   "sections": [
     {"slug": "x86/msvc", "kind": "toolchain", "title": "Win32 x86 MSVC", "arch": "x86", "compiler": "msvc", "isa_pack": "x86-msvc"},
     {"slug": "x86/msvc-2003", "kind": "toolchain", "title": "MSVC .NET 2002/2003 x86 (cl 13.00.9466 / 13.10)", "arch": "x86", "compiler": "msvc", "version": "13.00.9466", "isa_pack": "x86-msvc", "parent_slug": "x86/msvc"},
     {"slug": "mw/idtech3", "kind": "middleware", "title": "id Tech 3 / Raven Ghoul2 Engine", "arch": "x86", "compiler": "msvc", "isa_pack": "x86-msvc"},
     {"slug": "mw/dinkumware", "kind": "middleware", "title": "Dinkumware VC7 STL", "arch": "x86", "compiler": "msvc", "isa_pack": "x86-msvc"},
-    {"slug": "proj/jedi-academy", "kind": "project", "title": "Jedi Knight: Jedi Academy Win32", "arch": "x86", "compiler": "msvc", "version": "13.00.9466", "isa_pack": "x86-msvc", "parent_slug": "x86/msvc-2003"}
+    {"slug": "proj/jedi-academy", "kind": "project", "title": "Jedi Knight: Jedi Academy (Source Reference)", "arch": "x86", "compiler": "msvc", "version": "13.00.9466", "isa_pack": "x86-msvc", "parent_slug": "x86/msvc-2003"}
   ],
   "flag_variants": {
-    "default": "/O2 /Ob2 /Oi /Ot /GS- /MD /EHsc",
+    "default": "/O2 /Ob1 /G6 /GA /GF /GS- /ML",
     "accepted": [
-      "/O2 /Ob2 /Oi /Ot /GS- /MD /EHsc",
-      "/O2 /Ob2 /Oi /Ot /Oy- /GS- /MD /EHsc"
+      "/O2 /Ob1 /G6 /GA /GF /GS- /ML",
+      "/Og /Ob2 /Oi /Ot /Op /G6 /GA /GF /GS- /ML",
+      "/Ox /Ob2 /Oi /Ot /Oy /G6 /arch:SSE /GF /MT"
     ]
   },
   "policy": {
-    "forbidden_note": "Never post retail Jedi Academy binary bytes or disassembly listings. Reference clean-room VC++ 7.0/7.1 idioms and GPL OpenJK structure cleanly."
+    "forbidden_note": "Raven Software released the Jedi Academy source under GPLv2 in 2013 (OpenJK). Keep ODL claims and probes 100% clean-room (MIT/CC0): never copy GPLv2 source files, retail binary bytes, or disassembly listings into ODL."
   },
   "rubric": {
-    "version": "jedi-academy-v1",
-    "summary": "Clean-room verification rubric for Star Wars Jedi Knight: Jedi Academy (Win32 x86, VC++ .NET 2002 cl 13.00.9466 / VC 2003 era).",
+    "version": "jedi-academy-ref-v1",
+    "summary": "Ground-truth compiler-behavior reference profile for Star Wars Jedi Knight: Jedi Academy (official GPLv2 source released by Raven Software in 2013; built with VC++ .NET 2002 cl 13.00.9466 on Win32 and VC++ .NET 2003 7.10 on Xbox).",
     "checks": [
-      {"id": "JKA-1", "severity": "blocker", "title": "VC7 x86 ABI fidelity", "rule": "Match jagamex86.dll VC++ .NET 2002 (13.00.9466) x87 float and calling-convention codegen without steering hacks."},
-      {"id": "JKA-2", "severity": "blocker", "title": "Clean-room provenance", "rule": "Zero retail binary dumps or disassembly listings in claims or probes."}
+      {"id": "JKA-1", "severity": "blocker", "title": "Exact VC7 flag provenance", "rule": "Distinguish SP FinalBuild (/O2 /Ob1 /G6 /GA /GF /GS- /ML), MP Final (/Og /Ob2 /Oi /Ot /Op /G6 /GA /GF /GS- /ML), and Xbox FinalBuild (/Ox /Ob2 /Oi /Ot /Oy /G6 /arch:SSE /GF /MT)."},
+      {"id": "JKA-2", "severity": "blocker", "title": "Clean-room licensing boundary", "rule": "Never paste GPLv2 source code, retail binary bytes, or disassembly into ODL; express compiler findings as minimal clean-room synthetic probes."}
     ]
   }
 }

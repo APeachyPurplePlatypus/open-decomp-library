@@ -375,7 +375,7 @@
       if (dVer) dVer.textContent = el.getAttribute("data-ver") || "PC";
       if (dAcc) {
         dAcc.textContent = acc;
-        dAcc.className = "pill " + (acc === "OPEN" ? "ok" : "warn");
+        dAcc.className = "pill " + (acc === "SOURCE REF" ? "accent" : (acc === "OPEN" ? "ok" : "warn"));
       }
       if (dTc) dTc.textContent = el.getAttribute("data-tc") || "";
       if (dIsa) dIsa.textContent = el.getAttribute("data-isa") || "";

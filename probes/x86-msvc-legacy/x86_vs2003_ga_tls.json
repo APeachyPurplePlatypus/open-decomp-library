@@ -1,0 +1,27 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x86-msvc-2003-ga-tls-index",
+  "title": "On VC .NET 2002/2003 (cl 13.00/13.10), /GA omits the __tls_index load and indexes fs:__tls_array[0] directly for __declspec(thread) globals",
+  "sections": ["x86/msvc-2003", "x86/msvc", "mw/idtech3"],
+  "isa": "x86-msvc",
+  "symptoms": ["flags", "extent"],
+  "patterns": [],
+  "fix": "Enable /GA (OptimizeForWindowsApplication) on Win32 EXE targets when __declspec(thread) accesses dereference fs:__tls_array[0] directly without loading __tls_index.",
+  "notes": "Clean-room VC7 (cl 13.10) probe. DLL-safe codegen loads __tls_index and indexes [ecx+eax*4]; EXE builds compiled with /GA assume TLS slot 0 and skip the __tls_index fetch.",
+  "probe": {
+    "toolchain": "x86/msvc-2003",
+    "flags": "/O2 /GS- /Oy /GR-",
+    "flags_b": "/O2 /GA /GS- /Oy /GR-",
+    "symbol": "read_tls_vs2003",
+    "source_a": "__declspec(thread) int g_tls_slot = 0;\nextern \"C\" int read_tls_vs2003(void) {\n    return g_tls_slot;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["__tls_index", "fs:__tls_array"],
+      "b_contains": ["fs:__tls_array"],
+      "b_absent": ["__tls_index"],
+      "summary": "Default DLL-safe TLS loads __tls_index and indexes fs:__tls_array; /GA skips __tls_index and dereferences fs:__tls_array[0] directly."
+    }
+  }
+}

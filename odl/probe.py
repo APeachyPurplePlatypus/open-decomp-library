@@ -41,7 +41,7 @@ _FORBIDDEN_PRAGMA = re.compile(
 )
 _FORBIDDEN_FLAG_CHARS = re.compile(r"[`$;&|><\r\n\\]|\.\.|/(?:etc|proc|dev|sys|root|home)\b", re.I)
 _MSVC_SAFE_FLAG = re.compile(
-    r"^/(?:O[12abdgistxy0-9-]+|G[RrFSLYX34567B]-?|EH[ascr]+|M[DT]d?|fp:(?:precise|fast|strict|except-?)"
+    r"^/(?:O[12abdgipstxy0-9-]+|G[RrFASLYX34567B]-?|EH[ascr]+|M[DTL]d?|fp:(?:precise|fast|strict|except-?)"
     r"|arch:(?:IA32|SSE|SSE2|AVX|AVX2)|Zc:[a-zA-Z0-9_-]+|J|W[0-4]|Za|Ze|TP|TC|favor:(?:blend|AMD64|INTEL64)"
     r"|Q(?:VMX128|fast_transcendentals|presched|nopresched))$"
 )

@@ -1,0 +1,27 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x86-msvc-2003-op-fp-consistency",
+  "title": "On VC .NET 2002/2003 (cl 13.00/13.10), /Op forces x87 fstp/fld round-trips to memory after every float intermediate to prevent 80-bit drift",
+  "sections": ["x86/msvc-2003", "x86/msvc", "mw/idtech3", "mw/havok", "mw/gamebryo"],
+  "isa": "x86-msvc",
+  "symptoms": ["x87-fpu-stack", "flags", "stack-layout"],
+  "patterns": [],
+  "fix": "Toggle /Op (ImproveFloatingPointConsistency) when a VC6/VC7 unit emits unexpected fstp dword ptr / fld dword ptr spills between consecutive x87 float expressions — common in deterministic multiplayer builds such as Jedi Academy MP.",
+  "notes": "Clean-room VC7 (cl 13.10) probe. Under default /O2, MSVC keeps intermediate floats in 80-bit x87 st(0). Enabling /Op forces rounding through 32-bit stack temporaries after each assignment.",
+  "probe": {
+    "toolchain": "x86/msvc-2003",
+    "flags": "/O2 /GS- /Oy /GR-",
+    "flags_b": "/O2 /Op /GS- /Oy /GR-",
+    "symbol": "blend_op_vs2003",
+    "source_a": "extern \"C\" float blend_op_vs2003(float a, float b, float c) {\n    float t = a * b;\n    float u = t + c;\n    return u * b;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["^fld\\s+", "^fmul\\s+", "^fadd\\s+"],
+      "a_absent": ["^fstp\\s+dword ptr\\b"],
+      "b_contains": ["^fstp\\s+dword ptr\\b", "^fld\\s+dword ptr\\b"],
+      "summary": "Default /O2 chains x87 fmul/fadd/fmul in 80-bit st(0); /Op inserts fstp/fld dword ptr round-trips after each float local."
+    }
+  }
+}

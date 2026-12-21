@@ -1,0 +1,27 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x86-msvc-2003-ob1-vs-ob2",
+  "title": "On VC .NET 2002/2003 (cl 13.00/13.10), /Ob1 refuses to inline non-inline static helpers while /Ob2 auto-inlines and folds them",
+  "sections": ["x86/msvc-2003", "x86/msvc", "mw/idtech3", "mw/gamebryo"],
+  "isa": "x86-msvc",
+  "symptoms": ["inlining", "flags"],
+  "patterns": ["call-target", "lea-arith"],
+  "fix": "Switch /Ob1 vs /Ob2 when small static helpers without an explicit inline/__inline qualifier remain out-of-line calls in a VC7 release build (e.g. Jedi Academy SP FinalBuild uses /Ob1 while MP uses /Ob2).",
+  "notes": "Clean-room VC7 (cl 13.10) probe demonstrating why static helper call retention often reflects /Ob1 rather than __declspec(noinline).",
+  "probe": {
+    "toolchain": "x86/msvc-2003",
+    "flags": "/O2 /Ob1 /GS- /Oy /GR-",
+    "flags_b": "/O2 /Ob2 /GS- /Oy /GR-",
+    "symbol": "apply_step_vs2003",
+    "source_a": "static int scale_step(int x) {\n    return x * 3 + 1;\n}\nextern \"C\" int apply_step_vs2003(int x) {\n    return scale_step(x) + scale_step(x + 1);\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["^call\\s+"],
+      "b_absent": ["^call\\s+"],
+      "b_contains": ["^lea\\s+eax"],
+      "summary": "/Ob1 keeps static scale_step out-of-line (two call instructions); /Ob2 auto-inlines both calls and folds them into two lea instructions."
+    }
+  }
+}
