@@ -1,0 +1,33 @@
+services:
+  odl:
+    platform: linux/arm64
+    image: open-decomp-library:1
+    container_name: open-decomp-library
+    restart: unless-stopped
+    environment:
+      ODL_HOST: 0.0.0.0
+      ODL_PORT: "8080"
+      ODL_DB: /data/odl.sqlite3
+      ODL_PROFILE: commons
+      ODL_BASE_URL: http://10.41.6.150:8096
+    ports:
+      - "8096:8080"
+    volumes:
+      - odl-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    labels:
+      com.centurylinklabs.watchtower.enable: "false"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  odl-data:
