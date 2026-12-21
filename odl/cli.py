@@ -34,6 +34,7 @@ from . import (
     isa as isam,
     probe as probem,
     profiles as profm,
+    prove as provem,
     server as srvm,
     store,
     toolchains as tcm,
@@ -309,6 +310,44 @@ def _cmd_probe(args: argparse.Namespace) -> int:
             print(f"\nVerified {len(results)} probe(s): {len(results) - failed} passed, {failed} failed.")
         return 1 if failed else 0
     return 2
+
+
+def _cmd_prove(args: argparse.Namespace) -> int:
+    url = (args.url or os.environ.get("ODL_URL") or provem.DEFAULT_ODL_URL).strip()
+    api_key = (os.environ.get("ODL_API_KEY") or "").strip()
+    sections = [s.strip() for s in (args.sections or "").split(",") if s.strip()]
+    try:
+        res = provem.prove_probe(
+            toolchain=args.toolchain,
+            source_a=args.source_a,
+            source_b=args.source_b or "",
+            flags=args.flags,
+            flags_b=args.flags_b or "",
+            symbol=args.symbol,
+            lang=args.lang or "",
+            isa=args.isa or "",
+            title=args.title or "",
+            fix=args.fix or "",
+            notes=args.notes or "",
+            probe_id=args.id or "",
+            sections=sections or None,
+            local=args.local,
+            toolchains_config=args.toolchains or None,
+            url=url,
+            timeout=args.timeout,
+            out_path=args.out or None,
+            submit=args.submit,
+            api_key=api_key,
+            model=args.model or "",
+        )
+    except Exception as e:
+        print(f"prove error: {e}", file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(res, indent=2, ensure_ascii=False))
+    else:
+        print(provem.format_prove_report(res))
+    return 0
 
 
 def _cmd_init(args: argparse.Namespace) -> int:
@@ -641,6 +680,29 @@ def main(argv: list[str] | None = None) -> int:
     p_fp.add_argument("--show-diff", action="store_true", help="Show aligned diff for best candidate")
     p_fp.add_argument("--json", action="store_true", help="Emit JSON output")
 
+    p_prv = sub.add_parser("prove", help="One-command clean-room A/B probe authoring: compile -> synthesize regexes -> validate -> write/submit")
+    p_prv.add_argument("--toolchain", required=True, help="Target toolchain slug (e.g. x64/msvc-17.00, ppc/mwcc-2.4.7, mips/ido-5.3, arm/agbcc)")
+    p_prv.add_argument("--source-a", required=True, help="Side A C/C++ file path or inline clean-room source")
+    p_prv.add_argument("--source-b", default="", help="Optional Side B C/C++ file path or inline source (defaults to Side A)")
+    p_prv.add_argument("--flags", required=True, help="Side A compiler flags")
+    p_prv.add_argument("--flags-b", default="", help="Optional Side B compiler flags (defaults to --flags)")
+    p_prv.add_argument("--symbol", default="probe_fn", help="Exported function symbol name (default: probe_fn)")
+    p_prv.add_argument("--lang", default="", choices=["", "c", "cpp"], help="Optional source language override")
+    p_prv.add_argument("--isa", default="", help="Optional ISA pack override")
+    p_prv.add_argument("--id", default="", help="Optional probe ID slug")
+    p_prv.add_argument("--title", default="", help="Claim title")
+    p_prv.add_argument("--fix", default="", help="Actionable fix prescription")
+    p_prv.add_argument("--notes", default="", help="Clean-room prose explanation")
+    p_prv.add_argument("--sections", default="", help="Comma-separated section slugs (defaults to toolchain)")
+    p_prv.add_argument("--url", default="", help="ODL base URL for remote air-gapped compilation & submission")
+    p_prv.add_argument("--local", action="store_true", help="Compile locally offline instead of using the remote ODL farm")
+    p_prv.add_argument("--toolchains", default="", help="Optional local toolchains.json path for --local")
+    p_prv.add_argument("--timeout", type=float, default=60.0, help="Remote compile timeout in seconds")
+    p_prv.add_argument("--out", default="", help="Write validated odl.probe.v1 JSON to this path")
+    p_prv.add_argument("--submit", action="store_true", help="Submit the proven probe directly to /api/v1/post_claim (requires ODL_API_KEY)")
+    p_prv.add_argument("--model", default="", help="Optional model attribution when submitting")
+    p_prv.add_argument("--json", action="store_true", help="Output machine-readable JSON")
+
     p_init = sub.add_parser("init", help="Initialize a SQLite library database for a profile")
     p_init.add_argument("--db", required=True)
     p_init.add_argument("--profile", default="commons")
@@ -745,6 +807,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_probe(args)
     if args.cmd == "fingerprint":
         return _cmd_fingerprint(args)
+    if args.cmd == "prove":
+        return _cmd_prove(args)
     if args.cmd == "init":
         return _cmd_init(args)
     if args.cmd == "sync":
