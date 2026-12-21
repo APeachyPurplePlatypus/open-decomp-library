@@ -71,6 +71,16 @@ class LiveServerTests(unittest.TestCase):
                 self.assertIn("Spore", spore_shelf)
                 self.assertIn("x86/msvc-2003", spore_shelf)
 
+                for slug, needle in (
+                    ("f3decomp", "x86/msvc-2005"),
+                    ("fnvdecomp", "x86/msvc-2008-sp1"),
+                    ("oblivion", "x86/msvc-2003"),
+                    ("f4decomp", "mw/umbra"),
+                ):
+                    st_p, _, phtml = _req(f"{base}/shelf/{slug}")
+                    self.assertEqual(st_p, 200)
+                    self.assertIn(needle, phtml)
+
                 st, _, jump_s = _req(f"{base}/jump.json")
                 self.assertEqual(st, 200)
                 self.assertGreaterEqual(len(json.loads(jump_s)["items"]), 10)

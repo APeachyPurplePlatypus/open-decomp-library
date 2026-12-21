@@ -1,0 +1,37 @@
+{
+  "id": "oblivion",
+  "title": "TES IV: Oblivion (1.2.0416) Shelf",
+  "subtitle": "The Open Decompilation Library — Oblivion PC x86 Profile",
+  "mode": "project",
+  "public_read": true,
+  "default_isa": "x86-msvc",
+  "isa_packs": ["x86-msvc"],
+  "inherits_sections": ["x86/msvc-2003", "x86/msvc", "mw/havok", "mw/gamebryo", "mw/dinkumware"],
+  "oracles": ["byte-match", "asm-contrast"],
+  "sections": [
+    {"slug": "x86/msvc", "kind": "toolchain", "title": "Win32 x86 MSVC", "arch": "x86", "compiler": "msvc", "isa_pack": "x86-msvc"},
+    {"slug": "x86/msvc-2003", "kind": "toolchain", "title": "MSVC .NET 2003 x86 (VC7.1 / cl 13.10)", "arch": "x86", "compiler": "msvc", "version": "13.10.3077", "isa_pack": "x86-msvc", "parent_slug": "x86/msvc"},
+    {"slug": "mw/havok", "kind": "middleware", "title": "Havok Physics (VC7.1)", "arch": "x86", "compiler": "msvc", "isa_pack": "x86-msvc"},
+    {"slug": "mw/gamebryo", "kind": "middleware", "title": "Gamebryo 2.2 Engine", "arch": "x86", "compiler": "msvc", "isa_pack": "x86-msvc"},
+    {"slug": "mw/dinkumware", "kind": "middleware", "title": "Dinkumware VC7.1 STL", "arch": "x86", "compiler": "msvc", "isa_pack": "x86-msvc"},
+    {"slug": "proj/oblivion", "kind": "project", "title": "Oblivion PC 1.2.0416", "arch": "x86", "compiler": "msvc", "version": "13.10.3077", "isa_pack": "x86-msvc", "parent_slug": "x86/msvc-2003"}
+  ],
+  "flag_variants": {
+    "default": "/O2 /Ob2 /Oi /Ot /Oy /GS- /MD /EHsc /GR",
+    "accepted": [
+      "/O2 /Ob2 /Oi /Ot /Oy /GS- /MD /EHsc /GR",
+      "/O2 /Ob2 /Oi /Ot /Oy- /GS- /MD /EHsc /GR"
+    ]
+  },
+  "policy": {
+    "forbidden_note": "Never post Oblivion.exe bytes or disassembly listings. Shares x86/msvc-2003 directly with Spore's Havok/RenderWare units."
+  },
+  "rubric": {
+    "version": "oblivion-v1",
+    "summary": "Quality & clean-room verification rubric for TES IV: Oblivion (MSVC .NET 2003 / VC7.1 x86).",
+    "checks": [
+      {"id": "OB-1", "severity": "blocker", "title": "MSVC 2003 (VC7.1) exact match", "rule": "Compiles byte-exact under Visual C++ 7.1 (cl 13.10) with matching x87 FPU and calling conventions."},
+      {"id": "OB-2", "severity": "blocker", "title": "Clean-room provenance", "rule": "Zero retail binary dumps or listings; cite OBSE / Gamebryo / Havok origins clearly."}
+    ]
+  }
+}

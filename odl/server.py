@@ -390,22 +390,31 @@ class LibraryApp:
         kpis = ui.stat_cards([
             {"label": "Cataloged claims", "value": len(claims), "sub": f"{synth_cnt} verified synthetic probes", "href": "/catalog", "tone": "accent"},
             {"label": "Compiler sections", "value": len(tc_secs), "sub": "x64 · x86 · PPC · MIPS toolchains", "href": "/sections", "tone": "good"},
-            {"label": "Middleware volumes", "value": len(mw_secs), "sub": "Havok · EASTL · RenderWare · STL", "href": "/sections", "tone": "warn"},
+            {"label": "Middleware volumes", "value": len(mw_secs), "sub": "Havok · Gamebryo · Umbra · EASTL · RW", "href": "/sections", "tone": "warn"},
             {"label": "Active roadmaps", "value": len(rms), "sub": "Tau Ceti subsystem milestones", "href": "/roadmaps"},
         ])
 
         # 2. Shelf 1: Project Volumes (GOG-style boxed game shelves)
+        proj_order = ("f4decomp", "fnvdecomp", "f3decomp", "oblivion", "spore")
+        all_projs = [pid for pid in profm.list_profiles() if pid != "commons"]
+        all_projs.sort(key=lambda pid: (proj_order.index(pid) if pid in proj_order else 99, pid))
+        loaded_projs = [profm.load_profile(pid) for pid in all_projs]
+
+        # Count how many projects share each section (compiler or middleware)
+        sec_proj_map: dict[str, list[str]] = {}
+        for pr in loaded_projs:
+            short = pr.title.split("(")[0].replace("Shelf", "").strip()
+            for slug in pr.inherits_sections:
+                sec_proj_map.setdefault(slug, []).append(short)
+
         proj_cards = []
-        for pid in profm.list_profiles():
-            if pid == "commons":
-                continue
-            pr = profm.load_profile(pid)
+        for pr in loaded_projs:
             inherited_claims = sum(sec_counts.get(slug, 0) for slug in pr.inherits_sections)
             tc_list = [s["slug"] for s in pr.sections if s.get("kind") == "toolchain" and s.get("version")]
             tc_label = " + ".join(tc_list[:2]) or pr.default_isa
             corner = "PRIVATE" if not pr.public_read else "OPEN SHELF"
             dot_cls = "good" if pr.public_read else "warn"
-            cov = ui.cover_svg(pr.id, pr.default_isa, pr.title.split("(")[0].strip(), corner)
+            cov = ui.cover_svg(pr.id, pr.default_isa, pr.title.split("(")[0].replace("Shelf", "").strip(), corner)
             bar = ui.hbar(min(100, inherited_claims), max(10, len(claims)), label=f"{inherited_claims} inherited claims", hatched=True, tone="good" if pr.public_read else "s1", small=True)
             proj_cards.append(
                 f'<a class="volume" href="/shelf/{ui.esc(pr.id)}">'
@@ -424,10 +433,12 @@ class LibraryApp:
         arch_tone = {"x64": "s1", "x86": "s2", "ppc": "s7", "mips": "s3"}
         for s in tc_secs:
             if not s["version"] and any(other["parent_slug"] == s["slug"] for other in tc_secs):
-                continue  # show concrete compiler manuals on the shelf; parent is linked via filter
+                continue
             arch = s["arch"] or "x64"
             tone = arch_tone.get(arch, "s1")
             ct = s["claim_count"]
+            sh_projs = sec_proj_map.get(s["slug"]) or []
+            sh_text = f"{len(sh_projs)} project{'s' if len(sh_projs) != 1 else ''}" if sh_projs else ui.uk_date(s["created_at"])
             ver_eyebrow = f"{arch.upper()} · {s['compiler'].upper()} {s['version']}".strip()
             cov = ui.cover_svg(arch, ver_eyebrow, s["slug"].split("/", 1)[-1].upper(), f"{ct} CLAIMS", compact=True)
             bar = ui.hbar(ct, max(5, len(claims)), label=f"{ct} claims", tone=tone, small=True)
@@ -438,23 +449,26 @@ class LibraryApp:
                 f'<div class="vtitle"><span class="vdot {tone}"></span>{ui.esc(s["title"])}</div>'
                 f'<div class="vmeta">{ui.esc(s["slug"])} · {ui.esc(s["isa_pack"])}</div>'
                 f'<div class="vfoot">'
-                f'<div class="vrow"><span>{ct} cataloged</span><span>{ui.uk_date(s["created_at"])}</span></div>'
+                f'<div class="vrow"><span>{ct} cataloged</span><span>{ui.esc(sh_text)}</span></div>'
                 f'{bar}</div></div></a>'
             )
 
         # 4. Shelf 3: Middleware Volumes
         mw_cards = []
         for idx, s in enumerate(mw_secs):
-            tone = ("s4", "s3", "s5", "s1", "s7")[idx % 5]
+            tone = ("s4", "s3", "s7", "s5", "s1", "s2")[idx % 6]
             ct = s["claim_count"]
-            cov = ui.cover_svg("mw", "MIDDLEWARE VOLUME", s["slug"].split("/", 1)[-1].upper(), f"{ct} CLAIMS", compact=True)
+            sh_projs = sec_proj_map.get(s["slug"]) or []
+            sh_label = (f"shared by {len(sh_projs)} projects" if len(sh_projs) > 1
+                        else (f"used in {sh_projs[0]}" if len(sh_projs) == 1 else "cross-project volume"))
+            cov = ui.cover_svg("mw", "MIDDLEWARE VOLUME", s["slug"].split("/", 1)[-1].upper(), f"{len(sh_projs)} PROJS" if sh_projs else f"{ct} CLAIMS", compact=True)
             mw_cards.append(
                 f'<a class="volume manual" data-tone="{tone}" href="/catalog?section={ui.esc(s["slug"])}">'
                 f'<div class="cover">{cov}</div>'
                 f'<div class="vbody">'
-                f'<div class="vtitle"><span class="vdot"></span>{ui.esc(s["title"])}</div>'
+                f'<div class="vtitle"><span class="vdot {tone}"></span>{ui.esc(s["title"])}</div>'
                 f'<div class="vmeta">{ui.esc(s["slug"])}</div>'
-                f'<div class="vfoot"><div class="vrow"><span>{ct} claims</span><span>shared across projects</span></div></div>'
+                f'<div class="vfoot"><div class="vrow"><span>{ct} claims</span><span>{ui.esc(sh_label)}</span></div></div>'
                 f'</div></a>'
             )
 

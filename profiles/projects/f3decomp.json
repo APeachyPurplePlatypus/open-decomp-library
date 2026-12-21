@@ -1,0 +1,40 @@
+{
+  "id": "f3decomp",
+  "title": "Fallout 3 (1.7.0.3) Shelf",
+  "subtitle": "The Open Decompilation Library — Fallout 3 PC x86 Profile",
+  "mode": "project",
+  "public_read": true,
+  "default_isa": "x86-msvc",
+  "isa_packs": ["x86-msvc"],
+  "inherits_sections": ["x86/msvc-2005", "x86/msvc", "mw/havok", "mw/gamebryo", "mw/dinkumware"],
+  "oracles": ["byte-match", "asm-contrast"],
+  "upstream_repo": "momusdigital/f3_decomp",
+  "sections": [
+    {"slug": "x86/msvc", "kind": "toolchain", "title": "Win32 x86 MSVC", "arch": "x86", "compiler": "msvc", "isa_pack": "x86-msvc"},
+    {"slug": "x86/msvc-2005", "kind": "toolchain", "title": "MSVC 2005 SP1 x86 (cl 14.00)", "arch": "x86", "compiler": "msvc", "version": "14.00", "isa_pack": "x86-msvc", "parent_slug": "x86/msvc"},
+    {"slug": "mw/havok", "kind": "middleware", "title": "Havok Physics (5.x)", "arch": "x86", "compiler": "msvc", "isa_pack": "x86-msvc"},
+    {"slug": "mw/gamebryo", "kind": "middleware", "title": "Gamebryo 2.6 Engine", "arch": "x86", "compiler": "msvc", "isa_pack": "x86-msvc"},
+    {"slug": "mw/dinkumware", "kind": "middleware", "title": "Dinkumware VC8 STL", "arch": "x86", "compiler": "msvc", "isa_pack": "x86-msvc"},
+    {"slug": "proj/f3decomp", "kind": "project", "title": "Fallout 3 PC 1.7.0.3", "arch": "x86", "compiler": "msvc", "version": "14.00", "isa_pack": "x86-msvc", "parent_slug": "x86/msvc-2005"}
+  ],
+  "flag_variants": {
+    "default": "/O2 /Ob2 /Oi /Ot /Oy /GS- /MD /EHsc /GR",
+    "accepted": [
+      "/O2 /Ob2 /Oi /Ot /Oy /GS- /MD /EHsc /GR",
+      "/O2 /Ob2 /Oi /Ot /Oy- /GS- /MD /EHsc /GR",
+      "/O2 /Ob2 /Oi /Ot /Oy /GS- /MD /GR"
+    ]
+  },
+  "policy": {
+    "forbidden_note": "Never post Fallout3.exe bytes or disassembly listings. CC0 clean-room C++ compatible with momusdigital/f3_decomp."
+  },
+  "rubric": {
+    "version": "f3decomp-v1",
+    "summary": "Quality & clean-room verification rubric for Fallout 3 (1.7.0.3, MSVC 2005 SP1 x86).",
+    "checks": [
+      {"id": "F3-1", "severity": "blocker", "title": "MSVC 2005 SP1 exact match", "rule": "Compiles byte-exact under Visual C++ 2005 SP1 (cl 14.00) with matching calling convention (__thiscall/__cdecl/__stdcall)."},
+      {"id": "F3-2", "severity": "blocker", "title": "Clean-room provenance", "rule": "Zero retail binary dumps or disassembly; cite Gamebryo/Havok/FNV twin origins clearly."},
+      {"id": "F3-3", "severity": "warning", "title": "Readable Gamebryo idioms", "rule": "Preserve NiObject / BSStringT / NiTArray idioms rather than raw pointer arithmetic."}
+    ]
+  }
+}

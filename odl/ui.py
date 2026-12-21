@@ -76,14 +76,17 @@ def split_bar(open_n: int, matched_n: int, *, label: str = "", small: bool = Fal
 
 # Palette themes for crisp procedural geometric cover art (zero copyrighted assets!)
 _COVER_THEMES = {
-    "f4decomp": ("#10233d", "#1d406b", "#f0a92a", "#4b8df0", "X64 · MSVC 2012", "FALLOUT 4"),
-    "spore":    ("#0e2b2b", "#144943", "#34c759", "#9085e9", "X86 · VS2008 + VS2003", "SPORE"),
-    "commons":  ("#161b2a", "#222c4a", "#4b8df0", "#ff7a1a", "MULTI-ISA · CLEAN ROOM", "COMMONS"),
-    "x64":      ("#111d30", "#1a3052", "#4b8df0", "#93bdf7", "WIN64 ABI", "X64"),
-    "x86":      ("#2b1911", "#4a2a17", "#ff7a1a", "#f0a92a", "WIN32 ABI", "X86"),
-    "ppc":      ("#1f1633", "#332259", "#9085e9", "#d55181", "GEKKO / BROADWAY", "PPC"),
-    "mips":     ("#0e261f", "#174236", "#199e70", "#34c759", "R4300 / R5900", "MIPS"),
-    "mw":       ("#261d12", "#3f2f19", "#c98500", "#e66767", "SHARED MIDDLEWARE", "SDK"),
+    "f4decomp":  ("#10233d", "#1d406b", "#f0a92a", "#4b8df0", "X64 · MSVC 2012", "FALLOUT 4"),
+    "fnvdecomp": ("#2b1a0c", "#543214", "#f0a92a", "#ff7a1a", "X86 · MSVC 2008 SP1", "NEW VEGAS"),
+    "f3decomp":  ("#0d261a", "#194530", "#34c759", "#199e70", "X86 · MSVC 2005 SP1", "FALLOUT 3"),
+    "oblivion":  ("#2d1218", "#57212b", "#e66767", "#f0a92a", "X86 · MSVC 2003", "OBLIVION"),
+    "spore":     ("#0e2b2b", "#144943", "#34c759", "#9085e9", "X86 · VS2008 + VS2003", "SPORE"),
+    "commons":   ("#161b2a", "#222c4a", "#4b8df0", "#ff7a1a", "MULTI-ISA · CLEAN ROOM", "COMMONS"),
+    "x64":       ("#111d30", "#1a3052", "#4b8df0", "#93bdf7", "WIN64 ABI", "X64"),
+    "x86":       ("#2b1911", "#4a2a17", "#ff7a1a", "#f0a92a", "WIN32 ABI", "X86"),
+    "ppc":       ("#1f1633", "#332259", "#9085e9", "#d55181", "GEKKO / BROADWAY", "PPC"),
+    "mips":      ("#0e261f", "#174236", "#199e70", "#34c759", "R4300 / R5900", "MIPS"),
+    "mw":        ("#261d12", "#3f2f19", "#c98500", "#e66767", "SHARED MIDDLEWARE", "SDK"),
 }
 
 

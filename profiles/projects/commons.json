@@ -18,6 +18,8 @@
     {"slug": "ppc/mwcc-2.4.7", "kind": "toolchain", "title": "Metrowerks CodeWarrior PPC 2.4.7", "arch": "ppc", "compiler": "mwcc", "version": "2.4.7", "isa_pack": "ppc-mwcc"},
     {"slug": "mips/ido-5.3", "kind": "toolchain", "title": "SGI IDO 5.3 MIPS", "arch": "mips", "compiler": "ido", "version": "5.3", "isa_pack": "mips-ido"},
     {"slug": "mw/havok", "kind": "middleware", "title": "Havok Physics & Animation SDK", "arch": "any", "compiler": "", "isa_pack": "base"},
+    {"slug": "mw/gamebryo", "kind": "middleware", "title": "Gamebryo / Creation Engine Core", "arch": "any", "compiler": "", "isa_pack": "base"},
+    {"slug": "mw/umbra", "kind": "middleware", "title": "Umbra 3 Occlusion Culling", "arch": "any", "compiler": "", "isa_pack": "base"},
     {"slug": "mw/eastl", "kind": "middleware", "title": "EASTL (EA Standard Template Library)", "arch": "any", "compiler": "", "isa_pack": "base"},
     {"slug": "mw/renderware", "kind": "middleware", "title": "RenderWare Graphics / Audio", "arch": "any", "compiler": "", "isa_pack": "base"},
     {"slug": "mw/dinkumware", "kind": "middleware", "title": "Dinkumware C++ STL (MSVC)", "arch": "any", "compiler": "msvc", "isa_pack": "base"},

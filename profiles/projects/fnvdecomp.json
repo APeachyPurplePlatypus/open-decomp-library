@@ -1,0 +1,40 @@
+{
+  "id": "fnvdecomp",
+  "title": "Fallout: New Vegas (1.4.0.525) Shelf",
+  "subtitle": "The Open Decompilation Library — Fallout: New Vegas PC x86 Profile",
+  "mode": "project",
+  "public_read": true,
+  "default_isa": "x86-msvc",
+  "isa_packs": ["x86-msvc"],
+  "inherits_sections": ["x86/msvc-2008-sp1", "x86/msvc", "mw/havok", "mw/gamebryo", "mw/dinkumware"],
+  "oracles": ["byte-match", "asm-contrast"],
+  "upstream_repo": "fnv_decomp",
+  "sections": [
+    {"slug": "x86/msvc", "kind": "toolchain", "title": "Win32 x86 MSVC", "arch": "x86", "compiler": "msvc", "isa_pack": "x86-msvc"},
+    {"slug": "x86/msvc-2008-sp1", "kind": "toolchain", "title": "MSVC 2008 SP1 x86 (cl 15.00)", "arch": "x86", "compiler": "msvc", "version": "15.00.30729", "isa_pack": "x86-msvc", "parent_slug": "x86/msvc"},
+    {"slug": "mw/havok", "kind": "middleware", "title": "Havok Physics (5.x/6.x)", "arch": "x86", "compiler": "msvc", "isa_pack": "x86-msvc"},
+    {"slug": "mw/gamebryo", "kind": "middleware", "title": "Gamebryo 2.6 Engine", "arch": "x86", "compiler": "msvc", "isa_pack": "x86-msvc"},
+    {"slug": "mw/dinkumware", "kind": "middleware", "title": "Dinkumware VC9 STL", "arch": "x86", "compiler": "msvc", "isa_pack": "x86-msvc"},
+    {"slug": "proj/fnvdecomp", "kind": "project", "title": "Fallout: New Vegas PC 1.4.0.525", "arch": "x86", "compiler": "msvc", "version": "15.00.30729", "isa_pack": "x86-msvc", "parent_slug": "x86/msvc-2008-sp1"}
+  ],
+  "flag_variants": {
+    "default": "/O2 /Ob2 /Oi /Ot /Oy /GS- /MD /EHsc /GR",
+    "accepted": [
+      "/O2 /Ob2 /Oi /Ot /Oy /GS- /MD /EHsc /GR",
+      "/O2 /Ob2 /Oi /Ot /Oy- /GS- /MD /EHsc /GR",
+      "/O2 /Ob2 /Oi /Ot /Oy /GS- /MD /GR"
+    ]
+  },
+  "policy": {
+    "forbidden_note": "Never post FalloutNV.exe bytes or disassembly listings. Shares x86/msvc-2008-sp1 directly with Spore and Gamebryo/Havok with Fallout 3 & 4."
+  },
+  "rubric": {
+    "version": "fnvdecomp-v1",
+    "summary": "Quality & clean-room verification rubric for Fallout: New Vegas (1.4.0.525, MSVC 2008 SP1 x86).",
+    "checks": [
+      {"id": "NV-1", "severity": "blocker", "title": "MSVC 2008 SP1 exact match", "rule": "Compiles byte-exact under Visual C++ 2008 SP1 (cl 15.00) with verified calling convention and x87/SSE flags."},
+      {"id": "NV-2", "severity": "blocker", "title": "Clean-room provenance", "rule": "Zero retail binary dumps or listings; cite X360 PDB / F3 twin / Gamebryo origins clearly."},
+      {"id": "NV-3", "severity": "warning", "title": "No steering hacks", "rule": "Avoid dead aliases or artificial locals used solely to nudge x86 register allocation."}
+    ]
+  }
+}
