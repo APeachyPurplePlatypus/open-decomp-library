@@ -1,0 +1,25 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x64-msvc-17-explicit-null-check-delete",
+  "title": "Explicit if (p) around deleting a non-trivial object vs bare delete changes null-guard placement and scalar-deleting call shape",
+  "sections": ["x64/msvc-17.00", "x64/msvc", "mw/gamebryo"],
+  "isa": "x64-msvc",
+  "symptoms": ["branch-layout"],
+  "patterns": ["call-target"],
+  "fix": "Check whether the original macro (e.g. NiDelete / SAFE_DELETE) explicitly checks and zeroes the pointer around delete.",
+  "notes": "Clean-room Win64 MSVC delete null-guard probe inspired by Gamebryo NiDelete patterns.",
+  "probe": {
+    "toolchain": "x64/msvc-17.00",
+    "flags": "/O2 /GS- /GR-",
+    "symbol": "release_item",
+    "source_a": "struct Item { ~Item(); int x; };\nvoid release_item(Item*& p) {\n    if (p) {\n        delete p;\n        p = 0;\n    }\n}\n",
+    "source_b": "struct Item { ~Item(); int x; };\nvoid release_item(Item*& p) {\n    delete p;\n    p = 0;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["^test\\s+"],
+      "summary": "Guarding both delete and the null write-back under if (p) skips the memory store when p is already null, changing epilogue branch layout."
+    }
+  }
+}

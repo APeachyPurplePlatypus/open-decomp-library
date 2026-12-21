@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x86-msvc-17-switch-jump-table-vs-sparse",
+  "title": "On Win32 x86 MSVC, a dense 6-case switch emits an indirect DWORD PTR jump table while sparse cases emit cmp/je branches",
+  "sections": ["x86/msvc-17.00", "x86/msvc"],
+  "isa": "x86-msvc",
+  "symptoms": ["branch-layout"],
+  "patterns": ["compare-form"],
+  "fix": "Verify switch case density and range bounds when an indirect jump table disagrees with a cmp/je tree.",
+  "notes": "Clean-room Win32 x86 switch table probe.",
+  "probe": {
+    "toolchain": "x86/msvc-17.00",
+    "flags": "/O2 /GS- /Oy /GR-",
+    "symbol": "dispatch_x86",
+    "source_a": "extern \"C\" int f0(int); extern \"C\" int f1(int); extern \"C\" int f2(int);\nextern \"C\" int f3(int); extern \"C\" int f4(int); extern \"C\" int f5(int);\nextern \"C\" int dispatch_x86(int c, int x) {\n    switch (c) {\n        case 0: return f0(x);\n        case 1: return f1(x);\n        case 2: return f2(x);\n        case 3: return f3(x);\n        case 4: return f4(x);\n        case 5: return f5(x);\n        default: return -1;\n    }\n}\n",
+    "source_b": "extern \"C\" int f0(int); extern \"C\" int f1(int); extern \"C\" int f2(int);\nextern \"C\" int f3(int); extern \"C\" int f4(int); extern \"C\" int f5(int);\nextern \"C\" int dispatch_x86(int c, int x) {\n    switch (c) {\n        case 10: return f0(x);\n        case 100: return f1(x);\n        case 1000: return f2(x);\n        case 10000: return f3(x);\n        case 100000: return f4(x);\n        case 1000000: return f5(x);\n        default: return -1;\n    }\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["^jmp\\s+DWORD PTR"],
+      "b_absent": ["^jmp\\s+DWORD PTR"],
+      "summary": "Dense cases 0..5 lower to an indirect jmp DWORD PTR jump table; sparse cases lower to cmp/je comparisons."
+    }
+  }
+}

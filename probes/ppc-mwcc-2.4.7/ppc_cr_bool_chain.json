@@ -1,0 +1,25 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "ppc-mwcc-247-cr-logical-vs-bitwise",
+  "title": "On PPC MWCC, short-circuit && emits multiple cmpwi/beq branches while bitwise & folds into a single condition test",
+  "sections": ["ppc/mwcc-2.4.7"],
+  "isa": "ppc-mwcc",
+  "symptoms": ["cr-ops", "branch-layout"],
+  "patterns": [],
+  "fix": "Check whether the original C condition used bitwise & / | rather than short-circuit && / || when condition-register tests differ.",
+  "notes": "Clean-room PowerPC condition-register / branch probe.",
+  "probe": {
+    "toolchain": "ppc/mwcc-2.4.7",
+    "flags": "-O4,p",
+    "symbol": "both_nonzero",
+    "source_a": "int both_nonzero(int a, int b) {\n    if (a != 0 && b != 0) return 1;\n    return 0;\n}\n",
+    "source_b": "int both_nonzero(int a, int b) {\n    if ((a != 0) & (b != 0)) return 1;\n    return 0;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["^cmpwi\\s+"],
+      "summary": "Short-circuit && branches after testing a before testing b; bitwise & evaluates both predicates before combining."
+    }
+  }
+}

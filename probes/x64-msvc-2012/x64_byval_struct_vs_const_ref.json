@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x64-msvc-17-byval-struct-copy-vs-const-ref",
+  "title": "Passing a 16-byte struct by value forces a caller-side stack copy before passing its address, unlike const T&",
+  "sections": ["x64/msvc-17.00", "x64/msvc", "mw/havok", "mw/umbra"],
+  "isa": "x64-msvc",
+  "symptoms": ["frame-size", "stack-layout"],
+  "patterns": ["simd-move"],
+  "fix": "Distinguish pass-by-value (`Vec4 v`, caller copies to a temporary stack slot) from `const Vec4& v` (caller passes address directly).",
+  "notes": "Clean-room Win64 ABI >8-byte parameter passing probe.",
+  "probe": {
+    "toolchain": "x64/msvc-17.00",
+    "flags": "/O2 /GS- /GR-",
+    "symbol": "forward_vec",
+    "source_a": "struct Vec4 { float x, y, z, w; };\nextern \"C\" float consume_byval(Vec4 v);\nextern \"C\" float forward_vec(const Vec4* p) {\n    return consume_byval(*p);\n}\n",
+    "source_b": "struct Vec4 { float x, y, z, w; };\nextern \"C\" float consume_byref(const Vec4& v);\nextern \"C\" float forward_vec(const Vec4* p) {\n    return consume_byref(*p);\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["^sub\\s+rsp,"],
+      "b_absent": ["^sub\\s+rsp,"],
+      "summary": "Win64 by-value >8-byte struct parameter allocates a temporary copy on the caller's stack; const Vec4& forwards rcx directly with a tail jmp."
+    }
+  }
+}

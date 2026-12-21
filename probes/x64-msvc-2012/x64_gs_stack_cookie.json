@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x64-msvc-17-gs-stack-cookie",
+  "title": "Compiling with /GS emits __security_cookie prologue XOR and __security_check_cookie epilogue for local char buffers",
+  "sections": ["x64/msvc-17.00", "x64/msvc"],
+  "isa": "x64-msvc",
+  "symptoms": ["flags", "frame-size"],
+  "patterns": [],
+  "fix": "Toggle /GS vs /GS- (or #pragma strict_gs_check) to match presence or absence of __security_cookie checks.",
+  "notes": "Clean-room Win64 MSVC 2012 stack buffer security check probe.",
+  "probe": {
+    "toolchain": "x64/msvc-17.00",
+    "flags": "/O2 /GS /GR-",
+    "flags_b": "/O2 /GS- /GR-",
+    "symbol": "fill_buf",
+    "source_a": "extern \"C\" int consume_buf(char* p, int n);\nextern \"C\" int fill_buf(int v) {\n    char buf[32];\n    buf[0] = (char)v;\n    buf[1] = 0;\n    return consume_buf(buf, 32);\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["__security_cookie", "__security_check_cookie"],
+      "b_absent": ["__security_cookie", "__security_check_cookie"],
+      "summary": "/GS inserts a stack canary loaded from __security_cookie and verified via __security_check_cookie; /GS- omits both."
+    }
+  }
+}

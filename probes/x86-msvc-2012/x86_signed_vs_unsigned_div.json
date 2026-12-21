@@ -1,0 +1,27 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x86-msvc-17-signed-vs-unsigned-div-pow2",
+  "title": "On Win32 x86 MSVC, signed x / 4 emits cdq + and + add + sar while unsigned x / 4 emits shr",
+  "sections": ["x86/msvc-17.00", "x86/msvc", "mw/dinkumware", "mw/eastl"],
+  "isa": "x86-msvc",
+  "symptoms": ["extent"],
+  "patterns": ["width-extend"],
+  "fix": "Match signed vs unsigned integer types on power-of-two divisions when cdq/sar vs shr differs.",
+  "notes": "Clean-room Win32 x86 signedness division probe.",
+  "probe": {
+    "toolchain": "x86/msvc-17.00",
+    "flags": "/O2 /GS- /Oy /GR-",
+    "symbol": "div4_x86",
+    "source_a": "extern \"C\" int div4_x86(int x) {\n    return x / 4;\n}\n",
+    "source_b": "extern \"C\" unsigned int div4_x86(unsigned int x) {\n    return x / 4;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["^cdq$", "^sar\\s+"],
+      "b_contains": ["^shr\\s+"],
+      "b_absent": ["^cdq$"],
+      "summary": "Signed division emits cdq + rounding bias + sar; unsigned division emits a single shr eax, 2."
+    }
+  }
+}

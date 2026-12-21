@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x64-msvc-17-cmov-vs-branch-store",
+  "title": "Pure value selection lowers to branchless cmov while conditional memory store emits a conditional jump",
+  "sections": ["x64/msvc-17.00", "x64/msvc"],
+  "isa": "x64-msvc",
+  "symptoms": ["branch-layout"],
+  "patterns": ["cmov-vs-branch"],
+  "fix": "Rewrite conditional value assignment as a pure ternary/local select to get cmov, or guard a side-effecting store with if() to force a branch.",
+  "notes": "Clean-room MSVC x64 cmov vs conditional jump contrast.",
+  "probe": {
+    "toolchain": "x64/msvc-17.00",
+    "flags": "/O2 /GS- /GR-",
+    "symbol": "clamp_max",
+    "source_a": "extern \"C\" int clamp_max(int a, int b) {\n    return (a > b) ? a : b;\n}\n",
+    "source_b": "extern \"C\" int clamp_max(int a, int b, int* out_hit) {\n    if (a > b) {\n        *out_hit = 1;\n        return a;\n    }\n    return b;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["^cmov[a-z]+\\s+"],
+      "b_absent": ["^cmov[a-z]+\\s+"],
+      "summary": "Pure ternary selection emits branchless cmov; adding a conditional memory write forces a conditional branch."
+    }
+  }
+}

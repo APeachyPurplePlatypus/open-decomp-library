@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "ppc-mwcc-247-epilogue-savegpr-vs-inline",
+  "title": "CodeWarrior PPC -O4,s (size) emits out-of-line _savegpr/_restgpr helpers while -O4,p (speed) saves GPRs inline",
+  "sections": ["ppc/mwcc-2.4.7"],
+  "isa": "ppc-mwcc",
+  "symptoms": ["flags", "frame-size"],
+  "patterns": ["epilogue-restore"],
+  "fix": "Switch between -O4,p (speed) and -O4,s (size) when _savegpr/_restgpr helpers appear on one side only.",
+  "notes": "Clean-room PowerPC MWCC prologue/epilogue helper contrast.",
+  "probe": {
+    "toolchain": "ppc/mwcc-2.4.7",
+    "flags": "-O4,s",
+    "flags_b": "-O4,p",
+    "symbol": "call_chain",
+    "source_a": "extern int ext_fn(int);\nint call_chain(int a, int b, int c, int d) {\n    int s = ext_fn(a);\n    s += ext_fn(b);\n    s += ext_fn(c);\n    return s + ext_fn(d) + a + b + c + d;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["_restgpr_"],
+      "b_absent": ["_restgpr_"],
+      "summary": "-O4,s calls shared _savegpr/_restgpr epilogue helpers; -O4,p restores callee-saved registers inline."
+    }
+  }
+}

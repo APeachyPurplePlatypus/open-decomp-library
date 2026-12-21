@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x64-msvc-17-ob2-vs-ob1-auto-inline",
+  "title": "/Ob2 auto-inlines unmarked helpers whereas /Ob1 inlines only functions marked inline or __forceinline",
+  "sections": ["x64/msvc-17.00", "x64/msvc"],
+  "isa": "x64-msvc",
+  "symptoms": ["flags", "inlining"],
+  "patterns": ["call-target"],
+  "fix": "Compare /Ob2 against /Ob1 (or check whether the helper lacks the inline keyword) when a small helper is called out-of-line.",
+  "notes": "Clean-room MSVC x64 inline expansion flag contrast.",
+  "probe": {
+    "toolchain": "x64/msvc-17.00",
+    "flags": "/O2 /Ob2 /GS- /GR-",
+    "flags_b": "/O2 /Ob1 /GS- /GR-",
+    "symbol": "mix_four",
+    "source_a": "int step_mix(int x) {\n    int y = (x ^ 0x5a5a) * 17;\n    return (y >> 3) + (y << 2) + x;\n}\nextern \"C\" int mix_four(int a, int b, int c, int d) {\n    return step_mix(a) + step_mix(b) + step_mix(c) + step_mix(d);\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_absent": ["^call\\s+"],
+      "b_contains": ["^call\\s+"],
+      "summary": "/Ob2 auto-inlines all four calls to unmarked step_mix; /Ob1 emits four out-of-line call instructions."
+    }
+  }
+}

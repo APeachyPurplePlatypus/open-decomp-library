@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x86-msvc-2008-sp1-fp-fast-vs-precise-x87",
+  "title": "On MSVC 2008 SP1 (Spore / FNV), /fp:fast folds chained x87 float multiplies while /fp:precise keeps separate fmulp instructions",
+  "sections": ["x86/msvc-2008-sp1", "x86/msvc", "mw/eastl", "mw/gamebryo"],
+  "isa": "x86-msvc",
+  "symptoms": ["flags", "x87-fpu-stack", "constant-load"],
+  "patterns": [],
+  "fix": "Verify /fp:fast vs /fp:precise per translation unit on VS2008 SP1 targets (Spore game units, Fallout: New Vegas).",
+  "notes": "Clean-room VS2008 SP1 x87 floating-point probe (ready for automated verification on any host with VS2008 SP1 cl 15.00).",
+  "probe": {
+    "toolchain": "x86/msvc-2008-sp1",
+    "flags": "/O2 /GS- /Oy /GR- /fp:fast",
+    "flags_b": "/O2 /GS- /Oy /GR- /fp:precise",
+    "symbol": "scale_vs2008",
+    "source_a": "extern \"C\" float scale_vs2008(float x) {\n    return (x * 2.0f) * 3.0f;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["^fmulp?\\s+"],
+      "b_contains": ["^fmulp?\\s+"],
+      "summary": "/fp:fast folds (x * 2.0f) * 3.0f into a single constant multiply; /fp:precise preserves both multiplies."
+    }
+  }
+}

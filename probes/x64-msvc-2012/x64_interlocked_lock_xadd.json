@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x64-msvc-17-interlocked-lock-xadd",
+  "title": "_InterlockedIncrement emits lock xadd whereas plain integer increment emits unlocked inc/add",
+  "sections": ["x64/msvc-17.00", "x64/msvc", "mw/scaleform", "mw/gamebryo"],
+  "isa": "x64-msvc",
+  "symptoms": ["extent"],
+  "patterns": ["lock-prefix"],
+  "fix": "Use MSVC _InterlockedIncrement / _InterlockedExchangeAdd intrinsics whenever the target contains a lock prefix.",
+  "notes": "Clean-room Win64 atomic refcount probe (common in Scaleform AtomicInt and Gamebryo NiRefObject).",
+  "probe": {
+    "toolchain": "x64/msvc-17.00",
+    "flags": "/O2 /GS- /GR-",
+    "symbol": "bump_ref",
+    "source_a": "#include <intrin.h>\nextern \"C\" long bump_ref(volatile long* p) {\n    return _InterlockedIncrement(p);\n}\n",
+    "source_b": "extern \"C\" long bump_ref(long* p) {\n    return ++(*p);\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["^lock\\s+xadd\\s+"],
+      "b_absent": ["^lock\\s+"],
+      "summary": "_InterlockedIncrement lowers to lock xadd DWORD PTR [rcx], eax + inc; plain ++(*p) lowers to unlocked inc/mov."
+    }
+  }
+}

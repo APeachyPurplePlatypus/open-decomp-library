@@ -312,9 +312,9 @@ class AuthFormsAndCheckerTests(unittest.TestCase):
                 if "x64/msvc-17.00" in reg:
                     logs = []
                     res = checker.run_once(app.base_url, chk_key, reg, toolchain_filter="x64/msvc-17.00", out=logs.append)
-                    self.assertEqual(res["pending"], 5)
-                    self.assertEqual(res["checked"], 5)
-                    self.assertEqual(res["passed"], 5)
+                    self.assertGreaterEqual(res["pending"], 15)
+                    self.assertEqual(res["checked"], res["pending"])
+                    self.assertEqual(res["passed"], res["checked"])
                     self.assertEqual(res["failed"], 0)
                     # Second pass sees 0 pending!
                     res2 = checker.run_once(app.base_url, chk_key, reg, toolchain_filter="x64/msvc-17.00", out=logs.append)

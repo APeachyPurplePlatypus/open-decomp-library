@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x86-msvc-17-gs-security-cookie",
+  "title": "On Win32 x86 MSVC, /GS emits ___security_cookie and @__security_check_cookie@4 around local char arrays",
+  "sections": ["x86/msvc-17.00", "x86/msvc"],
+  "isa": "x86-msvc",
+  "symptoms": ["flags", "frame-size"],
+  "patterns": [],
+  "fix": "Toggle /GS vs /GS- when ___security_cookie and @__security_check_cookie@4 appear on one side only.",
+  "notes": "Clean-room Win32 x86 MSVC stack canary probe.",
+  "probe": {
+    "toolchain": "x86/msvc-17.00",
+    "flags": "/O2 /GS /Oy /GR-",
+    "flags_b": "/O2 /GS- /Oy /GR-",
+    "symbol": "fill_x86_buf",
+    "source_a": "extern \"C\" int consume_x86(char* p, int n);\nextern \"C\" int fill_x86_buf(int v) {\n    char buf[32];\n    buf[0] = (char)v;\n    buf[1] = 0;\n    return consume_x86(buf, 32);\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["___security_cookie", "__security_check_cookie"],
+      "b_absent": ["___security_cookie", "__security_check_cookie"],
+      "summary": "/GS inserts ___security_cookie and @__security_check_cookie@4 checks; /GS- omits both."
+    }
+  }
+}

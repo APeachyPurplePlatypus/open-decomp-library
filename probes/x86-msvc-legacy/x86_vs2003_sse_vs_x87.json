@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x86-msvc-2003-arch-sse-vs-x87",
+  "title": "On MSVC Toolkit 2003 (Oblivion & Spore Havok/RenderWare), /arch:SSE emits scalar movss/mulss while default emits x87 fld/fmulp",
+  "sections": ["x86/msvc-2003", "x86/msvc", "mw/havok", "mw/renderware", "mw/gamebryo"],
+  "isa": "x86-msvc",
+  "symptoms": ["x87-fpu-stack", "flags"],
+  "patterns": ["simd-move"],
+  "fix": "Toggle /arch:SSE vs default x87 on VS2003 (cl 13.10) units when SSE scalar ops disagree with x87 FPU stack ops.",
+  "notes": "Clean-room VS2003 (cl 13.10) probe shared by TES IV: Oblivion and Spore's VS2003-built Havok/RenderWare libraries.",
+  "probe": {
+    "toolchain": "x86/msvc-2003",
+    "flags": "/O2 /GS- /Oy /GR-",
+    "flags_b": "/O2 /GS- /Oy /GR- /arch:SSE",
+    "symbol": "mad_vs2003",
+    "source_a": "extern \"C\" float mad_vs2003(float a, float b, float c) {\n    return a * b + c;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["^fld\\s+", "^fmulp?\\s+"],
+      "b_contains": ["^mulss\\s+", "^addss\\s+"],
+      "summary": "Default VS2003 emits x87 fld/fmul/fadd; /arch:SSE emits scalar SSE mulss/addss."
+    }
+  }
+}

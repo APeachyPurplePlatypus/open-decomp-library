@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "mips-ido-53-gp-rel-small-global",
+  "title": "SGI IDO -G 8 addresses small globals via $gp-relative offsets while -G 0 materializes them with lui %hi + lw %lo",
+  "sections": ["mips/ido-5.3"],
+  "isa": "mips-ido",
+  "symptoms": ["gp-reloc", "constant-load", "flags"],
+  "patterns": [],
+  "fix": "Match the -G small-data threshold (-G 0 vs -G 8) when $gp-relative loads disagree with lui/addiu %hi/%lo pairs.",
+  "notes": "Clean-room MIPS SGI IDO 5.3 small-data addressing probe (N64 / PS1).",
+  "probe": {
+    "toolchain": "mips/ido-5.3",
+    "flags": "-O2 -G 8 -mips2",
+    "flags_b": "-O2 -G 0 -mips2",
+    "symbol": "read_counter",
+    "source_a": "extern int g_counter;\nint read_counter(void) {\n    return g_counter + 1;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["\\$gp"],
+      "b_contains": ["^lui\\s+"],
+      "summary": "-G 8 loads g_counter in one instruction via $gp; -G 0 uses lui + lw %hi/%lo."
+    }
+  }
+}

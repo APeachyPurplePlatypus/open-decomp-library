@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x86-msvc-17-vtable-ctor-store",
+  "title": "Constructing a polymorphic x86 class emits mov DWORD PTR [ecx], OFFSET ??_7 vftable store absent in non-virtual structs",
+  "sections": ["x86/msvc-17.00", "x86/msvc", "mw/gamebryo", "mw/renderware"],
+  "isa": "x86-msvc",
+  "symptoms": ["dead-store"],
+  "patterns": ["vtable-store"],
+  "fix": "Ensure the class declares its virtual methods so the constructor writes the vftable pointer at [ecx].",
+  "notes": "Clean-room Win32 x86 vftable store probe.",
+  "probe": {
+    "toolchain": "x86/msvc-17.00",
+    "flags": "/O2 /GS- /Oy /GR-",
+    "symbol": "init_obj",
+    "source_a": "void* operator new(unsigned int, void* p) { return p; }\nstruct Obj {\n    int tag;\n    virtual ~Obj();\n    virtual int kind() const;\n    Obj(int t) : tag(t) {}\n};\nObj* init_obj(Obj* p, int t) {\n    return new (p) Obj(t);\n}\n",
+    "source_b": "struct Obj {\n    int tag;\n    Obj(int t) : tag(t) {}\n};\nObj* init_obj(Obj* p, int t) {\n    p->tag = t;\n    return p;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["\\?\\?_7Obj"],
+      "b_absent": ["\\?\\?_7Obj"],
+      "summary": "Polymorphic construction writes OFFSET ??_7Obj@@6B@ to offset 0; plain struct writes only the tag field."
+    }
+  }
+}

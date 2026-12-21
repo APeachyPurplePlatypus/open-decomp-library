@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x86-msvc-17-movzx-vs-movsx-byte-load",
+  "title": "On Win32 x86 MSVC, unsigned char widens via movzx while signed char sign-extends via movsx",
+  "sections": ["x86/msvc-17.00", "x86/msvc", "mw/dinkumware"],
+  "isa": "x86-msvc",
+  "symptoms": ["register-swap"],
+  "patterns": ["width-extend"],
+  "fix": "Check signed vs unsigned char/short field declarations when movzx and movsx disagree.",
+  "notes": "Clean-room Win32 x86 narrow load probe.",
+  "probe": {
+    "toolchain": "x86/msvc-17.00",
+    "flags": "/O2 /GS- /Oy /GR-",
+    "symbol": "widen_x86",
+    "source_a": "extern \"C\" int widen_x86(const unsigned char* p) {\n    return (int)(*p) + 3;\n}\n",
+    "source_b": "extern \"C\" int widen_x86(const signed char* p) {\n    return (int)(*p) + 3;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["^movzx\\s+"],
+      "b_contains": ["^movsx\\s+"],
+      "summary": "unsigned char widens with movzx; signed char sign-extends with movsx."
+    }
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x86-msvc-17-interlocked-lock-xadd",
+  "title": "On Win32 x86 MSVC, _InterlockedIncrement emits lock xadd while plain increment emits unlocked inc/add",
+  "sections": ["x86/msvc-17.00", "x86/msvc", "mw/eastl", "mw/gamebryo"],
+  "isa": "x86-msvc",
+  "symptoms": ["extent"],
+  "patterns": ["lock-prefix"],
+  "fix": "Use _InterlockedIncrement / _InterlockedDecrement intrinsics wherever a Win32 function emits lock xadd.",
+  "notes": "Clean-room Win32 x86 atomic refcount probe (EASTL intrusive_ptr, Gamebryo NiRefObject).",
+  "probe": {
+    "toolchain": "x86/msvc-17.00",
+    "flags": "/O2 /GS- /Oy /GR-",
+    "symbol": "bump_ref_x86",
+    "source_a": "#include <intrin.h>\nextern \"C\" long bump_ref_x86(volatile long* p) {\n    return _InterlockedIncrement(p);\n}\n",
+    "source_b": "extern \"C\" long bump_ref_x86(long* p) {\n    return ++(*p);\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["^lock\\s+xadd\\s+"],
+      "b_absent": ["^lock\\s+"],
+      "summary": "_InterlockedIncrement lowers to lock xadd; plain increment lowers to unlocked inc/add."
+    }
+  }
+}

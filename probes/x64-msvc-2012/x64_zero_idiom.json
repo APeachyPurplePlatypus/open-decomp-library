@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x64-msvc-17-zero-idiom-xor-vs-mov-imm",
+  "title": "Returning 0 emits xor eax, eax while returning a non-zero constant emits mov eax, imm",
+  "sections": ["x64/msvc-17.00", "x64/msvc"],
+  "isa": "x64-msvc",
+  "symptoms": ["constant-load"],
+  "patterns": ["zero-idiom", "imm-diff"],
+  "fix": "Check constant return values and zero-initialization paths when xor reg, reg vs mov reg, imm differs.",
+  "notes": "Clean-room MSVC x64 zero-idiom contrast.",
+  "probe": {
+    "toolchain": "x64/msvc-17.00",
+    "flags": "/O2 /GS- /GR-",
+    "symbol": "const_status",
+    "source_a": "extern \"C\" int const_status(int x) {\n    return x ? 0 : 0;\n}\n",
+    "source_b": "extern \"C\" int const_status(int x) {\n    return x ? 1 : 1;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["^xor\\s+eax,\\s*eax$"],
+      "b_contains": ["^mov\\s+eax,\\s*1$"],
+      "summary": "Zero return lowers to xor eax, eax; constant 1 lowers to mov eax, 1."
+    }
+  }
+}

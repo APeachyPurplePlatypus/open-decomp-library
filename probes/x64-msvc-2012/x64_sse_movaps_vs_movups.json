@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x64-msvc-17-sse-movaps-align16-vs-movups",
+  "title": "__m128 aligned loads/stores emit movaps while unaligned _mm_loadu_ps/_mm_storeu_ps emit movups",
+  "sections": ["x64/msvc-17.00", "x64/msvc", "mw/havok", "mw/umbra"],
+  "isa": "x64-msvc",
+  "symptoms": ["store-order"],
+  "patterns": ["simd-move"],
+  "fix": "Check __declspec(align(16)) / __m128 alignment vs unaligned _mm_loadu_ps/_mm_storeu_ps when movaps and movups differ.",
+  "notes": "Clean-room Win64 SIMD alignment probe directly relevant to Havok hkVector4 and Umbra 3 SIMD math.",
+  "probe": {
+    "toolchain": "x64/msvc-17.00",
+    "flags": "/O2 /GS- /GR-",
+    "symbol": "add_vec4",
+    "source_a": "#include <xmmintrin.h>\nextern \"C\" void add_vec4(__m128* dst, const __m128* a, const __m128* b) {\n    *dst = _mm_add_ps(*a, *b);\n}\n",
+    "source_b": "#include <xmmintrin.h>\nextern \"C\" void add_vec4(float* dst, const float* a, const float* b) {\n    _mm_storeu_ps(dst, _mm_add_ps(_mm_loadu_ps(a), _mm_loadu_ps(b)));\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["^movaps\\s+"],
+      "b_contains": ["^movups\\s+"],
+      "summary": "Aligned __m128 pointers lower to movaps; unaligned float* intrinsics lower to movups."
+    }
+  }
+}

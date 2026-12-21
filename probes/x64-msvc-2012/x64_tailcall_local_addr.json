@@ -1,0 +1,27 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x64-msvc-17-tailcall-local-addr-blocks-jmp",
+  "title": "Taking the address of a local variable blocks Win64 sibling tail-call optimization (call + ret instead of jmp)",
+  "sections": ["x64/msvc-17.00", "x64/msvc"],
+  "isa": "x64-msvc",
+  "symptoms": ["tail-call", "frame-size"],
+  "patterns": ["return-shape"],
+  "fix": "Avoid taking the address of a stack local (or using a non-trivial local destructor) when the target ends in a direct tail jump.",
+  "notes": "Clean-room Win64 MSVC 2012 tail-call eligibility probe.",
+  "probe": {
+    "toolchain": "x64/msvc-17.00",
+    "flags": "/O2 /GS- /GR-",
+    "symbol": "dispatch_work",
+    "source_a": "extern \"C\" int sink_val(int x);\nextern \"C\" int dispatch_work(int x) {\n    return sink_val(x + 1);\n}\n",
+    "source_b": "extern \"C\" int sink_val(int x);\nextern \"C\" void touch_ptr(int* p);\nextern \"C\" int dispatch_work(int x) {\n    int tmp = x + 1;\n    touch_ptr(&tmp);\n    return sink_val(tmp);\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["^jmp\\s+sink_val"],
+      "b_contains": ["^call\\s+sink_val"],
+      "b_absent": ["^jmp\\s+sink_val"],
+      "summary": "Side A tail-calls sink_val with a single jmp; Side B takes the address of a stack local, forcing a stack frame and call + ret."
+    }
+  }
+}

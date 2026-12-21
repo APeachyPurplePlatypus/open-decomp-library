@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x86-msvc-17-sret-12byte-vs-8byte-edxeax",
+  "title": "On Win32 x86 MSVC, returning a 12-byte struct uses a hidden stack sret pointer returned in eax, while an 8-byte struct packs into edx:eax",
+  "sections": ["x86/msvc-17.00", "x86/msvc", "mw/havok", "mw/gamebryo"],
+  "isa": "x86-msvc",
+  "symptoms": ["calling-conv", "stack-layout"],
+  "patterns": ["return-shape"],
+  "fix": "Verify aggregate return size and triviality: Win32 packs <=8-byte POD structs into edx:eax and passes larger structs via hidden sret.",
+  "notes": "Clean-room Win32 aggregate return probe for 32-bit Gamebryo / Havok / RenderWare math types.",
+  "probe": {
+    "toolchain": "x86/msvc-17.00",
+    "flags": "/O2 /GS- /Oy /GR-",
+    "symbol": "make_pair",
+    "source_a": "struct Vec3 { int x, y, z; };\nextern \"C\" Vec3 make_pair(int a, int b, int c) {\n    Vec3 v = { a, b, c };\n    return v;\n}\n",
+    "source_b": "struct Vec2 { int x, y; };\nextern \"C\" Vec2 make_pair(int a, int b) {\n    Vec2 v = { a, b };\n    return v;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["DWORD PTR \\[eax\\+8\\]"],
+      "b_absent": ["DWORD PTR \\[eax\\+8\\]"],
+      "summary": "12-byte Vec3 stores x/y/z through the hidden sret pointer loaded into eax; 8-byte Vec2 returns directly in eax and edx."
+    }
+  }
+}

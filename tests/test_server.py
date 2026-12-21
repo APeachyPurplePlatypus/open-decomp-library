@@ -52,7 +52,7 @@ class LiveServerTests(unittest.TestCase):
                 self.assertEqual(st, 200)
                 hz = json.loads(body)
                 self.assertTrue(hz["ok"])
-                self.assertEqual(hz["claims"], 10)
+                self.assertGreaterEqual(hz["claims"], 40)
 
                 st, _, home = _req(f"{base}/")
                 self.assertEqual(st, 200)

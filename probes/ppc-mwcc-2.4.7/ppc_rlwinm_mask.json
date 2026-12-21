@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "ppc-mwcc-247-rlwinm-unsigned-vs-signed-byte",
+  "title": "On PPC MWCC, narrowing to unsigned char emits clrlwi/rlwinm while signed char emits extsb sign-extension",
+  "sections": ["ppc/mwcc-2.4.7"],
+  "isa": "ppc-mwcc",
+  "symptoms": ["rlwinm-mask"],
+  "patterns": [],
+  "fix": "Check unsigned (u8) vs signed (s8) cast width when rlwinm/clrlwi disagrees with extsb.",
+  "notes": "Clean-room PowerPC MWCC bitmask vs sign-extension contrast.",
+  "probe": {
+    "toolchain": "ppc/mwcc-2.4.7",
+    "flags": "-O4,p",
+    "symbol": "mask_low",
+    "source_a": "int mask_low(int x) {\n    return (unsigned char)x;\n}\n",
+    "source_b": "int mask_low(int x) {\n    return (signed char)x;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["^(?:rlwinm|clrlwi)\\s+"],
+      "b_contains": ["^extsb\\s+"],
+      "summary": "Unsigned char cast emits rlwinm/clrlwi mask; signed char cast emits extsb."
+    }
+  }
+}

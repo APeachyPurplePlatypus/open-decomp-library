@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x64-msvc-17-movzx-vs-movsx-char-load",
+  "title": "Loading unsigned char emits movzx while loading signed char emits movsx before 32-bit arithmetic",
+  "sections": ["x64/msvc-17.00", "x64/msvc", "mw/dinkumware"],
+  "isa": "x64-msvc",
+  "symptoms": ["register-swap"],
+  "patterns": ["width-extend"],
+  "fix": "Verify signed vs unsigned narrow field types (uint8_t / unsigned char vs int8_t / char) when movzx and movsx disagree.",
+  "notes": "Clean-room width-extension probe.",
+  "probe": {
+    "toolchain": "x64/msvc-17.00",
+    "flags": "/O2 /GS- /GR-",
+    "symbol": "widen_byte",
+    "source_a": "extern \"C\" int widen_byte(const unsigned char* p) {\n    return (int)(*p) + 1;\n}\n",
+    "source_b": "extern \"C\" int widen_byte(const signed char* p) {\n    return (int)(*p) + 1;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["^movzx\\s+"],
+      "b_contains": ["^movsx\\s+"],
+      "summary": "Unsigned byte load widens with movzx; signed byte load sign-extends with movsx."
+    }
+  }
+}

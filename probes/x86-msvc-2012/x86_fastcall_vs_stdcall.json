@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x86-msvc-17-fastcall-vs-stdcall",
+  "title": "On Win32 x86 MSVC, __fastcall passes first two args in ecx/edx and returns ret 4, while __stdcall passes all three on stack with ret 12",
+  "sections": ["x86/msvc-17.00", "x86/msvc", "mw/renderware"],
+  "isa": "x86-msvc",
+  "symptoms": ["calling-conv"],
+  "patterns": ["return-shape"],
+  "fix": "Match __fastcall (ecx, edx + ret N) vs __stdcall (all args on stack + ret N) when callee cleanup immediates differ.",
+  "notes": "Clean-room Win32 x86 calling-convention contrast (relevant to Spore, Fallout 3, New Vegas, Oblivion).",
+  "probe": {
+    "toolchain": "x86/msvc-17.00",
+    "flags": "/O2 /GS- /Oy /GR-",
+    "symbol": "mix_three",
+    "source_a": "extern \"C\" __declspec(noinline) int __fastcall mix_three(int a, int b, int c) {\n    return a * 3 + b + c;\n}\n",
+    "source_b": "extern \"C\" __declspec(noinline) int __stdcall mix_three(int a, int b, int c) {\n    return a * 3 + b + c;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["^ret\\s+4$"],
+      "b_contains": ["^ret\\s+12$"],
+      "summary": "__fastcall takes (a, b) in (ecx, edx) and pops only 4 bytes (c); __stdcall pops all 12 bytes of stack arguments."
+    }
+  }
+}

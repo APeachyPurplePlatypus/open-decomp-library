@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x64-msvc-17-rvo-struct-return-sret-rcx",
+  "title": "Returning a 12-byte struct (>8 B) uses a hidden Win64 sret pointer in rcx, whereas an 8-byte struct packs into rax",
+  "sections": ["x64/msvc-17.00", "x64/msvc", "mw/havok", "mw/umbra"],
+  "isa": "x64-msvc",
+  "symptoms": ["register-swap", "dead-store"],
+  "patterns": ["return-shape"],
+  "fix": "Match exact struct size and POD-ness: Win64 returns 1/2/4/8-byte POD structs in rax and larger structs via hidden rcx sret.",
+  "notes": "Clean-room Win64 ABI aggregate return probe critical for 3D math structs (Vec3, AABB, Umbra/Havok value types).",
+  "probe": {
+    "toolchain": "x64/msvc-17.00",
+    "flags": "/O2 /GS- /GR-",
+    "symbol": "make_val",
+    "source_a": "struct Vec3 { float x, y, z; };\nextern \"C\" Vec3 make_val(float a, float b, float c) {\n    Vec3 v = { a, b, c };\n    return v;\n}\n",
+    "source_b": "struct Vec2 { float x, y; };\nextern \"C\" Vec2 make_val(float a, float b) {\n    Vec2 v = { a, b };\n    return v;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["mov\\s+rax,\\s*rcx"],
+      "b_absent": ["mov\\s+rax,\\s*rcx"],
+      "summary": "12-byte Vec3 is written through hidden sret pointer rcx and returned in rax; 8-byte Vec2 packs directly into rax with no sret."
+    }
+  }
+}

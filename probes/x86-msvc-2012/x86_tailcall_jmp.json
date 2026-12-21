@@ -1,0 +1,27 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x86-msvc-17-tailcall-jmp-vs-call-ret",
+  "title": "On Win32 x86 MSVC, forwarding a matching __cdecl signature tail-jumps (jmp) while taking a local address forces call + ret",
+  "sections": ["x86/msvc-17.00", "x86/msvc", "mw/eastl"],
+  "isa": "x86-msvc",
+  "symptoms": ["tail-call", "frame-size"],
+  "patterns": ["return-shape"],
+  "fix": "Check argument stack-frame compatibility and address-taken locals when one side emits jmp and the other emits call + ret.",
+  "notes": "Clean-room Win32 x86 tail-call probe.",
+  "probe": {
+    "toolchain": "x86/msvc-17.00",
+    "flags": "/O2 /GS- /Oy /GR-",
+    "symbol": "fwd_x86",
+    "source_a": "extern \"C\" int sink_x86(int x);\nextern \"C\" int fwd_x86(int x) {\n    return sink_x86(x);\n}\n",
+    "source_b": "extern \"C\" int sink_x86(int x);\nextern \"C\" void touch_x86(int* p);\nextern \"C\" int fwd_x86(int x) {\n    int tmp = x;\n    touch_x86(&tmp);\n    return sink_x86(tmp);\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["^jmp\\s+_sink_x86"],
+      "b_contains": ["^call\\s+_sink_x86"],
+      "b_absent": ["^jmp\\s+_sink_x86"],
+      "summary": "Side A tail-jumps directly via jmp _sink_x86; Side B forces a stack local and emits call _sink_x86 + ret."
+    }
+  }
+}

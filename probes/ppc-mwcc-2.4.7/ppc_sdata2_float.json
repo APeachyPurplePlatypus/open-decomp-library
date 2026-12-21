@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "ppc-mwcc-247-sdata2-float-threshold",
+  "title": "CodeWarrior PPC -sdata2 8 places float literals in .sdata2 loaded via @sda21(r2), while -sdata2 0 uses lis + lfs",
+  "sections": ["ppc/mwcc-2.4.7"],
+  "isa": "ppc-mwcc",
+  "symptoms": ["sdata2-reloc", "constant-load", "flags"],
+  "patterns": [],
+  "fix": "Match the translation unit's -sdata2 threshold (commonly 8 on GameCube/Wii) when @sda21(r2) vs lis/lfs constant loads disagree.",
+  "notes": "Clean-room PowerPC Metrowerks CodeWarrior 2.4.7 small-data area probe (ready for automated verification on any host with mwcc).",
+  "probe": {
+    "toolchain": "ppc/mwcc-2.4.7",
+    "flags": "-O4,p -sdata2 8 -fp hard",
+    "flags_b": "-O4,p -sdata2 0 -fp hard",
+    "symbol": "scale_f32",
+    "source_a": "float scale_f32(float x) {\n    return x * 1.5f + 0.25f;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["@sda21\\(r2\\)"],
+      "b_contains": ["^lis\\s+"],
+      "summary": "-sdata2 8 loads 4-byte float literals directly via lfs @sda21(r2); -sdata2 0 forces two-instruction lis + lfs materialization."
+    }
+  }
+}

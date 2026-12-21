@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x64-msvc-17-switch-jump-table-vs-sparse",
+  "title": "Dense 6-case switch emits an indirect jump table while sparse case values emit a cmp/je decision chain",
+  "sections": ["x64/msvc-17.00", "x64/msvc"],
+  "isa": "x64-msvc",
+  "symptoms": ["branch-layout"],
+  "patterns": ["compare-form"],
+  "fix": "Verify enum/case density and default bounds when one side emits an indirect jump table and the other emits compare branches.",
+  "notes": "Clean-room MSVC x64 switch lowering contrast.",
+  "probe": {
+    "toolchain": "x64/msvc-17.00",
+    "flags": "/O2 /GS- /GR-",
+    "symbol": "dispatch_code",
+    "source_a": "extern \"C\" int f0(int); extern \"C\" int f1(int); extern \"C\" int f2(int);\nextern \"C\" int f3(int); extern \"C\" int f4(int); extern \"C\" int f5(int);\nextern \"C\" int dispatch_code(int c, int x) {\n    switch (c) {\n        case 0: return f0(x);\n        case 1: return f1(x);\n        case 2: return f2(x);\n        case 3: return f3(x);\n        case 4: return f4(x);\n        case 5: return f5(x);\n        default: return -1;\n    }\n}\n",
+    "source_b": "extern \"C\" int f0(int); extern \"C\" int f1(int); extern \"C\" int f2(int);\nextern \"C\" int f3(int); extern \"C\" int f4(int); extern \"C\" int f5(int);\nextern \"C\" int dispatch_code(int c, int x) {\n    switch (c) {\n        case 10: return f0(x);\n        case 100: return f1(x);\n        case 1000: return f2(x);\n        case 10000: return f3(x);\n        case 100000: return f4(x);\n        case 1000000: return f5(x);\n        default: return -1;\n    }\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["__ImageBase"],
+      "b_absent": ["__ImageBase"],
+      "summary": "Dense cases 0..5 lower to an __ImageBase-relative RVA jump table; sparse cases lower to a binary cmp/je tree."
+    }
+  }
+}

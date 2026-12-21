@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x86-msvc-2005-fpo-ebp-frame",
+  "title": "On MSVC 2005 SP1 (Fallout 3), /Oy omits the ebp frame pointer while /Oy- emits push ebp / mov ebp, esp",
+  "sections": ["x86/msvc-2005", "x86/msvc", "mw/gamebryo"],
+  "isa": "x86-msvc",
+  "symptoms": ["ebp-frame", "flags", "frame-size"],
+  "patterns": [],
+  "fix": "Toggle /Oy vs /Oy- on VS2005 translation units when ebp frame setup appears on one side only.",
+  "notes": "Clean-room VS2005 x86 FPO probe for Fallout 3 (ready for verification on any host with VS2005 cl 14.00).",
+  "probe": {
+    "toolchain": "x86/msvc-2005",
+    "flags": "/O2 /GS- /Oy /GR-",
+    "flags_b": "/O2 /GS- /Oy- /GR-",
+    "symbol": "sum_vs2005",
+    "source_a": "extern \"C\" int sink2005(int* p);\nextern \"C\" int sum_vs2005(int a, int b) {\n    int local = a + b;\n    return sink2005(&local) + local;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_absent": ["^mov\\s+ebp,\\s*esp$"],
+      "b_contains": ["^push\\s+ebp$", "^mov\\s+ebp,\\s*esp$"],
+      "summary": "/Oy uses esp-relative addressing without ebp; /Oy- sets up a full push ebp / mov ebp, esp stack frame."
+    }
+  }
+}

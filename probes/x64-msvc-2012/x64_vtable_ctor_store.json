@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x64-msvc-17-vtable-ctor-store",
+  "title": "Constructing a polymorphic class emits a rip-relative ??_7 vftable store to [rcx] absent in non-virtual structs",
+  "sections": ["x64/msvc-17.00", "x64/msvc", "mw/gamebryo", "mw/scaleform"],
+  "isa": "x64-msvc",
+  "symptoms": ["dead-store"],
+  "patterns": ["vtable-store"],
+  "fix": "Ensure the base or derived type declares its virtual methods so the constructor emits the vftable pointer store at offset 0.",
+  "notes": "Clean-room Win64 MSVC vftable initialization probe relevant to Gamebryo NiObject and Scaleform RefCountBase hierarchies.",
+  "probe": {
+    "toolchain": "x64/msvc-17.00",
+    "flags": "/O2 /GS- /GR-",
+    "symbol": "init_node",
+    "source_a": "void* operator new(unsigned __int64, void* p) { return p; }\nstruct Node {\n    int tag;\n    virtual ~Node();\n    virtual int kind() const;\n    Node(int t) : tag(t) {}\n};\nNode* init_node(Node* p, int t) {\n    return new (p) Node(t);\n}\n",
+    "source_b": "struct Node {\n    int tag;\n    Node(int t) : tag(t) {}\n};\nNode* init_node(Node* p, int t) {\n    p->tag = t;\n    return p;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["\\?\\?_7Node"],
+      "b_absent": ["\\?\\?_7Node"],
+      "summary": "Polymorphic placement construction loads OFFSET FLAT:??_7Node@@6B@ via lea and writes it to [rcx]; plain struct writes only tag."
+    }
+  }
+}

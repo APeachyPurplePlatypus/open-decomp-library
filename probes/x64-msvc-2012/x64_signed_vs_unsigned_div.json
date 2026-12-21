@@ -1,0 +1,27 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x64-msvc-17-signed-vs-unsigned-div-pow2",
+  "title": "Signed power-of-two division emits cdq sign-fixup + sar, whereas unsigned division emits a single shr",
+  "sections": ["x64/msvc-17.00", "x64/msvc", "mw/dinkumware"],
+  "isa": "x64-msvc",
+  "symptoms": ["extent"],
+  "patterns": ["width-extend"],
+  "fix": "Check signed vs unsigned integer types on operands divided by powers of two (e.g. size_t / uint32_t vs int).",
+  "notes": "Clean-room signedness probe; frequently decides pointer-difference and container-size arithmetic in MSVC STL / game code.",
+  "probe": {
+    "toolchain": "x64/msvc-17.00",
+    "flags": "/O2 /GS- /GR-",
+    "symbol": "div_by_four",
+    "source_a": "extern \"C\" int div_by_four(int x) {\n    return x / 4;\n}\n",
+    "source_b": "extern \"C\" unsigned int div_by_four(unsigned int x) {\n    return x / 4;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["^cdq$", "^sar\\s+"],
+      "b_contains": ["^shr\\s+"],
+      "b_absent": ["^cdq$", "^sar\\s+"],
+      "summary": "Signed x / 4 requires cdq + bias + sar to round toward zero; unsigned x / 4 lowers directly to shr eax, 2."
+    }
+  }
+}
