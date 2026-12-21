@@ -1,0 +1,47 @@
+{
+  "id": "spore",
+  "title": "Spore (SporeApp.exe 2008) Shelf",
+  "subtitle": "The Open Decompilation Library — Spore Multi-Compiler x86 Profile",
+  "mode": "project",
+  "public_read": true,
+  "default_isa": "x86-msvc",
+  "isa_packs": ["x86-msvc"],
+  "inherits_sections": ["x86/msvc-2008-sp1", "x86/msvc-2003", "x86/msvc", "mw/havok", "mw/eastl", "mw/renderware"],
+  "oracles": ["byte-match", "difftest", "asm-contrast"],
+  "upstream_repo": "NoahBPeterson/spore-decomp",
+  "sections": [
+    {"slug": "x86/msvc", "kind": "toolchain", "title": "Win32 x86 MSVC", "arch": "x86", "compiler": "msvc", "isa_pack": "x86-msvc"},
+    {"slug": "x86/msvc-2008-sp1", "kind": "toolchain", "title": "MSVC 2008 SP1 x86 (Main SporeApp.exe)", "arch": "x86", "compiler": "msvc", "version": "15.00.30729", "isa_pack": "x86-msvc", "parent_slug": "x86/msvc"},
+    {"slug": "x86/msvc-2003", "kind": "toolchain", "title": "MSVC Toolkit 2003 x86 (Havok / RenderWare)", "arch": "x86", "compiler": "msvc", "version": "13.10.3077", "isa_pack": "x86-msvc", "parent_slug": "x86/msvc"},
+    {"slug": "mw/havok", "kind": "middleware", "title": "Havok Physics (VS2003 x86)", "arch": "x86", "compiler": "msvc", "isa_pack": "x86-msvc"},
+    {"slug": "mw/eastl", "kind": "middleware", "title": "EASTL (EA STL)", "arch": "x86", "compiler": "msvc", "isa_pack": "x86-msvc"},
+    {"slug": "mw/renderware", "kind": "middleware", "title": "RenderWare (VS2003 x86)", "arch": "x86", "compiler": "msvc", "isa_pack": "x86-msvc"},
+    {"slug": "proj/spore", "kind": "project", "title": "SporeApp.exe (2008 PC)", "arch": "x86", "compiler": "msvc", "isa_pack": "x86-msvc", "parent_slug": "x86/msvc-2008-sp1"}
+  ],
+  "flag_variants": {
+    "default": "/O2 /Ob2 /Oi /Ot /Oy /GR- /arch:IA32",
+    "accepted": [
+      "/O2 /Ob2 /Oi /Ot /Oy /GR- /arch:IA32",
+      "/O2 /Ob2 /Oi /Ot /Oy- /GR- /arch:IA32",
+      "/O2 /Ob2 /Oi /Ot /Oy /GR- /arch:SSE2"
+    ],
+    "unit_toolchains": {
+      "havok": "x86/msvc-2003",
+      "renderware": "x86/msvc-2003",
+      "game": "x86/msvc-2008-sp1"
+    }
+  },
+  "policy": {
+    "forbidden_note": "Never post retail SporeApp.exe bytes, disassembly listings, or copyrighted assets. Keep all code clean-room and annotate retail targets with // @ 0x00XXXXXX."
+  },
+  "rubric": {
+    "version": "spore-decomp-v1",
+    "summary": "Adversarial pre-PR quality rubric for NoahBPeterson/spore-decomp.",
+    "checks": [
+      {"id": "S1", "severity": "blocker", "title": "Retail address annotation", "rule": "Every reimplemented function must carry its retail address marker (// @ 0x00XXXXXX) matching symbols/names.txt."},
+      {"id": "S2", "severity": "blocker", "title": "Right compiler for the unit", "rule": "Verify game units under MSVC 2008 SP1 and Havok/RenderWare units under MSVC Toolkit 2003."},
+      {"id": "S3", "severity": "blocker", "title": "Oracle verification", "rule": "Must pass tools/ci/gate.py byte-match check (or Unicorn tools/difftest/ where behavioral slice verification applies)."},
+      {"id": "S4", "severity": "blocker", "title": "Clean-room provenance & readability", "rule": "No raw game dumps, no steering hacks, idiomatic EASTL/class member naming matching src/game/include/."}
+    ]
+  }
+}

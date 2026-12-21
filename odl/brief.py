@@ -1,0 +1,194 @@
+"""Token-budgeted function briefing: `brief(target)` and `brief_many(targets)`.
+
+Joins symbol/type/unit facts (read-only `facts.sqlite3`), profile compiler/toolchain routing,
+active Tau Ceti Roadmaps, ranked proven claims for the target's section, same-unit neighbours,
+tried dead-end notes, and adversarial rubric review history — never returning bytes or disassembly.
+"""
+from __future__ import annotations
+
+import json
+import pathlib
+import sqlite3
+from typing import Any
+
+from . import facts as factsm, profiles as profm, store
+
+MAX_MANY = 20
+MAX_CLAIMS = 5
+MAX_NEIGHBOURS = 5
+MAX_TRIED = 3
+MAX_FIELDS_INLINE = 12
+
+
+def brief_one(
+    conn: sqlite3.Connection,
+    facts_path: str | pathlib.Path | None,
+    profile: profm.ProjectProfile,
+    target: str,
+) -> dict[str, Any]:
+    tref = store.norm_target(target)
+    identity: dict[str, Any] = {"note": "no symbol facts loaded"}
+    build: dict[str, Any] = {}
+    type_info: dict[str, Any] | None = None
+    unit_name = ""
+    toolchain = profile.suggest_toolchain("")
+
+    if facts_path:
+        try:
+            fres = factsm.lookup_function(facts_path, tref)
+            fn = fres["function"]
+            identity = {
+                "name": fn["name"],
+                "decorated": fn["decorated"],
+                "size": fn["size"],
+                "params": fn["params"],
+                "locals": fn["locals"],
+                "tier": fn["tier"],
+                "unverified": fres["provenance"]["unverified"],
+                "provenance": fres["provenance"],
+                "cite": fres["cite"],
+            }
+            unit_name = fn.get("unit") or ""
+            unit_obj = fres.get("unit") or {}
+            toolchain = fn.get("toolchain") or unit_obj.get("toolchain") or profile.suggest_toolchain(unit_name)
+            build = {
+                "unit": unit_name,
+                "source_file": unit_obj.get("source_file", ""),
+                "toolchain": toolchain,
+                "flags": unit_obj.get("flags") or ([profile.flag_variants.get("default")] if profile.flag_variants.get("default") else []),
+                "accepted_variants": profile.flag_variants.get("accepted") or [],
+            }
+            ty = fres.get("type")
+            if ty:
+                fields = ty.get("fields") or []
+                type_info = {
+                    "name": ty["name"],
+                    "kind": ty["kind"],
+                    "size": ty["size"],
+                    "bases": ty.get("bases") or [],
+                    "field_count": len(fields),
+                    "fields": fields if len(fields) <= MAX_FIELDS_INLINE else [],
+                    "header": ty.get("header", ""),
+                }
+        except store.StoreError as e:
+            identity = {"note": e.message}
+
+    if not build:
+        build = {
+            "unit": unit_name,
+            "toolchain": toolchain,
+            "flags": [profile.flag_variants.get("default")] if profile.flag_variants.get("default") else [],
+            "accepted_variants": profile.flag_variants.get("accepted") or [],
+        }
+
+    # Roadmaps covering this target
+    rm_rows = conn.execute(
+        "SELECT r.id, r.title, r.status, r.section_slug, r.suggested_header, rt.state, r.total_targets, r.matched_targets "
+        "FROM roadmap_targets rt JOIN roadmaps r ON r.id = rt.roadmap_id "
+        "WHERE rt.target_ref = ? ORDER BY r.seq DESC",
+        (tref,),
+    ).fetchall()
+    roadmaps = [
+        {
+            "id": r["id"],
+            "title": r["title"],
+            "status": r["status"],
+            "target_state": r["state"],
+            "has_suggested_header": bool(r["suggested_header"]),
+            "matched": r["matched_targets"],
+            "total": r["total_targets"],
+        }
+        for r in rm_rows
+    ]
+
+    # Top proven claims for this target's toolchain / ISA pack
+    likely = store.find_fix(conn, {
+        "section": toolchain,
+        "isa": profile.default_isa,
+        "limit": MAX_CLAIMS,
+    })
+    likely_compact = [
+        {
+            "id": c["id"],
+            "title": c["title"],
+            "fix": c["fix"],
+            "status": c["status"],
+            "sections": c["sections"],
+            "results_text": c["results_text"],
+            "why": c.get("why", ""),
+        }
+        for c in likely
+    ]
+
+    # Target history: match records, tried notes, rubric reviews
+    records = [
+        dict(r) for r in conn.execute(
+            "SELECT mr.id, mr.verdict, mr.oracle, mr.technique, mr.claims, mr.created_at, m.login AS by, mr.model, mr.harness "
+            "FROM match_records mr JOIN members m ON m.id = mr.member_id "
+            "WHERE mr.target_ref = ? ORDER BY mr.id DESC LIMIT 5",
+            (tref,),
+        ).fetchall()
+    ]
+    for rec in records:
+        rec["claims"] = json.loads(rec["claims"] or "[]")
+
+    tried = store.list_tried(conn, tref)[:MAX_TRIED]
+    reviews = [
+        dict(rv) for rv in conn.execute(
+            "SELECT rv.id, rv.rubric_version, rv.verdict, rv.summary, rv.created_at, m.login AS by, rv.model, rv.harness "
+            "FROM rubric_reviews rv JOIN members m ON m.id = rv.member_id "
+            "WHERE rv.target_ref = ? ORDER BY rv.id DESC LIMIT 3",
+            (tref,),
+        ).fetchall()
+    ]
+
+    return {
+        "target": tref,
+        "profile": profile.id,
+        "isa": profile.default_isa,
+        "identity": identity,
+        "build": build,
+        "type": type_info,
+        "roadmaps": roadmaps,
+        "likely_claims": likely_compact,
+        "history": {
+            "match_records": records,
+            "tried": tried,
+            "rubric_reviews": reviews,
+        },
+        "links": {
+            "target": f"/fn/{tref}",
+            "rubric": "/rubric",
+            "start": "/start.md",
+        },
+    }
+
+
+def brief_many(
+    conn: sqlite3.Connection,
+    facts_path: str | pathlib.Path | None,
+    profile: profm.ProjectProfile,
+    targets: list[str],
+) -> dict[str, Any]:
+    if not isinstance(targets, list) or not targets:
+        raise store.StoreError(400, "targets must be a non-empty list")
+    if len(targets) > MAX_MANY:
+        raise store.StoreError(400, f"at most {MAX_MANY} targets per brief_many call")
+    items, errors = [], []
+    for t in targets:
+        try:
+            b = brief_one(conn, facts_path, profile, t)
+            items.append({
+                "target": b["target"],
+                "name": b["identity"].get("name"),
+                "size": b["identity"].get("size"),
+                "toolchain": b["build"].get("toolchain"),
+                "unit": b["build"].get("unit"),
+                "roadmaps": [r["id"] for r in b["roadmaps"]],
+                "likely_claims": [c["id"] for c in b["likely_claims"][:3]],
+                "match_count": len(b["history"]["match_records"]),
+                "tried_count": len(b["history"]["tried"]),
+            })
+        except store.StoreError as e:
+            errors.append({"target": str(t), "error": e.message})
+    return {"items": items, "errors": errors}

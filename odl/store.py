@@ -1,0 +1,1184 @@
+"""SQLite WAL epistemic core for The Open Decompilation Library.
+
+Carries over the proven invariants from board/:
+- Single SQLite file (WAL mode), zero external dependencies
+- Append-only auditability enforced by SQLite triggers (NO_DELETE / NO_UPDATE)
+- Epistemic claims (measured / inferred / belief) with global L0001 IDs + team labels
+- Sections (toolchain / middleware / project) for multi-compiler & cross-project scoping
+- Dual-mode probes (synthetic clean-room compiler probes AND project-local probes)
+- Independent second-person confirmation (never self-confirmation), challenges, revisions
+- Empirical recipe hit-rates (`applied_records`, author's own weighted 0 in ranking)
+- Dead-end memory (`tried_notes`, words-only seatbelt), `match_records`, `roadmaps` + `rubric_reviews`
+- FTS5 full-text search across claims, match records, roadmaps, and sections
+"""
+from __future__ import annotations
+
+import dataclasses
+import datetime
+import hashlib
+import hmac
+import json
+import math
+import re
+import secrets
+import sqlite3
+from typing import Any
+
+from . import guard, isa as isam, profiles as profm
+
+KINDS = ("measured", "inferred", "belief")
+STATUSES = ("proposed", "confirmed", "disputed", "retired", "superseded")
+SECTION_KINDS = ("toolchain", "middleware", "project")
+VERDICTS = ("MATCH", "closer", "no effect")
+MATCH_VERDICTS = ("MATCH", "verified", "submitted", "difftest-pass")
+ROADMAP_STATUSES = ("draft", "active", "completed", "archived")
+REVIEW_VERDICTS = ("ai-approved", "needs-fixes", "rejected")
+
+ID_RE = re.compile(r"^L(\d{1,9})$", re.I)
+ROADMAP_ID_RE = re.compile(r"^RM(\d{3,9})$", re.I)
+SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9._/-]{0,63}$", re.I)
+LABEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,47}$")
+TAG_RE = re.compile(r"^[a-z0-9][a-z0-9.+_-]{0,31}$")
+HEX_ADDR_RE = re.compile(r"^(?:0x)?([0-9a-fA-F]{4,16})$")
+UNIT_TARGET_RE = re.compile(r"^(?:unit|sym):[A-Za-z0-9_./:@$?<>~+ -]{2,200}$")
+
+HIT_RATE_MIN = 3
+RESULT_WEIGHT_SCALE = 0.03
+RESULT_WEIGHT_CAP = 0.08
+
+
+class StoreError(ValueError):
+    def __init__(self, status: int, message: str, extra: dict[str, Any] | None = None):
+        super().__init__(message)
+        self.status = status
+        self.message = message
+        self.extra = extra or {}
+
+
+@dataclasses.dataclass(frozen=True)
+class Actor:
+    member_id: int
+    login: str
+    is_admin: bool = False
+    is_trusted: bool = True
+    is_checker: bool = False
+    key_id: int | None = None
+    model: str = ""
+    harness: str = ""
+    via: str = "api"
+
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS meta(
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL);
+
+CREATE TABLE IF NOT EXISTS members(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    login TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    trusted INTEGER NOT NULL DEFAULT 1,
+    is_admin INTEGER NOT NULL DEFAULT 0,
+    blocked INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL);
+
+CREATE TABLE IF NOT EXISTS api_keys(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    key_id TEXT NOT NULL UNIQUE,
+    member_id INTEGER NOT NULL REFERENCES members(id),
+    label TEXT NOT NULL,
+    secret_hash TEXT NOT NULL,
+    is_checker INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    last_used_at TEXT,
+    revoked_at TEXT);
+
+CREATE TABLE IF NOT EXISTS sections(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    slug TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    kind TEXT NOT NULL CHECK(kind IN ('toolchain','middleware','project')),
+    title TEXT NOT NULL,
+    arch TEXT NOT NULL DEFAULT '',
+    compiler TEXT NOT NULL DEFAULT '',
+    version TEXT NOT NULL DEFAULT '',
+    isa_pack TEXT NOT NULL DEFAULT 'base',
+    parent_slug TEXT NOT NULL DEFAULT '',
+    meta TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL);
+
+CREATE TABLE IF NOT EXISTS claims(
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    id TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK(kind IN ('measured','inferred','belief')),
+    isa_pack TEXT NOT NULL DEFAULT 'x64-msvc',
+    author_id INTEGER NOT NULL REFERENCES members(id),
+    model TEXT NOT NULL DEFAULT '',
+    harness TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL CHECK(status IN ('proposed','confirmed','disputed','retired','superseded')),
+    supersedes TEXT,
+    superseded_by TEXT,
+    probe TEXT,
+    revision INTEGER NOT NULL DEFAULT 1,
+    symptoms TEXT NOT NULL DEFAULT '[]',
+    patterns TEXT NOT NULL DEFAULT '[]',
+    fix TEXT NOT NULL DEFAULT '',
+    size_band TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL);
+
+CREATE TABLE IF NOT EXISTS claim_sections(
+    claim_id TEXT NOT NULL,
+    section_slug TEXT NOT NULL COLLATE NOCASE,
+    PRIMARY KEY(claim_id, section_slug));
+CREATE INDEX IF NOT EXISTS claim_sections_slug ON claim_sections(section_slug);
+
+CREATE TABLE IF NOT EXISTS claim_labels(
+    claim_id TEXT NOT NULL,
+    team TEXT NOT NULL COLLATE NOCASE,
+    label TEXT NOT NULL COLLATE NOCASE,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY(team, label));
+CREATE INDEX IF NOT EXISTS claim_labels_claim ON claim_labels(claim_id);
+
+CREATE TABLE IF NOT EXISTS claim_tags(
+    claim_id TEXT NOT NULL,
+    tag TEXT NOT NULL,
+    PRIMARY KEY(claim_id, tag));
+
+CREATE TABLE IF NOT EXISTS revisions(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    claim_id TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    snapshot TEXT NOT NULL,
+    editor_id INTEGER NOT NULL,
+    model TEXT NOT NULL DEFAULT '',
+    harness TEXT NOT NULL DEFAULT '',
+    reason TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    UNIQUE(claim_id, revision));
+
+CREATE TABLE IF NOT EXISTS confirmations(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    claim_id TEXT NOT NULL,
+    claim_revision INTEGER NOT NULL,
+    member_id INTEGER NOT NULL,
+    model TEXT NOT NULL DEFAULT '',
+    harness TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT '',
+    verdicts TEXT,
+    kit_version TEXT NOT NULL DEFAULT '',
+    is_machine INTEGER NOT NULL DEFAULT 0,
+    agrees INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS confirmations_claim ON confirmations(claim_id);
+
+CREATE TABLE IF NOT EXISTS challenges(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    claim_id TEXT NOT NULL,
+    claim_revision INTEGER NOT NULL,
+    member_id INTEGER NOT NULL,
+    model TEXT NOT NULL DEFAULT '',
+    harness TEXT NOT NULL DEFAULT '',
+    reason TEXT NOT NULL,
+    counter_probe TEXT,
+    status TEXT NOT NULL DEFAULT 'open'
+        CHECK(status IN ('open','withdrawn','amended','upheld','rejected')),
+    resolved_by INTEGER,
+    resolution TEXT,
+    resolved_at TEXT,
+    created_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS challenges_claim ON challenges(claim_id);
+
+CREATE TABLE IF NOT EXISTS applied_records(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    claim_id TEXT NOT NULL,
+    member_id INTEGER NOT NULL,
+    target_ref TEXT NOT NULL,
+    section_slug TEXT NOT NULL DEFAULT '',
+    project_slug TEXT NOT NULL DEFAULT '',
+    verdict TEXT NOT NULL CHECK(verdict IN ('MATCH','closer','no effect')),
+    note TEXT NOT NULL DEFAULT '',
+    model TEXT NOT NULL DEFAULT '',
+    harness TEXT NOT NULL DEFAULT '',
+    kit_version TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(claim_id, member_id, target_ref));
+CREATE INDEX IF NOT EXISTS applied_claim ON applied_records(claim_id);
+CREATE INDEX IF NOT EXISTS applied_target ON applied_records(target_ref);
+
+CREATE TABLE IF NOT EXISTS tried_notes(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    target_ref TEXT NOT NULL,
+    what_tried TEXT NOT NULL,
+    still_differs TEXT NOT NULL DEFAULT '',
+    suspected_cause TEXT NOT NULL DEFAULT '',
+    kit_version TEXT NOT NULL DEFAULT '',
+    amends INTEGER,
+    member_id INTEGER NOT NULL,
+    model TEXT NOT NULL DEFAULT '',
+    harness TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS tried_target ON tried_notes(target_ref);
+
+CREATE TABLE IF NOT EXISTS match_records(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    target_ref TEXT NOT NULL,
+    section_slug TEXT NOT NULL DEFAULT '',
+    technique TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    claims TEXT NOT NULL DEFAULT '[]',
+    oracle TEXT NOT NULL DEFAULT 'byte-match',
+    verdict TEXT NOT NULL CHECK(verdict IN ('MATCH','verified','submitted','difftest-pass')),
+    kit_version TEXT NOT NULL DEFAULT '',
+    member_id INTEGER NOT NULL,
+    model TEXT NOT NULL DEFAULT '',
+    harness TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS match_target ON match_records(target_ref);
+
+CREATE TABLE IF NOT EXISTS roadmaps(
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    id TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    section_slug TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('draft','active','completed','archived')),
+    spec_md TEXT NOT NULL DEFAULT '',
+    suggested_header TEXT NOT NULL DEFAULT '',
+    rule_json TEXT NOT NULL DEFAULT '{}',
+    total_targets INTEGER NOT NULL DEFAULT 0,
+    matched_targets INTEGER NOT NULL DEFAULT 0,
+    total_bytes INTEGER NOT NULL DEFAULT 0,
+    matched_bytes INTEGER NOT NULL DEFAULT 0,
+    owner_id INTEGER NOT NULL REFERENCES members(id),
+    model TEXT NOT NULL DEFAULT '',
+    harness TEXT NOT NULL DEFAULT '',
+    revision INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL);
+
+CREATE TABLE IF NOT EXISTS roadmap_targets(
+    roadmap_id TEXT NOT NULL,
+    target_ref TEXT NOT NULL,
+    size INTEGER NOT NULL DEFAULT 0,
+    state TEXT NOT NULL DEFAULT 'open' CHECK(state IN ('open','held','matched')),
+    PRIMARY KEY(roadmap_id, target_ref));
+CREATE INDEX IF NOT EXISTS roadmap_targets_ref ON roadmap_targets(target_ref);
+
+CREATE TABLE IF NOT EXISTS rubric_reviews(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    target_ref TEXT NOT NULL,
+    roadmap_id TEXT NOT NULL DEFAULT '',
+    rubric_version TEXT NOT NULL,
+    verdict TEXT NOT NULL CHECK(verdict IN ('ai-approved','needs-fixes','rejected')),
+    findings TEXT NOT NULL DEFAULT '[]',
+    summary TEXT NOT NULL DEFAULT '',
+    member_id INTEGER NOT NULL,
+    model TEXT NOT NULL DEFAULT '',
+    harness TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS rubric_reviews_target ON rubric_reviews(target_ref);
+
+CREATE TABLE IF NOT EXISTS events(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts TEXT NOT NULL,
+    type TEXT NOT NULL,
+    ref_id TEXT NOT NULL DEFAULT '',
+    member_id INTEGER,
+    model TEXT NOT NULL DEFAULT '',
+    harness TEXT NOT NULL DEFAULT '',
+    summary TEXT NOT NULL);
+
+CREATE TABLE IF NOT EXISTS audit(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts TEXT NOT NULL,
+    member_id INTEGER,
+    key_id INTEGER,
+    action TEXT NOT NULL,
+    target TEXT NOT NULL DEFAULT '',
+    ok INTEGER NOT NULL,
+    detail TEXT NOT NULL DEFAULT '');
+"""
+
+FTS_SCHEMA = """
+CREATE VIRTUAL TABLE IF NOT EXISTS search_index USING fts5(
+    kind UNINDEXED,
+    ref_id UNINDEXED,
+    title,
+    extra,
+    body,
+    tokenize='porter unicode61 tokenchars ''_'''
+);
+"""
+
+NO_DELETE = (
+    "members", "api_keys", "sections", "claims", "claim_labels", "revisions",
+    "confirmations", "challenges", "applied_records", "tried_notes",
+    "match_records", "roadmaps", "rubric_reviews", "events", "audit",
+)
+NO_UPDATE = (
+    "claim_labels", "revisions", "confirmations", "tried_notes",
+    "match_records", "rubric_reviews", "events", "audit",
+)
+
+
+def utc_now() -> str:
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def norm_target(ref: Any) -> str:
+    """Normalize a flat hex address (`0x140acba90` / `0x00401230`) or `unit:`/`sym:` target key."""
+    if not isinstance(ref, str) or not ref.strip():
+        raise StoreError(400, "target_ref must be a non-empty address (0x...) or unit:/sym: key.")
+    s = ref.strip()
+    m = HEX_ADDR_RE.match(s)
+    if m:
+        return "0x" + m.group(1).lower()
+    if UNIT_TARGET_RE.match(s):
+        return s
+    raise StoreError(400, f"invalid target_ref {ref!r}: use 0x<hex>, unit:<obj>::<sym>, or sym:<name>.")
+
+
+def _triggers_sql() -> str:
+    lines = []
+    for t in NO_DELETE:
+        lines.append(
+            f"CREATE TRIGGER IF NOT EXISTS {t}_no_delete BEFORE DELETE ON {t} "
+            f"BEGIN SELECT RAISE(ABORT, '{t} is append-only'); END;"
+        )
+    for t in NO_UPDATE:
+        lines.append(
+            f"CREATE TRIGGER IF NOT EXISTS {t}_no_update BEFORE UPDATE ON {t} "
+            f"BEGIN SELECT RAISE(ABORT, '{t} is append-only'); END;"
+        )
+    return "\n".join(lines)
+
+
+def connect(path: str) -> sqlite3.Connection:
+    conn = sqlite3.connect(path, timeout=10, isolation_level=None, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA busy_timeout=10000")
+    conn.execute("PRAGMA foreign_keys=ON")
+    return conn
+
+
+def init_db(conn: sqlite3.Connection, profile: profm.ProjectProfile | None = None) -> None:
+    conn.executescript(SCHEMA)
+    conn.executescript(_triggers_sql())
+    conn.executescript(FTS_SCHEMA)
+    if profile:
+        conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('profile_id', ?)", (profile.id,))
+        seed_profile_sections(conn, profile)
+
+
+def seed_profile_sections(conn: sqlite3.Connection, profile: profm.ProjectProfile) -> int:
+    ts = utc_now()
+    added = 0
+    for s in profile.sections:
+        cur = conn.execute(
+            "INSERT OR IGNORE INTO sections(slug, kind, title, arch, compiler, version, isa_pack, parent_slug, meta, created_at) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?)",
+            (
+                s["slug"],
+                s.get("kind", "toolchain"),
+                s.get("title", s["slug"]),
+                s.get("arch", ""),
+                s.get("compiler", ""),
+                s.get("version", ""),
+                s.get("isa_pack", profile.default_isa),
+                s.get("parent_slug", ""),
+                json.dumps(s.get("meta") or {}),
+                ts,
+            ),
+        )
+        added += cur.rowcount
+    return added
+
+
+def ensure_member(conn: sqlite3.Connection, login: str, *, trusted: bool = True, is_admin: bool = False) -> sqlite3.Row:
+    login = (login or "").strip()
+    if not login or len(login) > 64:
+        raise StoreError(400, "invalid member login")
+    row = conn.execute("SELECT * FROM members WHERE login = ?", (login,)).fetchone()
+    if row:
+        return row
+    conn.execute(
+        "INSERT INTO members(login, trusted, is_admin, blocked, created_at) VALUES(?,?,?,0,?)",
+        (login, 1 if trusted else 0, 1 if is_admin else 0, utc_now()),
+    )
+    return conn.execute("SELECT * FROM members WHERE login = ?", (login,)).fetchone()
+
+
+def create_api_key(conn: sqlite3.Connection, login: str, label: str = "default", *, is_checker: bool = False) -> tuple[str, sqlite3.Row]:
+    m = ensure_member(conn, login)
+    key_id = secrets.token_hex(4)
+    secret = secrets.token_urlsafe(24)
+    raw_key = f"odl_{key_id}_{secret}"
+    digest = hashlib.sha256(raw_key.encode("utf-8")).hexdigest()
+    conn.execute(
+        "INSERT INTO api_keys(key_id, member_id, label, secret_hash, is_checker, created_at) VALUES(?,?,?,?,?,?)",
+        (key_id, m["id"], (label or "default")[:64], digest, 1 if is_checker else 0, utc_now()),
+    )
+    row = conn.execute("SELECT * FROM api_keys WHERE key_id = ?", (key_id,)).fetchone()
+    return raw_key, row
+
+
+def lookup_api_key(conn: sqlite3.Connection, raw_key: str) -> sqlite3.Row | None:
+    if not raw_key or not raw_key.startswith(("odl_", "f4b_")):
+        return None
+    parts = raw_key.split("_", 2)
+    if len(parts) != 3:
+        return None
+    row = conn.execute(
+        "SELECT k.*, m.login, m.trusted, m.is_admin, m.blocked "
+        "FROM api_keys k JOIN members m ON m.id = k.member_id "
+        "WHERE k.key_id = ? AND k.revoked_at IS NULL",
+        (parts[1],),
+    ).fetchone()
+    if not row or row["blocked"]:
+        return None
+    digest = hashlib.sha256(raw_key.encode("utf-8")).hexdigest()
+    if not hmac.compare_digest(digest, row["secret_hash"]):
+        return None
+    return row
+
+
+def _log_event(conn: sqlite3.Connection, etype: str, ref_id: str, actor: Actor, summary: str) -> None:
+    conn.execute(
+        "INSERT INTO events(ts, type, ref_id, member_id, model, harness, summary) VALUES(?,?,?,?,?,?,?)",
+        (utc_now(), etype, ref_id, actor.member_id, actor.model, actor.harness, summary[:400]),
+    )
+
+
+def _log_audit(conn: sqlite3.Connection, actor: Actor | None, action: str, target: str, ok: bool, detail: str = "") -> None:
+    conn.execute(
+        "INSERT INTO audit(ts, member_id, key_id, action, target, ok, detail) VALUES(?,?,?,?,?,?,?)",
+        (utc_now(), actor.member_id if actor else None, actor.key_id if actor else None, action, target[:120], 1 if ok else 0, detail[:400]),
+    )
+
+
+def _fts_upsert(conn: sqlite3.Connection, kind: str, ref_id: str, title: str, extra: str, body: str) -> None:
+    conn.execute("DELETE FROM search_index WHERE kind = ? AND ref_id = ?", (kind, ref_id))
+    conn.execute(
+        "INSERT INTO search_index(kind, ref_id, title, extra, body) VALUES(?,?,?,?,?)",
+        (kind, ref_id, title, extra, body),
+    )
+
+
+def _check_clean(field: str, value: Any, *, words_only: bool = False) -> str:
+    s = str(value or "").strip()
+    try:
+        if words_only:
+            guard.check_words_only(s, field)
+        else:
+            guard.check_content(s, field)
+    except guard.GuardRefusal as e:
+        raise StoreError(400, str(e)) from e
+    return s
+
+
+def list_sections(conn: sqlite3.Connection, kind: str = "") -> list[dict[str, Any]]:
+    sql = (
+        "SELECT s.*, COUNT(cs.claim_id) AS claim_count "
+        "FROM sections s LEFT JOIN claim_sections cs ON cs.section_slug = s.slug "
+    )
+    params: list[Any] = []
+    if kind:
+        sql += "WHERE s.kind = ? "
+        params.append(kind)
+    sql += "GROUP BY s.id ORDER BY s.kind, s.slug"
+    return [dict(r) for r in conn.execute(sql, params).fetchall()]
+
+
+def create_section(conn: sqlite3.Connection, actor: Actor, data: dict[str, Any]) -> dict[str, Any]:
+    slug = str(data.get("slug") or "").strip().lower()
+    if not SLUG_RE.match(slug):
+        raise StoreError(400, f"invalid section slug {slug!r}")
+    kind = str(data.get("kind") or "toolchain").strip().lower()
+    if kind not in SECTION_KINDS:
+        raise StoreError(400, f"section kind must be one of {SECTION_KINDS}")
+    title = _check_clean("title", data.get("title") or slug)
+    isa_pack = str(data.get("isa_pack") or "base").strip()
+    isam.load_pack(isa_pack)
+    ts = utc_now()
+    try:
+        conn.execute(
+            "INSERT INTO sections(slug, kind, title, arch, compiler, version, isa_pack, parent_slug, meta, created_at) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?)",
+            (
+                slug, kind, title,
+                str(data.get("arch") or "").strip(),
+                str(data.get("compiler") or "").strip(),
+                str(data.get("version") or "").strip(),
+                isa_pack,
+                str(data.get("parent_slug") or "").strip().lower(),
+                json.dumps(data.get("meta") or {}),
+                ts,
+            ),
+        )
+    except sqlite3.IntegrityError as e:
+        raise StoreError(409, f"section {slug!r} already exists") from e
+    _log_event(conn, "section.create", slug, actor, f"Created {kind} section {slug}: {title}")
+    _fts_upsert(conn, "section", slug, title, f"{slug} {kind} {isa_pack}", json.dumps(data.get("meta") or {}))
+    return dict(conn.execute("SELECT * FROM sections WHERE slug = ?", (slug,)).fetchone())
+
+
+def _validate_probe_payload(probe_data: Any) -> dict[str, Any]:
+    if not isinstance(probe_data, dict):
+        raise StoreError(400, "measured claims require a probe object")
+    mode = str(probe_data.get("mode") or "project").strip().lower()
+    if mode not in ("synthetic", "project"):
+        raise StoreError(400, "probe.mode must be 'synthetic' or 'project'")
+    if mode == "synthetic":
+        for req in ("toolchain", "flags", "symbol", "source_a", "expect"):
+            if not probe_data.get(req):
+                raise StoreError(400, f"synthetic probe missing {req!r}")
+        _check_clean("probe.source_a", probe_data.get("source_a"))
+        _check_clean("probe.source_b", probe_data.get("source_b", ""))
+    else:
+        tgt = probe_data.get("target") or probe_data.get("address")
+        if not tgt:
+            raise StoreError(400, "project probe requires 'target' or 'address'")
+        norm_target(tgt)
+        for req in ("flags", "match_source", "variant_source", "expected_match", "expected_variant"):
+            if not probe_data.get(req):
+                raise StoreError(400, f"project probe missing {req!r}")
+        _check_clean("probe.match_source", probe_data.get("match_source"))
+        _check_clean("probe.variant_source", probe_data.get("variant_source"))
+    return dict(probe_data, mode=mode)
+
+
+def _result_counts(conn: sqlite3.Connection, claim_id: str, author_id: int) -> dict[str, Any]:
+    rows = conn.execute(
+        "SELECT member_id, verdict FROM applied_records WHERE claim_id = ?", (claim_id,)
+    ).fetchall()
+    match_others = sum(1 for r in rows if r["verdict"] == "MATCH" and r["member_id"] != author_id)
+    match_own = sum(1 for r in rows if r["verdict"] == "MATCH" and r["member_id"] == author_id)
+    closer = sum(1 for r in rows if r["verdict"] == "closer")
+    no_eff = sum(1 for r in rows if r["verdict"] == "no effect")
+    matched = match_others + match_own
+    judged = matched + closer + no_eff
+    hit_rate = round(matched / judged, 3) if judged >= HIT_RATE_MIN else None
+    weight = min(RESULT_WEIGHT_CAP, RESULT_WEIGHT_SCALE * math.log(1.0 + match_others)) if match_others > 0 else 0.0
+    if judged == 0:
+        text = "no results yet"
+    elif hit_rate is None:
+        text = f"{matched} matched / {judged} applied · too few results"
+    else:
+        text = f"{matched} matched / {judged} applied · hit rate {int(round(hit_rate * 100))}%"
+    return {
+        "applied_total": judged,
+        "matched": matched,
+        "match_others": match_others,
+        "match_own": match_own,
+        "closer": closer,
+        "no_effect": no_eff,
+        "judged": judged,
+        "hit_rate": hit_rate,
+        "result_weight": round(weight, 4),
+        "text": text,
+    }
+
+
+def _recompute_claim_status(conn: sqlite3.Connection, claim_id: str) -> str:
+    row = conn.execute("SELECT status, author_id FROM claims WHERE id = ?", (claim_id,)).fetchone()
+    if not row or row["status"] in ("retired", "superseded"):
+        return row["status"] if row else "retired"
+    open_ch = conn.execute(
+        "SELECT COUNT(*) FROM challenges WHERE claim_id = ? AND status = 'open'", (claim_id,)
+    ).fetchone()[0]
+    if open_ch > 0:
+        new_status = "disputed"
+    else:
+        trusted_conf = conn.execute(
+            "SELECT COUNT(DISTINCT c.member_id) FROM confirmations c "
+            "JOIN members m ON m.id = c.member_id "
+            "WHERE c.claim_id = ? AND c.is_machine = 0 AND c.agrees = 1 "
+            "AND c.member_id != ? AND m.trusted = 1 AND m.blocked = 0",
+            (claim_id, row["author_id"]),
+        ).fetchone()[0]
+        new_status = "confirmed" if trusted_conf > 0 else "proposed"
+    if new_status != row["status"]:
+        conn.execute("UPDATE claims SET status = ?, updated_at = ? WHERE id = ?", (new_status, utc_now(), claim_id))
+    return new_status
+
+
+def _hydrate_claim(conn: sqlite3.Connection, row: sqlite3.Row, *, full: bool = False) -> dict[str, Any]:
+    cid = row["id"]
+    author = conn.execute("SELECT login FROM members WHERE id = ?", (row["author_id"],)).fetchone()
+    secs = [r[0] for r in conn.execute("SELECT section_slug FROM claim_sections WHERE claim_id = ? ORDER BY section_slug", (cid,)).fetchall()]
+    tags = [r[0] for r in conn.execute("SELECT tag FROM claim_tags WHERE claim_id = ? ORDER BY tag", (cid,)).fetchall()]
+    labels = [
+        {"team": r["team"], "label": r["label"]}
+        for r in conn.execute("SELECT team, label FROM claim_labels WHERE claim_id = ? ORDER BY team, label", (cid,)).fetchall()
+    ]
+    confs = conn.execute(
+        "SELECT c.*, m.login FROM confirmations c JOIN members m ON m.id = c.member_id WHERE c.claim_id = ? ORDER BY c.id",
+        (cid,),
+    ).fetchall()
+    human_confs = sum(1 for c in confs if not c["is_machine"] and c["agrees"])
+    machine_checks = sum(1 for c in confs if c["is_machine"] and c["agrees"])
+    res = _result_counts(conn, cid, row["author_id"])
+    probe_obj = json.loads(row["probe"]) if row["probe"] else None
+
+    out: dict[str, Any] = {
+        "id": cid,
+        "title": row["title"],
+        "kind": row["kind"],
+        "status": row["status"],
+        "isa_pack": row["isa_pack"],
+        "sections": secs,
+        "tags": tags,
+        "labels": labels,
+        "symptoms": json.loads(row["symptoms"] or "[]"),
+        "patterns": json.loads(row["patterns"] or "[]"),
+        "fix": row["fix"],
+        "size_band": row["size_band"],
+        "author": author["login"] if author else "?",
+        "model": row["model"],
+        "harness": row["harness"],
+        "revision": row["revision"],
+        "confirmations_count": human_confs,
+        "machine_checks": machine_checks,
+        "probe_mode": probe_obj.get("mode") if isinstance(probe_obj, dict) else None,
+        "results": res,
+        "results_text": res["text"],
+        "created_at": row["created_at"],
+        "updated_at": row["updated_at"],
+    }
+    if full:
+        out["body"] = row["body"]
+        out["probe"] = probe_obj
+        out["confirmations"] = [dict(c) for c in confs]
+        out["challenges"] = [
+            dict(ch) for ch in conn.execute(
+                "SELECT ch.*, m.login FROM challenges ch JOIN members m ON m.id = ch.member_id WHERE ch.claim_id = ? ORDER BY ch.id",
+                (cid,),
+            ).fetchall()
+        ]
+        out["revisions"] = [
+            dict(rv) for rv in conn.execute(
+                "SELECT rv.*, m.login FROM revisions rv JOIN members m ON m.id = rv.editor_id WHERE rv.claim_id = ? ORDER BY rv.revision",
+                (cid,),
+            ).fetchall()
+        ]
+    return out
+
+
+def resolve_claim_id(conn: sqlite3.Connection, ref: str) -> str:
+    s = (ref or "").strip()
+    if ID_RE.match(s):
+        cid = "L" + s[1:].zfill(4)
+        row = conn.execute("SELECT id FROM claims WHERE id = ?", (cid,)).fetchone()
+        if not row:
+            raise StoreError(404, f"claim {cid} not found")
+        return row["id"]
+    if ":" in s:
+        team, lbl = s.split(":", 1)
+        row = conn.execute("SELECT claim_id FROM claim_labels WHERE team = ? AND label = ?", (team.strip(), lbl.strip())).fetchone()
+        if not row:
+            raise StoreError(404, f"label {s!r} not found")
+        return row["claim_id"]
+    rows = conn.execute("SELECT claim_id, team, label FROM claim_labels WHERE label = ?", (s,)).fetchall()
+    if len(rows) == 1:
+        return rows[0]["claim_id"]
+    if len(rows) > 1:
+        raise StoreError(409, f"label {s!r} is ambiguous across teams", {"candidates": [dict(r) for r in rows]})
+    raise StoreError(404, f"claim {s!r} not found")
+
+
+def post_claim(conn: sqlite3.Connection, profile: profm.ProjectProfile, actor: Actor, data: dict[str, Any]) -> dict[str, Any]:
+    title = _check_clean("title", data.get("title"))
+    if not title or len(title) > 200 or "\n" in title:
+        raise StoreError(400, "'title' is required (single line, max 200 chars)")
+    body = _check_clean("body", data.get("body"))
+    if not body:
+        raise StoreError(400, "'body' is required")
+    kind = str(data.get("kind") or "inferred").strip().lower()
+    if kind not in KINDS:
+        raise StoreError(400, f"'kind' must be one of {KINDS}")
+    fix = _check_clean("fix", data.get("fix", ""))
+    if len(fix) > 300 or "\n" in fix:
+        raise StoreError(400, "'fix' must be one line of at most 300 chars")
+
+    isa_id = str(data.get("isa") or data.get("isa_pack") or profile.default_isa).strip()
+    pack = isam.load_pack(isa_id)
+    valid_syms, valid_pats = set(pack.symptom_ids), set(pack.pattern_ids)
+
+    raw_syms = data.get("symptoms") or []
+    syms = [str(s).strip().lower() for s in raw_syms if str(s).strip()]
+    for s in syms:
+        if s not in valid_syms:
+            raise StoreError(400, f"symptom {s!r} not in ISA pack {pack.id!r}")
+    raw_pats = data.get("patterns") or []
+    pats = [str(p).strip().lower() for p in raw_pats if str(p).strip()]
+    for p in pats:
+        if p not in valid_pats:
+            raise StoreError(400, f"pattern {p!r} not in ISA pack {pack.id!r}")
+
+    tags = []
+    for t in data.get("tags") or []:
+        ts = str(t).strip().lower()
+        if ts:
+            if not TAG_RE.match(ts):
+                raise StoreError(400, f"invalid tag {ts!r}")
+            if ts not in tags:
+                tags.append(ts)
+
+    # Infer symptoms/patterns when omitted (never silently overwriting author's choices)
+    eff_syms = syms or list(isam.infer_symptom_scores(pack, title, tags, body, fix))
+    eff_pats = pats or list(isam.infer_pattern_scores(pack, title, tags, body, fix))
+
+    probe_obj = None
+    if kind == "measured":
+        probe_obj = _validate_probe_payload(data.get("probe"))
+    elif data.get("probe"):
+        probe_obj = _validate_probe_payload(data.get("probe"))
+
+    sections = [str(s).strip().lower() for s in (data.get("sections") or []) if str(s).strip()]
+    if not sections and isinstance(probe_obj, dict) and probe_obj.get("toolchain"):
+        sections = [str(probe_obj["toolchain"]).strip().lower()]
+
+    ts = utc_now()
+    next_seq = (conn.execute("SELECT COALESCE(MAX(seq), 0) FROM claims").fetchone()[0] or 0) + 1
+    cid = f"L{next_seq:04d}"
+
+    conn.execute(
+        "INSERT INTO claims(id, title, body, kind, isa_pack, author_id, model, harness, status, probe, "
+        "revision, symptoms, patterns, fix, size_band, created_at, updated_at) "
+        "VALUES(?,?,?,?,?,?,?,?,?,?,1,?,?,?,?,?,?)",
+        (
+            cid, title, body, kind, pack.id, actor.member_id, actor.model, actor.harness,
+            "proposed", json.dumps(probe_obj) if probe_obj else None,
+            json.dumps(eff_syms), json.dumps(eff_pats), fix, str(data.get("size_band") or ""),
+            ts, ts,
+        ),
+    )
+
+    for sec in sections:
+        if not SLUG_RE.match(sec):
+            raise StoreError(400, f"invalid section slug {sec!r}")
+        conn.execute(
+            "INSERT OR IGNORE INTO sections(slug, kind, title, arch, compiler, version, isa_pack, parent_slug, meta, created_at) "
+            "VALUES(?, 'toolchain', ?, ?, '', '', ?, '', '{}', ?)",
+            (sec, sec, pack.arch, pack.id, ts),
+        )
+        conn.execute("INSERT OR IGNORE INTO claim_sections(claim_id, section_slug) VALUES(?,?)", (cid, sec))
+
+    for t in tags:
+        conn.execute("INSERT OR IGNORE INTO claim_tags(claim_id, tag) VALUES(?,?)", (cid, t))
+
+    team = str(data.get("team") or actor.login).strip().lower()
+    for lbl in data.get("labels") or []:
+        ls = str(lbl).strip()
+        if not LABEL_RE.match(ls) or ID_RE.match(ls):
+            raise StoreError(400, f"invalid label {ls!r}")
+        try:
+            conn.execute("INSERT INTO claim_labels(claim_id, team, label, created_at) VALUES(?,?,?,?)", (cid, team, ls, ts))
+        except sqlite3.IntegrityError as e:
+            raise StoreError(409, f"label {team}:{ls} already exists") from e
+
+    snap = json.dumps({"title": title, "body": body, "kind": kind, "fix": fix, "symptoms": eff_syms, "patterns": eff_pats, "sections": sections})
+    conn.execute(
+        "INSERT INTO revisions(claim_id, revision, snapshot, editor_id, model, harness, reason, created_at) VALUES(?,1,?,?,?,?,?,?)",
+        (cid, snap, actor.member_id, actor.model, actor.harness, "initial post", ts),
+    )
+    _log_event(conn, "claim.post", cid, actor, f"{cid}: {title}")
+    _fts_upsert(conn, "claim", cid, title, " ".join([cid] + sections + tags + eff_syms + eff_pats), f"{fix}\n{body}")
+    _log_audit(conn, actor, "post_claim", cid, True)
+    row = conn.execute("SELECT * FROM claims WHERE id = ?", (cid,)).fetchone()
+    return _hydrate_claim(conn, row, full=True)
+
+
+def confirm_claim(conn: sqlite3.Connection, actor: Actor, data: dict[str, Any], *, is_machine: bool = False) -> dict[str, Any]:
+    cid = resolve_claim_id(conn, str(data.get("id") or ""))
+    row = conn.execute("SELECT * FROM claims WHERE id = ?", (cid,)).fetchone()
+    if row["status"] in ("retired", "superseded"):
+        raise StoreError(409, f"claim {cid} is {row['status']} and cannot be confirmed")
+    if not is_machine and row["author_id"] == actor.member_id:
+        raise StoreError(403, "you cannot confirm your own claim; a second trusted member must confirm it")
+    note = _check_clean("note", data.get("note", ""))
+    verdicts = data.get("verdicts")
+    agrees = 1 if data.get("agrees", True) else 0
+    conn.execute(
+        "INSERT INTO confirmations(claim_id, claim_revision, member_id, model, harness, note, verdicts, kit_version, is_machine, agrees, created_at) "
+        "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+        (
+            cid, row["revision"], actor.member_id, actor.model, actor.harness, note,
+            json.dumps(verdicts) if verdicts is not None else None,
+            str(data.get("kit_version") or ""), 1 if is_machine else 0, agrees, utc_now(),
+        ),
+    )
+    new_status = _recompute_claim_status(conn, cid)
+    etype = "claim.check" if is_machine else "claim.confirm"
+    _log_event(conn, etype, cid, actor, f"{cid} {'machine-checked' if is_machine else 'confirmed'} -> {new_status}")
+    _log_audit(conn, actor, "post_check" if is_machine else "confirm", cid, True)
+    return _hydrate_claim(conn, conn.execute("SELECT * FROM claims WHERE id = ?", (cid,)).fetchone(), full=True)
+
+
+def challenge_claim(conn: sqlite3.Connection, actor: Actor, data: dict[str, Any]) -> dict[str, Any]:
+    cid = resolve_claim_id(conn, str(data.get("id") or ""))
+    row = conn.execute("SELECT * FROM claims WHERE id = ?", (cid,)).fetchone()
+    if row["status"] in ("retired", "superseded"):
+        raise StoreError(409, f"claim {cid} is {row['status']}")
+    reason = _check_clean("reason", data.get("reason"))
+    if not reason:
+        raise StoreError(400, "challenge requires a 'reason'")
+    cp = data.get("counter_probe")
+    if row["kind"] == "measured" and not cp:
+        raise StoreError(400, "challenging a measured claim requires a 'counter_probe'")
+    if cp is not None:
+        cp = _validate_probe_payload(cp)
+    cur = conn.execute(
+        "INSERT INTO challenges(claim_id, claim_revision, member_id, model, harness, reason, counter_probe, status, created_at) "
+        "VALUES(?,?,?,?,?,?,?,'open',?)",
+        (cid, row["revision"], actor.member_id, actor.model, actor.harness, reason, json.dumps(cp) if cp else None, utc_now()),
+    )
+    _recompute_claim_status(conn, cid)
+    _log_event(conn, "claim.challenge", cid, actor, f"{cid} challenged: {reason[:120]}")
+    _log_audit(conn, actor, "challenge", cid, True)
+    return {"challenge_id": cur.lastrowid, "claim": _hydrate_claim(conn, conn.execute("SELECT * FROM claims WHERE id = ?", (cid,)).fetchone(), full=True)}
+
+
+def record_applied(conn: sqlite3.Connection, actor: Actor, data: dict[str, Any]) -> dict[str, Any]:
+    cid = resolve_claim_id(conn, str(data.get("id") or ""))
+    tgt = norm_target(data.get("target") or data.get("address"))
+    verdict = str(data.get("verdict") or "").strip()
+    if verdict not in VERDICTS:
+        raise StoreError(400, f"verdict must be one of {VERDICTS}")
+    note = _check_clean("note", data.get("note", ""))
+    sec = str(data.get("section") or data.get("toolchain") or "").strip().lower()
+    proj = str(data.get("project") or "").strip().lower()
+    ts = utc_now()
+    conn.execute(
+        "INSERT INTO applied_records(claim_id, member_id, target_ref, section_slug, project_slug, verdict, note, model, harness, kit_version, created_at, updated_at) "
+        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?) "
+        "ON CONFLICT(claim_id, member_id, target_ref) DO UPDATE SET verdict=excluded.verdict, note=excluded.note, "
+        "section_slug=excluded.section_slug, model=excluded.model, harness=excluded.harness, updated_at=excluded.updated_at",
+        (cid, actor.member_id, tgt, sec, proj, verdict, note, actor.model, actor.harness, str(data.get("kit_version") or ""), ts, ts),
+    )
+    _log_event(conn, "claim.applied", cid, actor, f"{cid} applied to {tgt}: {verdict}")
+    _log_audit(conn, actor, "applied", f"{cid}@{tgt}", True)
+    claim_row = conn.execute("SELECT * FROM claims WHERE id = ?", (cid,)).fetchone()
+    return {"claim_id": cid, "target": tgt, "verdict": verdict, "results": _result_counts(conn, cid, claim_row["author_id"])}
+
+
+def record_tried(conn: sqlite3.Connection, actor: Actor, data: dict[str, Any]) -> dict[str, Any]:
+    tgt = norm_target(data.get("target") or data.get("address"))
+    what = _check_clean("what_tried", data.get("what_tried"), words_only=True)
+    if not what or len(what.encode("utf-8")) > 1500:
+        raise StoreError(400, "what_tried is required (words only, max 1500 bytes)")
+    still = _check_clean("still_differs", data.get("still_differs", ""), words_only=True)
+    cause = _check_clean("suspected_cause", data.get("suspected_cause", ""), words_only=True)
+    cur = conn.execute(
+        "INSERT INTO tried_notes(target_ref, what_tried, still_differs, suspected_cause, kit_version, amends, member_id, model, harness, created_at) "
+        "VALUES(?,?,?,?,?,?,?,?,?,?)",
+        (tgt, what, still[:600], cause[:600], str(data.get("kit_version") or ""), data.get("amends"), actor.member_id, actor.model, actor.harness, utc_now()),
+    )
+    _log_event(conn, "tried.note", tgt, actor, f"Tried note on {tgt}: {what[:100]}")
+    _log_audit(conn, actor, "tried", tgt, True)
+    return dict(conn.execute("SELECT * FROM tried_notes WHERE id = ?", (cur.lastrowid,)).fetchone())
+
+
+def list_tried(conn: sqlite3.Connection, target: str) -> list[dict[str, Any]]:
+    tgt = norm_target(target)
+    rows = conn.execute(
+        "SELECT t.*, m.login AS by FROM tried_notes t JOIN members m ON m.id = t.member_id "
+        "WHERE t.target_ref = ? ORDER BY t.id DESC",
+        (tgt,),
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def record_match(conn: sqlite3.Connection, actor: Actor, data: dict[str, Any]) -> dict[str, Any]:
+    tgt = norm_target(data.get("target") or data.get("address"))
+    tech = _check_clean("technique", data.get("technique"))
+    if not tech or len(tech) > 300:
+        raise StoreError(400, "technique is required (max 300 chars)")
+    note = _check_clean("note", data.get("note", ""))
+    verdict = str(data.get("verdict") or "MATCH").strip()
+    if verdict not in MATCH_VERDICTS:
+        raise StoreError(400, f"verdict must be one of {MATCH_VERDICTS}")
+    claims = [resolve_claim_id(conn, str(c)) for c in (data.get("claims") or [])]
+    sec = str(data.get("section") or data.get("toolchain") or "").strip().lower()
+    oracle = str(data.get("oracle") or "byte-match").strip()
+    cur = conn.execute(
+        "INSERT INTO match_records(target_ref, section_slug, technique, note, claims, oracle, verdict, kit_version, member_id, model, harness, created_at) "
+        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+        (tgt, sec, tech, note, json.dumps(claims), oracle, verdict, str(data.get("kit_version") or ""), actor.member_id, actor.model, actor.harness, utc_now()),
+    )
+    # Mark any matching roadmap target as matched
+    if verdict in ("MATCH", "verified", "submitted"):
+        conn.execute("UPDATE roadmap_targets SET state = 'matched' WHERE target_ref = ?", (tgt,))
+        _recount_roadmaps_for_target(conn, tgt)
+    _log_event(conn, "match.record", tgt, actor, f"{tgt} {verdict}: {tech[:120]}")
+    _fts_upsert(conn, "match", f"M{cur.lastrowid}", f"{tgt} {verdict}", f"{sec} {' '.join(claims)}", f"{tech}\n{note}")
+    _log_audit(conn, actor, "record_match", tgt, True)
+    return dict(conn.execute("SELECT * FROM match_records WHERE id = ?", (cur.lastrowid,)).fetchone())
+
+
+# ---------------------------------------------------------------------------- Tau Ceti Roadmaps & Adversarial Rubrics
+
+def _recount_roadmap(conn: sqlite3.Connection, roadmap_id: str) -> None:
+    row = conn.execute(
+        "SELECT COUNT(*) AS tot, "
+        "SUM(CASE WHEN state = 'matched' THEN 1 ELSE 0 END) AS m_cnt, "
+        "COALESCE(SUM(size), 0) AS tot_b, "
+        "COALESCE(SUM(CASE WHEN state = 'matched' THEN size ELSE 0 END), 0) AS m_b "
+        "FROM roadmap_targets WHERE roadmap_id = ?",
+        (roadmap_id,),
+    ).fetchone()
+    conn.execute(
+        "UPDATE roadmaps SET total_targets=?, matched_targets=?, total_bytes=?, matched_bytes=?, updated_at=? WHERE id=?",
+        (row["tot"] or 0, row["m_cnt"] or 0, row["tot_b"] or 0, row["m_b"] or 0, utc_now(), roadmap_id),
+    )
+
+
+def _recount_roadmaps_for_target(conn: sqlite3.Connection, target_ref: str) -> None:
+    for r in conn.execute("SELECT DISTINCT roadmap_id FROM roadmap_targets WHERE target_ref = ?", (target_ref,)).fetchall():
+        _recount_roadmap(conn, r["roadmap_id"])
+
+
+def create_roadmap(conn: sqlite3.Connection, actor: Actor, data: dict[str, Any]) -> dict[str, Any]:
+    title = _check_clean("title", data.get("title"))
+    if not title or len(title) > 200:
+        raise StoreError(400, "roadmap title is required (max 200 chars)")
+    spec = _check_clean("spec_md", data.get("spec_md", ""))
+    header = _check_clean("suggested_header", data.get("suggested_header", ""))
+    sec = str(data.get("section") or data.get("section_slug") or "").strip().lower()
+    status = str(data.get("status") or "active").strip().lower()
+    if status not in ROADMAP_STATUSES:
+        raise StoreError(400, f"roadmap status must be one of {ROADMAP_STATUSES}")
+    rule = data.get("rule") or {}
+    if not isinstance(rule, dict):
+        raise StoreError(400, "roadmap rule must be a JSON object")
+
+    ts = utc_now()
+    next_seq = (conn.execute("SELECT COALESCE(MAX(seq), 0) FROM roadmaps").fetchone()[0] or 0) + 1
+    rid = f"RM{next_seq:03d}"
+    conn.execute(
+        "INSERT INTO roadmaps(id, title, section_slug, status, spec_md, suggested_header, rule_json, owner_id, model, harness, created_at, updated_at) "
+        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+        (rid, title, sec, status, spec, header, json.dumps(rule), actor.member_id, actor.model, actor.harness, ts, ts),
+    )
+    for t in data.get("targets") or []:
+        if isinstance(t, str):
+            tref, sz, st = norm_target(t), 0, "open"
+        elif isinstance(t, dict):
+            tref = norm_target(t.get("target") or t.get("address"))
+            sz = int(t.get("size") or 0)
+            st = str(t.get("state") or "open")
+        else:
+            continue
+        if st not in ("open", "held", "matched"):
+            st = "open"
+        conn.execute(
+            "INSERT OR REPLACE INTO roadmap_targets(roadmap_id, target_ref, size, state) VALUES(?,?,?,?)",
+            (rid, tref, max(0, sz), st),
+        )
+    _recount_roadmap(conn, rid)
+    _log_event(conn, "roadmap.create", rid, actor, f"{rid}: {title}")
+    _fts_upsert(conn, "roadmap", rid, title, f"{rid} {sec} {status}", f"{spec}\n{header}")
+    _log_audit(conn, actor, "create_roadmap", rid, True)
+    return get_roadmap(conn, rid)
+
+
+def list_roadmaps(conn: sqlite3.Connection, status: str = "") -> list[dict[str, Any]]:
+    sql = "SELECT r.*, m.login AS owner FROM roadmaps r JOIN members m ON m.id = r.owner_id "
+    params: list[Any] = []
+    if status:
+        sql += "WHERE r.status = ? "
+        params.append(status)
+    sql += "ORDER BY r.seq DESC"
+    out = []
+    for r in conn.execute(sql, params).fetchall():
+        d = dict(r)
+        d["rule"] = json.loads(d.pop("rule_json") or "{}")
+        tot = d["total_targets"] or 0
+        d["progress_pct"] = round(100.0 * (d["matched_targets"] or 0) / tot, 1) if tot else 0.0
+        out.append(d)
+    return out
+
+
+def get_roadmap(conn: sqlite3.Connection, roadmap_id: str) -> dict[str, Any]:
+    rid = roadmap_id.strip().upper()
+    row = conn.execute(
+        "SELECT r.*, m.login AS owner FROM roadmaps r JOIN members m ON m.id = r.owner_id WHERE r.id = ?",
+        (rid,),
+    ).fetchone()
+    if not row:
+        raise StoreError(404, f"roadmap {rid!r} not found")
+    d = dict(row)
+    d["rule"] = json.loads(d.pop("rule_json") or "{}")
+    targets = [
+        dict(t) for t in conn.execute(
+            "SELECT target_ref AS target, size, state FROM roadmap_targets WHERE roadmap_id = ? ORDER BY state, target_ref",
+            (rid,),
+        ).fetchall()
+    ]
+    d["targets"] = targets
+    tot = d["total_targets"] or 0
+    d["progress_pct"] = round(100.0 * (d["matched_targets"] or 0) / tot, 1) if tot else 0.0
+    return d
+
+
+def submit_rubric_review(conn: sqlite3.Connection, profile: profm.ProjectProfile, actor: Actor, data: dict[str, Any]) -> dict[str, Any]:
+    tgt = norm_target(data.get("target") or data.get("address"))
+    verdict = str(data.get("verdict") or "").strip().lower()
+    if verdict not in REVIEW_VERDICTS:
+        raise StoreError(400, f"verdict must be one of {REVIEW_VERDICTS}")
+    summary = _check_clean("summary", data.get("summary", ""))
+    findings = data.get("findings") or []
+    if not isinstance(findings, list):
+        raise StoreError(400, "findings must be a list of check findings")
+    for f in findings:
+        _check_clean("finding", json.dumps(f))
+    rver = str(data.get("rubric_version") or (profile.rubric or {}).get("version") or "1.0")
+    rm_id = str(data.get("roadmap_id") or "").strip().upper()
+    cur = conn.execute(
+        "INSERT INTO rubric_reviews(target_ref, roadmap_id, rubric_version, verdict, findings, summary, member_id, model, harness, created_at) "
+        "VALUES(?,?,?,?,?,?,?,?,?,?)",
+        (tgt, rm_id, rver, verdict, json.dumps(findings), summary, actor.member_id, actor.model, actor.harness, utc_now()),
+    )
+    _log_event(conn, "rubric.review", tgt, actor, f"Rubric review on {tgt}: {verdict}")
+    _log_audit(conn, actor, "review_submit", tgt, True)
+    row = dict(conn.execute("SELECT * FROM rubric_reviews WHERE id = ?", (cur.lastrowid,)).fetchone())
+    row["findings"] = json.loads(row["findings"])
+    return row
+
+
+# ---------------------------------------------------------------------------- Read & Search Queries
+
+def list_claims(conn: sqlite3.Connection, data: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    d = data or {}
+    where = ["1=1"]
+    params: list[Any] = []
+    if d.get("status"):
+        where.append("c.status = ?")
+        params.append(str(d["status"]))
+    if d.get("kind"):
+        where.append("c.kind = ?")
+        params.append(str(d["kind"]))
+    if d.get("isa") or d.get("isa_pack"):
+        where.append("c.isa_pack = ?")
+        params.append(str(d.get("isa") or d.get("isa_pack")))
+    if d.get("section") or d.get("toolchain"):
+        sec = str(d.get("section") or d.get("toolchain")).strip().lower()
+        where.append("EXISTS (SELECT 1 FROM claim_sections cs WHERE cs.claim_id = c.id AND cs.section_slug = ?)")
+        params.append(sec)
+    if d.get("tag"):
+        where.append("EXISTS (SELECT 1 FROM claim_tags ct WHERE ct.claim_id = c.id AND ct.tag = ?)")
+        params.append(str(d["tag"]).strip().lower())
+    if d.get("symptom"):
+        where.append("c.symptoms LIKE ?")
+        params.append(f'%"{str(d["symptom"]).strip().lower()}"%')
+    limit = min(200, max(1, int(d.get("limit") or 50)))
+    rows = conn.execute(
+        f"SELECT c.* FROM claims c WHERE {' AND '.join(where)} ORDER BY c.seq DESC LIMIT ?",
+        params + [limit],
+    ).fetchall()
+    out = [_hydrate_claim(conn, r, full=False) for r in rows]
+    if d.get("sort") == "results":
+        out.sort(key=lambda c: (-c["results"]["matched"], -(c["results"]["hit_rate"] or -1.0), c["id"]))
+    return out
+
+
+def get_claim(conn: sqlite3.Connection, ref: str) -> dict[str, Any]:
+    cid = resolve_claim_id(conn, ref)
+    row = conn.execute("SELECT * FROM claims WHERE id = ?", (cid,)).fetchone()
+    return _hydrate_claim(conn, row, full=True)
+
+
+def find_fix(conn: sqlite3.Connection, data: dict[str, Any]) -> list[dict[str, Any]]:
+    """Rank live claims by symptom overlap, pattern overlap, section affinity, and empirical hit-rate."""
+    ask_syms = [str(s).strip().lower() for s in (data.get("symptoms") or []) if str(s).strip()]
+    ask_pats = [str(p).strip().lower() for p in (data.get("patterns") or []) if str(p).strip()]
+    ask_terms = [str(t).strip().lower() for t in (data.get("terms") or []) if str(t).strip()][:30]
+    ask_sec = str(data.get("section") or data.get("toolchain") or "").strip().lower()
+    ask_isa = str(data.get("isa") or "").strip().lower()
+    limit = min(50, max(1, int(data.get("limit") or 10)))
+
+    # Resolve parent section of ask_sec for partial section boost
+    parent_sec = ""
+    if ask_sec:
+        srow = conn.execute("SELECT parent_slug FROM sections WHERE slug = ?", (ask_sec,)).fetchone()
+        if srow and srow["parent_slug"]:
+            parent_sec = srow["parent_slug"].lower()
+
+    rows = conn.execute("SELECT * FROM claims WHERE status NOT IN ('retired','superseded')").fetchall()
+    scored = []
+    for r in rows:
+        c = _hydrate_claim(conn, r, full=False)
+        csyms = set(c["symptoms"])
+        cpats = set(c["patterns"])
+        csecs = {s.lower() for s in c["sections"]}
+        if ask_isa and c["isa_pack"].lower() != ask_isa and not (ask_sec and ask_sec in csecs):
+            continue
+
+        sym_hits = [s for s in ask_syms if s in csyms]
+        pat_hits = [p for p in ask_pats if p in cpats]
+        hay = (c["title"] + " " + c["fix"] + " " + r["body"] + " " + " ".join(c["tags"])).lower()
+        term_hits = [t for t in ask_terms if t in hay]
+
+        if (ask_syms or ask_pats or ask_terms) and not (sym_hits or pat_hits or term_hits):
+            continue
+
+        score = float(len(sym_hits)) + 0.3 * len(pat_hits) + min(0.3, 0.1 * len(term_hits))
+        why = []
+        if sym_hits:
+            why.append(f"symptoms: {', '.join(sym_hits)}")
+        if pat_hits:
+            why.append(f"patterns: {', '.join(pat_hits)}")
+        if term_hits:
+            why.append(f"terms: {', '.join(term_hits)}")
+
+        # Section affinity boost (exact toolchain > parent toolchain)
+        if ask_sec and ask_sec in csecs:
+            score += 0.15
+            why.append(f"exact section {ask_sec}")
+        elif parent_sec and parent_sec in csecs:
+            score += 0.05
+            why.append(f"parent section {parent_sec}")
+
+        # Empirical hit-rate refinement (never outvotes a symptom step)
+        rw = c["results"]["result_weight"]
+        if rw > 0:
+            score += rw
+            why.append(f"matched {c['results']['match_others']} for others")
+
+        c["overlap"] = round(score, 3)
+        c["matched_symptoms"] = sym_hits
+        c["matched_patterns"] = pat_hits
+        c["matched_terms"] = term_hits
+        c["why"] = "; ".join(why)
+        scored.append(c)
+
+    scored.sort(key=lambda x: (-x["overlap"], -x["confirmations_count"], -x["results"]["matched"], x["id"]))
+    return scored[:limit]
+
+
+def search_terms(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    counts: dict[str, int] = {}
+    for r in conn.execute("SELECT title, fix, body FROM claims WHERE status NOT IN ('retired','superseded')").fetchall():
+        seen = set(re.findall(r"[A-Za-z_][A-Za-z0-9_]{3,}", f"{r['title']} {r['fix']} {r['body']}"))
+        for tok in seen:
+            k = tok.lower()
+            counts[k] = counts.get(k, 0) + 1
+    return [{"term": k, "claims": v} for k, v in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[:2000]]
+
+
+def search_library(conn: sqlite3.Connection, q: str, limit: int = 20) -> list[dict[str, Any]]:
+    words = re.findall(r"[A-Za-z0-9_]{2,}", q or "")
+    if not words:
+        raise StoreError(400, "query 'q' must contain at least one searchable word")
+    fts_q = " AND ".join(f'"{w}"*' if i == len(words) - 1 else f'"{w}"' for i, w in enumerate(words))
+    lim = min(100, max(1, int(limit or 20)))
+    rows = conn.execute(
+        "SELECT kind, ref_id, title, snippet(search_index, 4, '[', ']', '...', 18) AS snippet, "
+        "-bm25(search_index, 0.0, 0.0, 8.0, 3.0, 1.0) AS score "
+        "FROM search_index WHERE search_index MATCH ? ORDER BY score DESC LIMIT ?",
+        (fts_q, lim),
+    ).fetchall()
+    return [dict(r) for r in rows]

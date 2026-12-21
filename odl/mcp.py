@@ -1,0 +1,130 @@
+"""Stateless Streamable HTTP MCP server (JSON-RPC 2.0) for The Open Decompilation Library.
+
+Exposes READ tools only (never write tools). Supports public read-only access when
+`profile.public_read` is enabled (Layer 1 Compiler Commons) or Bearer API key auth on private shelves.
+"""
+from __future__ import annotations
+
+import json
+from typing import Any
+
+PROTOCOL = "2025-03-26"
+SUPPORTED = ("2025-06-18", "2025-03-26", "2024-11-05")
+GENERIC = {"type": "object", "additionalProperties": True}
+
+TOOL_DOCS: dict[str, tuple[str, dict[str, Any]]] = {
+    "whoami": ("Return library profile, active ISA packs, sections, and authentication identity.", GENERIC),
+    "list_sections": ("List compiler, middleware, and project sections with claim counts.", {
+        "type": "object", "properties": {"kind": {"type": "string", "enum": ["toolchain", "middleware", "project"]}},
+    }),
+    "list_claims": ("List claims filtered by section/toolchain, isa, status, kind, tag, symptom, or sort='results'.", GENERIC),
+    "get_claim": ("Get full claim details including clean-room probe, confirmations, challenges, and hit-rate.", {
+        "type": "object", "properties": {"id": {"type": "string", "description": "Library ID (L0001) or team:label"}}, "required": ["id"],
+    }),
+    "find_fix": ("Rank proven compiler/decomp recipes by symptom/pattern overlap, toolchain section, and field hit-rate. Never send binary bytes or disassembly.", {
+        "type": "object",
+        "properties": {
+            "isa": {"type": "string"},
+            "toolchain": {"type": "string"},
+            "section": {"type": "string"},
+            "symptoms": {"type": "array", "items": {"type": "string"}},
+            "patterns": {"type": "array", "items": {"type": "string"}},
+            "terms": {"type": "array", "items": {"type": "string"}},
+            "limit": {"type": "integer"},
+        },
+    }),
+    "search_library": ("Full-text FTS5 search across claims, roadmaps, match records, and sections.", {
+        "type": "object", "properties": {"q": {"type": "string"}, "limit": {"type": "integer"}}, "required": ["q"],
+    }),
+    "search_terms": ("Return vocabulary identifiers present in live claims for local diff term intersection.", GENERIC),
+    "brief": ("Single-call token-budgeted briefing for one function target (facts, toolchain/flags, roadmaps, likely claims, tried dead-ends, reviews; never bytes).", {
+        "type": "object", "properties": {"target": {"type": "string", "description": "0x<hex> address or unit:<obj>::<sym>"}}, "required": ["target"],
+    }),
+    "brief_many": ("Compact briefings for up to 20 targets for wave planning.", {
+        "type": "object", "properties": {"targets": {"type": "array", "items": {"type": "string"}}}, "required": ["targets"],
+    }),
+    "facts_function": ("Read-only symbol facts for one function target with explicit provenance and cite tag.", {
+        "type": "object", "properties": {"target": {"type": "string"}}, "required": ["target"],
+    }),
+    "facts_type": ("Read-only class/struct layout lookup (forgiving class/struct/namespace prefixes).", {
+        "type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"],
+    }),
+    "facts_unit": ("Read-only translation unit/object file metadata and function list.", {
+        "type": "object", "properties": {"unit": {"type": "string"}}, "required": ["unit"],
+    }),
+    "facts_search": ("Full-text search across symbol, type, unit, and global names in read-only facts DB.", {
+        "type": "object", "properties": {"text": {"type": "string"}, "limit": {"type": "integer"}}, "required": ["text"],
+    }),
+    "list_roadmaps": ("List Tau Ceti-style project roadmaps with measured target/byte completion progress.", {
+        "type": "object", "properties": {"status": {"type": "string"}},
+    }),
+    "get_roadmap": ("Get full roadmap spec, Suggested.h interface header, and target list.", {
+        "type": "object", "properties": {"id": {"type": "string", "description": "Roadmap ID such as RM001"}}, "required": ["id"],
+    }),
+    "tried_list": ("List prior dead-end tried notes for a target so agents do not repeat failed attempts.", {
+        "type": "object", "properties": {"target": {"type": "string"}}, "required": ["target"],
+    }),
+    "get_rubric": ("Return the project's adversarial quality review rubric checks.", GENERIC),
+}
+
+
+def _rpc(id_: Any, result: Any = None, error: dict[str, Any] | None = None) -> dict[str, Any]:
+    msg: dict[str, Any] = {"jsonrpc": "2.0", "id": id_}
+    if error is not None:
+        msg["error"] = error
+    else:
+        msg["result"] = result
+    return msg
+
+
+def _tools_list(read_tools: set[str]) -> list[dict[str, Any]]:
+    out = []
+    for name in sorted(read_tools):
+        desc, schema = TOOL_DOCS.get(name, (f"Read tool {name}", GENERIC))
+        out.append({"name": name, "description": desc, "inputSchema": schema})
+    return out
+
+
+def handle_rpc_message(
+    msg: Any,
+    *,
+    profile_id: str,
+    profile_title: str,
+    forbidden_note: str,
+    read_tools: set[str],
+    executor,
+) -> dict[str, Any] | None:
+    if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0" or not isinstance(msg.get("method"), str):
+        return _rpc(msg.get("id") if isinstance(msg, dict) else None, error={"code": -32600, "message": "invalid JSON-RPC request"})
+    if "id" not in msg:
+        return None
+    id_ = msg.get("id")
+    method = msg["method"]
+    params = msg.get("params") or {}
+    if not isinstance(params, dict):
+        return _rpc(id_, error={"code": -32602, "message": "params must be an object"})
+
+    if method == "initialize":
+        want = params.get("protocolVersion")
+        return _rpc(id_, {
+            "protocolVersion": want if want in SUPPORTED else PROTOCOL,
+            "capabilities": {"tools": {"listChanged": False}},
+            "serverInfo": {"name": f"odl-{profile_id}", "version": "0.1.0"},
+            "instructions": f"Read-only access to {profile_title} (The Open Decompilation Library). {forbidden_note}",
+        })
+    if method == "ping":
+        return _rpc(id_, {})
+    if method == "tools/list":
+        return _rpc(id_, {"tools": _tools_list(read_tools)})
+    if method == "tools/call":
+        tname = params.get("name")
+        targs = params.get("arguments")
+        targs = {} if targs is None else targs
+        if tname not in read_tools or not isinstance(targs, dict):
+            return _rpc(id_, error={"code": -32602, "message": f"unknown or non-read tool {tname!r}"})
+        status, obj = executor(tname, targs)
+        return _rpc(id_, {
+            "content": [{"type": "text", "text": json.dumps(obj, ensure_ascii=False)}],
+            "isError": status != 200,
+        })
+    return _rpc(id_, error={"code": -32601, "message": f"method {method!r} not found"})

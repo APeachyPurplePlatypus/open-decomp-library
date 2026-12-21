@@ -1,0 +1,39 @@
+{
+  "id": "commons",
+  "title": "The Open Decompilation Library",
+  "subtitle": "Public Compiler & Middleware Quirk Commons",
+  "mode": "commons",
+  "public_read": true,
+  "default_isa": "x64-msvc",
+  "isa_packs": ["base", "x64-msvc", "x86-msvc", "ppc-mwcc", "mips-ido"],
+  "oracles": ["asm-contrast", "byte-match", "difftest"],
+  "sections": [
+    {"slug": "x64/msvc", "kind": "toolchain", "title": "Win64 x64 MSVC", "arch": "x64", "compiler": "msvc", "isa_pack": "x64-msvc"},
+    {"slug": "x64/msvc-17.00", "kind": "toolchain", "title": "MSVC 2012 x64 (cl 17.00)", "arch": "x64", "compiler": "msvc", "version": "17.00", "isa_pack": "x64-msvc", "parent_slug": "x64/msvc"},
+    {"slug": "x86/msvc", "kind": "toolchain", "title": "Win32 x86 MSVC", "arch": "x86", "compiler": "msvc", "isa_pack": "x86-msvc"},
+    {"slug": "x86/msvc-2003", "kind": "toolchain", "title": "MSVC Toolkit 2003 x86 (cl 13.10)", "arch": "x86", "compiler": "msvc", "version": "13.10", "isa_pack": "x86-msvc", "parent_slug": "x86/msvc"},
+    {"slug": "x86/msvc-2005", "kind": "toolchain", "title": "MSVC 2005 x86 (cl 14.00)", "arch": "x86", "compiler": "msvc", "version": "14.00", "isa_pack": "x86-msvc", "parent_slug": "x86/msvc"},
+    {"slug": "x86/msvc-2008-sp1", "kind": "toolchain", "title": "MSVC 2008 SP1 x86 (cl 15.00)", "arch": "x86", "compiler": "msvc", "version": "15.00", "isa_pack": "x86-msvc", "parent_slug": "x86/msvc"},
+    {"slug": "x86/msvc-17.00", "kind": "toolchain", "title": "MSVC 2012 x86 (cl 17.00)", "arch": "x86", "compiler": "msvc", "version": "17.00", "isa_pack": "x86-msvc", "parent_slug": "x86/msvc"},
+    {"slug": "ppc/mwcc-2.4.7", "kind": "toolchain", "title": "Metrowerks CodeWarrior PPC 2.4.7", "arch": "ppc", "compiler": "mwcc", "version": "2.4.7", "isa_pack": "ppc-mwcc"},
+    {"slug": "mips/ido-5.3", "kind": "toolchain", "title": "SGI IDO 5.3 MIPS", "arch": "mips", "compiler": "ido", "version": "5.3", "isa_pack": "mips-ido"},
+    {"slug": "mw/havok", "kind": "middleware", "title": "Havok Physics & Animation SDK", "arch": "any", "compiler": "", "isa_pack": "base"},
+    {"slug": "mw/eastl", "kind": "middleware", "title": "EASTL (EA Standard Template Library)", "arch": "any", "compiler": "", "isa_pack": "base"},
+    {"slug": "mw/renderware", "kind": "middleware", "title": "RenderWare Graphics / Audio", "arch": "any", "compiler": "", "isa_pack": "base"},
+    {"slug": "mw/dinkumware", "kind": "middleware", "title": "Dinkumware C++ STL (MSVC)", "arch": "any", "compiler": "msvc", "isa_pack": "base"},
+    {"slug": "mw/scaleform", "kind": "middleware", "title": "Scaleform GFx", "arch": "any", "compiler": "", "isa_pack": "base"}
+  ],
+  "policy": {
+    "forbidden_note": "Never post copyrighted binary bytes, disassembly listings, API keys/tokens, or proprietary third-party code. Synthetic probes must be minimal clean-room C/C++."
+  },
+  "rubric": {
+    "version": "1.0",
+    "summary": "Commons claim quality & clean-room verification rubric.",
+    "checks": [
+      {"id": "R1", "severity": "blocker", "title": "Clean-room sources only", "rule": "No binary bytes, disassembly dumps, or copyrighted game code in claim text or probes."},
+      {"id": "R2", "severity": "blocker", "title": "Minimal A/B synthetic contrast", "rule": "Measured claims must provide a minimal standalone A/B probe whose compiled output demonstrably differs under the named toolchain and flags."},
+      {"id": "R3", "severity": "blocker", "title": "Exact attribution", "rule": "Member, agent model, and harness must be recorded separately."},
+      {"id": "R4", "severity": "warning", "title": "Scope accuracy", "rule": "Attach the narrowest verified toolchain/middleware section(s); do not claim cross-compiler generality without re-running the probe."}
+    ]
+  }
+}

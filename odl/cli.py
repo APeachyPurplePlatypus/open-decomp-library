@@ -2,9 +2,14 @@
 
 Subcommands:
   odl isa list | show <pack>
+  odl profile list | show <name>
   odl diff [--isa PACK] [--symbol NAME] [--explain] [--json] [--query --url URL] [FILE|-]
   odl toolchains [--toolchains FILE] [--json]
   odl probe validate <PATH> | verify <PATH> [--toolchains FILE] [--show-asm] [--json]
+  odl init --db FILE [--profile commons] [--seed-probes DIR] [--admin LOGIN]
+  odl key create --db FILE --login LOGIN [--label LABEL] [--checker]
+  odl import-facts --format spore-names|objdiff-report --input FILE --out facts.sqlite3 [--profile spore]
+  odl serve --db FILE [--facts FILE] [--profile commons] [--host 127.0.0.1] [--port 8080] [--seed-probes DIR]
 """
 from __future__ import annotations
 
@@ -13,7 +18,17 @@ import json
 import os
 import sys
 
-from . import __version__, diff as diffm, isa as isam, probe as probem, toolchains as tcm
+from . import (
+    __version__,
+    diff as diffm,
+    importers as impm,
+    isa as isam,
+    probe as probem,
+    profiles as profm,
+    server as srvm,
+    store,
+    toolchains as tcm,
+)
 
 
 def _cmd_isa(args: argparse.Namespace) -> int:
@@ -40,6 +55,19 @@ def _cmd_isa(args: argparse.Namespace) -> int:
         print(f"\nPatterns ({len(p.patterns)}):")
         for x in p.patterns:
             print(f"  {x.id:<20} {x.help}")
+        return 0
+    return 2
+
+
+def _cmd_profile(args: argparse.Namespace) -> int:
+    if args.profile_action == "list":
+        for pid in profm.list_profiles():
+            p = profm.load_profile(pid)
+            print(f"{p.id:<14} mode={p.mode:<8} isa={p.default_isa:<10} public={str(p.public_read):<5}  {p.title}")
+        return 0
+    if args.profile_action == "show":
+        p = profm.load_profile(args.name)
+        print(json.dumps(p.to_dict(), indent=2))
         return 0
     return 2
 
@@ -115,8 +143,8 @@ def _cmd_diff(args: argparse.Namespace) -> int:
         print("query failed: " + str(res.get("error", "unknown error")), file=sys.stderr)
         return 1
     for c in res.get("results") or []:
-        ap_ = c.get("applied") or {}
-        print(f"  {c.get('id')}  overlap={c.get('overlap')}  match={ap_.get('match', 0)}  [{c.get('status')}]  {c.get('title')}")
+        r = c.get("results") or {}
+        print(f"  {c.get('id')}  overlap={c.get('overlap')}  match={r.get('matched', 0)}  [{c.get('status')}]  {c.get('title')}")
         if c.get("fix"):
             print(f"    fix: {c['fix']}")
     return 0
@@ -176,6 +204,71 @@ def _cmd_probe(args: argparse.Namespace) -> int:
     return 2
 
 
+def _cmd_init(args: argparse.Namespace) -> int:
+    prof = profm.load_profile(args.profile)
+    conn = store.connect(args.db)
+    try:
+        store.init_db(conn, prof)
+        admin = store.ensure_member(conn, args.admin, trusted=True, is_admin=True)
+        seeded = None
+        if args.seed_probes:
+            actor = store.Actor(member_id=admin["id"], login=admin["login"], is_admin=True, model="seed", harness="odl init")
+            seeded = impm.seed_synthetic_probes(conn, prof, args.seed_probes, actor)
+    finally:
+        conn.close()
+    print(f"Initialized {args.db} with profile '{prof.id}' (admin={args.admin})"
+          + (f", seeded {seeded['imported']} probe(s)" if seeded else ""))
+    return 0
+
+
+def _cmd_key(args: argparse.Namespace) -> int:
+    conn = store.connect(args.db)
+    try:
+        store.init_db(conn)
+        raw, row = store.create_api_key(conn, args.login, label=args.label, is_checker=args.checker)
+    finally:
+        conn.close()
+    print(f"Created key {row['key_id']} for {args.login} (label={row['label']}, checker={bool(row['is_checker'])}):")
+    print(raw)
+    return 0
+
+
+def _cmd_import_facts(args: argparse.Namespace) -> int:
+    if args.format == "spore-names":
+        prof = profm.load_profile(args.profile or "spore")
+        res = impm.import_spore_names(args.input, args.out, profile=prof, objdiff_path=args.objdiff)
+    elif args.format == "objdiff-report":
+        res = impm.import_objdiff_report(args.input, args.out, project_name=args.profile or "objdiff", toolchain=args.toolchain or "")
+    else:
+        print(f"unsupported facts format {args.format!r}", file=sys.stderr)
+        return 2
+    print(json.dumps(res, indent=2))
+    return 0
+
+
+def _cmd_serve(args: argparse.Namespace) -> int:
+    prof = profm.load_profile(args.profile)
+    base_url = args.base_url or f"http://{args.host}:{args.port}"
+    app = srvm.LibraryApp(args.db, prof, facts_path=args.facts or None, base_url=base_url)
+    if args.seed_probes:
+        conn = store.connect(args.db)
+        try:
+            admin = store.ensure_member(conn, "seed", trusted=True, is_admin=True)
+            actor = store.Actor(member_id=admin["id"], login=admin["login"], is_admin=True, model="seed", harness="odl serve")
+            impm.seed_synthetic_probes(conn, prof, args.seed_probes, actor)
+        finally:
+            conn.close()
+    srv = srvm.create_server(app, host=args.host, port=args.port)
+    print(f"Serving {prof.title} ({prof.id}) on {base_url} (MCP: {base_url}/mcp, start.md: {base_url}/start.md)", flush=True)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        srv.server_close()
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="odl", description="The Open Decompilation Library CLI")
     ap.add_argument("--version", action="version", version=f"odl {__version__}")
@@ -187,6 +280,12 @@ def main(argv: list[str] | None = None) -> int:
     p_isa_show = isa_sub.add_parser("show", help="Show symptoms and patterns for an ISA pack")
     p_isa_show.add_argument("pack")
     p_isa_show.add_argument("--json", action="store_true")
+
+    p_prof = sub.add_parser("profile", help="Inspect project & commons profiles")
+    prof_sub = p_prof.add_subparsers(dest="profile_action", required=True)
+    prof_sub.add_parser("list", help="List available profiles")
+    p_prof_show = prof_sub.add_parser("show", help="Show profile JSON")
+    p_prof_show.add_argument("name")
 
     p_tc = sub.add_parser("toolchains", help="List discovered local compiler toolchains")
     p_tc.add_argument("--toolchains", help="Path to a toolchains.json registry")
@@ -213,13 +312,54 @@ def main(argv: list[str] | None = None) -> int:
     p_ver.add_argument("-v", "--verbose", action="store_true", help="Print every check result")
     p_ver.add_argument("--json", action="store_true", help="Print machine-readable JSON")
 
+    p_init = sub.add_parser("init", help="Initialize a SQLite library database for a profile")
+    p_init.add_argument("--db", required=True)
+    p_init.add_argument("--profile", default="commons")
+    p_init.add_argument("--seed-probes", default="")
+    p_init.add_argument("--admin", default="owner")
+
+    p_key = sub.add_parser("key", help="Manage API keys")
+    key_sub = p_key.add_subparsers(dest="key_action", required=True)
+    p_kc = key_sub.add_parser("create", help="Create a Bearer API key")
+    p_kc.add_argument("--db", required=True)
+    p_kc.add_argument("--login", required=True)
+    p_kc.add_argument("--label", default="agent")
+    p_kc.add_argument("--checker", action="store_true")
+
+    p_imp = sub.add_parser("import-facts", help="Build a read-only facts.sqlite3 from project symbols")
+    p_imp.add_argument("--format", required=True, choices=["spore-names", "objdiff-report"])
+    p_imp.add_argument("--input", required=True)
+    p_imp.add_argument("--out", required=True)
+    p_imp.add_argument("--profile", default="spore")
+    p_imp.add_argument("--objdiff", default="")
+    p_imp.add_argument("--toolchain", default="")
+
+    p_srv = sub.add_parser("serve", help="Run The Open Decompilation Library HTTP + MCP server")
+    p_srv.add_argument("--db", required=True)
+    p_srv.add_argument("--facts", default="")
+    p_srv.add_argument("--profile", default="commons")
+    p_srv.add_argument("--host", default="127.0.0.1")
+    p_srv.add_argument("--port", type=int, default=8080)
+    p_srv.add_argument("--base-url", default="")
+    p_srv.add_argument("--seed-probes", default="")
+
     args = ap.parse_args(argv)
     if args.cmd == "isa":
         return _cmd_isa(args)
+    if args.cmd == "profile":
+        return _cmd_profile(args)
     if args.cmd == "toolchains":
         return _cmd_toolchains(args)
     if args.cmd == "diff":
         return _cmd_diff(args)
     if args.cmd == "probe":
         return _cmd_probe(args)
+    if args.cmd == "init":
+        return _cmd_init(args)
+    if args.cmd == "key":
+        return _cmd_key(args)
+    if args.cmd == "import-facts":
+        return _cmd_import_facts(args)
+    if args.cmd == "serve":
+        return _cmd_serve(args)
     return 2

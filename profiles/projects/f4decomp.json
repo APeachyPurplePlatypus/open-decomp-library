@@ -1,0 +1,38 @@
+{
+  "id": "f4decomp",
+  "title": "Fallout 4 (1.10.163) Shelf",
+  "subtitle": "The Open Decompilation Library — Fallout 4 PC x64 Profile",
+  "mode": "project",
+  "public_read": false,
+  "default_isa": "x64-msvc",
+  "isa_packs": ["x64-msvc"],
+  "inherits_sections": ["x64/msvc-17.00", "x64/msvc", "mw/havok", "mw/dinkumware", "mw/scaleform"],
+  "oracles": ["byte-match", "asm-contrast"],
+  "sections": [
+    {"slug": "x64/msvc", "kind": "toolchain", "title": "Win64 x64 MSVC", "arch": "x64", "compiler": "msvc", "isa_pack": "x64-msvc"},
+    {"slug": "x64/msvc-17.00", "kind": "toolchain", "title": "MSVC 2012 x64 (cl 17.00.61030)", "arch": "x64", "compiler": "msvc", "version": "17.00.61030", "isa_pack": "x64-msvc", "parent_slug": "x64/msvc"},
+    {"slug": "mw/havok", "kind": "middleware", "title": "Havok 2014.1.0 r1", "arch": "x64", "compiler": "msvc", "isa_pack": "x64-msvc"},
+    {"slug": "mw/dinkumware", "kind": "middleware", "title": "Dinkumware VC11 STL", "arch": "x64", "compiler": "msvc", "isa_pack": "x64-msvc"},
+    {"slug": "mw/scaleform", "kind": "middleware", "title": "Scaleform GFx", "arch": "x64", "compiler": "msvc", "isa_pack": "x64-msvc"},
+    {"slug": "proj/f4decomp", "kind": "project", "title": "Fallout 4 PC 1.10.163", "arch": "x64", "compiler": "msvc", "version": "17.00.61030", "isa_pack": "x64-msvc", "parent_slug": "x64/msvc-17.00"}
+  ],
+  "flag_variants": {
+    "default": "/O2 /GS- /MD /EHsc /GR",
+    "accepted": ["/O2 /GS- /MD /EHsc /GR", "/O2 /GS /MD /EHsc /GR", "/O2 /GS- /MD /EHsc /GR /fp:fast", "/Ox /GS- /MD /EHsc /GR"],
+    "auto_no_ehsc": true,
+    "disallowed": ["/O1", "/Os", "/Od", "/GL"]
+  },
+  "policy": {
+    "forbidden_note": "Never post game bytes, disassembly listings, API keys/tokens, or unapproved licensed code. Cite symbol facts with // src: PC_PDB_2019 <address>."
+  },
+  "rubric": {
+    "version": "f4decomp-Q1-Q14",
+    "summary": "Adversarial pre-submit quality rubric mirroring f4decomp Q1-Q14 standards.",
+    "checks": [
+      {"id": "Q1", "severity": "blocker", "title": "No steering devices", "rule": "Refuse dead aliases, self-assignments, dummy buffers, volatile hacks not backed by SDK/listing, or unused locals used only to nudge regalloc."},
+      {"id": "Q9", "severity": "blocker", "title": "Provenance citations", "rule": "All recovered names and SDK-transcribed declarations carry // src: citations and match the requested target address."},
+      {"id": "Q14", "severity": "warning", "title": "Declared departures", "rule": "Any non-obvious statement split, by-value stand-in, or non-escaping copy must be explicitly declared with // Q14: rationale."},
+      {"id": "W3", "severity": "blocker", "title": "Clean /W3 build & exact match", "rule": "Zero /W3 warnings and verified 0/0 MATCH under an accepted flag set."}
+    ]
+  }
+}
