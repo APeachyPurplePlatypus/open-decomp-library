@@ -1108,9 +1108,9 @@ table.pg-diff td { padding: 0.18rem 0.55rem; border-bottom: 1px solid color-mix(
 table.pg-diff td.pg-ln { width: 2.4rem; text-align: right; color: var(--ink-3); user-select: none; border-right: 1px solid var(--line); }
 table.pg-diff td.pg-code { white-space: pre-wrap; word-break: break-word; width: 47%; }
 table.pg-diff td.pg-code:nth-child(2) { border-right: 1px solid var(--line-strong); }
-tr.pg-chg td.pg-code { background: color-mix(in oklab, var(--warn) 24%, var(--page)); box-shadow: inset 3px 0 0 var(--warn); }
-tr.pg-del td.pg-code:nth-child(2) { background: color-mix(in oklab, var(--bad) 24%, var(--page)); box-shadow: inset 3px 0 0 var(--bad); }
-tr.pg-add td.pg-code:nth-child(4) { background: color-mix(in oklab, var(--good) 24%, var(--page)); box-shadow: inset 3px 0 0 var(--good); }
+tr.pg-changed td.pg-code, tr.pg-chg td.pg-code { background: color-mix(in oklab, var(--warn) 22%, var(--page)); box-shadow: inset 3px 0 0 var(--warn); }
+tr.pg-only_a td.pg-code:nth-child(2), tr.pg-del td.pg-code:nth-child(2) { background: color-mix(in oklab, var(--bad) 22%, var(--page)); box-shadow: inset 3px 0 0 var(--bad); }
+tr.pg-only_b td.pg-code:nth-child(4), tr.pg-add td.pg-code:nth-child(4) { background: color-mix(in oklab, var(--good) 22%, var(--page)); box-shadow: inset 3px 0 0 var(--good); }
 .pg-analysis { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.85rem; }
 @media (max-width: 860px) { .pg-analysis { grid-template-columns: 1fr; } }
 
