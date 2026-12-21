@@ -365,15 +365,18 @@ main { max-width: 1380px; margin: 0 auto; padding: 1.25rem 1.75rem 3rem; }
 }
 .shelf-head .shelf-sub { font-size: 0.78rem; color: var(--ink-3); }
 
-.shelf-row { margin-bottom: 1.65rem; }
+.shelf-row { margin-bottom: 1.75rem; }
 .shelf-cards {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 1.05rem;
-  padding: 0 0.85rem;
+  padding: 0.75rem 0.9rem 0;
   align-items: stretch;
   position: relative;
   z-index: 2;
+  perspective: 1100px;
+  border-radius: 8px 8px 0 0;
+  background: linear-gradient(180deg, color-mix(in oklab, var(--panel) 55%, transparent) 0%, transparent 100%);
 }
 @media (max-width: 1180px) { .shelf-cards { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 @media (max-width: 900px)  { .shelf-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
@@ -416,19 +419,21 @@ main { max-width: 1380px; margin: 0 auto; padding: 1.25rem 1.75rem 3rem; }
   background: var(--vol-bg);
   border: 1px solid var(--line);
   border-bottom-color: var(--line-strong);
-  border-radius: 8px 8px 3px 3px;
+  border-radius: 6px 8px 3px 3px;
   overflow: hidden;
   color: var(--ink);
   box-shadow: var(--vol-shadow);
-  transition: transform 170ms cubic-bezier(.22, 1, .36, 1), border-color 170ms ease, box-shadow 170ms ease;
+  transform-origin: center bottom;
+  transition: transform 210ms cubic-bezier(.22, 1, .36, 1), border-color 180ms ease, box-shadow 210ms ease;
   animation: stat-in 360ms cubic-bezier(.22, 1, .36, 1) both;
 }
-.volume:hover {
-  transform: translateY(-4px);
+.volume:hover, .volume:focus-visible {
+  transform: translateY(-9px) rotateX(4deg);
   border-color: var(--accent);
-  box-shadow: var(--vol-hover-shadow);
+  box-shadow: var(--vol-hover-shadow), 0 0 0 1px color-mix(in oklab, var(--accent) 45%, transparent);
   text-decoration: none;
 }
+.volume[data-filtered="hide"] { display: none; }
 .volume .cover {
   position: relative;
   aspect-ratio: 16 / 9;
@@ -453,7 +458,7 @@ main { max-width: 1380px; margin: 0 auto; padding: 1.25rem 1.75rem 3rem; }
 .volume .vdot.s2 { background: var(--s2); }
 .volume .vdot.s3 { background: var(--s3); }
 .volume .vdot.s7 { background: var(--s7); }
-.volume .vmeta { font-family: var(--font-mono); font-size: 0.69rem; color: var(--ink-3); }
+.volume .vmeta { font-family: var(--font-mono); font-size: 0.71rem; color: var(--ink-2); display: flex; align-items: center; gap: 0.4rem; }
 .volume .vdesc { font-size: 0.74rem; color: var(--ink-2); line-height: 1.35; }
 .volume .vfoot { margin-top: auto; padding-top: 0.35rem; display: flex; flex-direction: column; gap: 0.35rem; }
 .volume .vrow { display: flex; align-items: center; justify-content: space-between; gap: 0.4rem; font-size: 0.71rem; color: var(--ink-3); }
@@ -683,205 +688,198 @@ pre code { background: none; padding: 0; border: 0; font-size: inherit; color: i
 .prov-grid .pk { font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--ink-3); }
 .prov-grid .pv { font-size: 0.82rem; color: var(--ink); word-break: break-word; }
 
-/* ------------------------------------------------------------------ Enclave Vault-Archive 3D Library Hall */
-.hall-stage {
-  position: relative;
-  height: clamp(500px, calc(100vh - 10.6rem), 840px);
+/* ------------------------------------------------------------------ Enclave Archive Console & Physical Book-Spine Stacks */
+.console-bar {
+  position: relative; overflow: hidden;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem 1.1rem;
+  padding: 0.85rem 1.1rem; margin-bottom: 1.25rem;
+  border-radius: 8px; border: 1px solid var(--line-strong); border-top: 2px solid var(--accent);
+  background: linear-gradient(180deg, color-mix(in oklab, var(--accent) 8%, var(--panel)) 0%, var(--panel) 100%);
+  box-shadow: var(--hud-glow), var(--card-shadow);
+}
+.console-bar::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: repeating-linear-gradient(0deg, transparent 0px, transparent 2px, rgb(0 0 0 / var(--scan-alpha)) 2px, rgb(0 0 0 / var(--scan-alpha)) 4px);
+}
+.console-id {
+  display: flex; align-items: center; gap: 0.65rem; min-width: 0; position: relative; z-index: 1;
+}
+.console-id .dot-live {
+  width: 0.55rem; height: 0.55rem; border-radius: 999px; background: var(--good);
+  box-shadow: 0 0 9px var(--good); flex: none;
+}
+.console-id h1 {
+  margin: 0; font-family: var(--font-display); font-size: 1.35rem; font-weight: 600;
+  letter-spacing: -0.02em; line-height: 1.1;
+}
+.console-id .csub { font-family: var(--font-mono); font-size: 0.72rem; color: var(--ink-3); margin-top: 0.15rem; }
+.console-controls {
+  display: flex; align-items: center; gap: 0.5rem; flex: 1 1 20rem; justify-content: flex-end;
+  flex-wrap: wrap; position: relative; z-index: 1;
+}
+.console-filter {
+  flex: 1 1 14rem; max-width: 24rem;
+  height: 2.15rem; padding: 0 0.75rem; border-radius: 6px;
+  border: 1px solid var(--line-strong); background: var(--page); color: var(--ink);
+  font-family: var(--font-mono); font-size: 0.78rem;
+}
+.console-filter:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in oklab, var(--accent) 25%, transparent); }
+
+/* Recessed Mahogany Physical Book-Spine Bookcase (real-library vertical stacks) */
+.bookcase {
+  margin-bottom: 2.1rem;
   border-radius: 10px;
-  overflow: hidden;
   border: 1px solid var(--line-strong);
   border-top: 2px solid var(--accent);
-  background: radial-gradient(ellipse at 50% 35%, color-mix(in oklab, var(--accent) 12%, var(--panel)) 0%, var(--page) 78%);
-  box-shadow: var(--hud-glow), 0 18px 42px rgb(0 0 0 / 0.45);
-  margin-bottom: 1.5rem;
-  user-select: none;
+  background: var(--panel);
+  box-shadow: var(--card-shadow);
+  overflow: hidden;
 }
-.hall-canvas-host {
-  position: absolute; inset: 0; width: 100%; height: 100%; cursor: grab;
+.bookcase-head {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.65rem;
+  padding: 0.75rem 1.1rem;
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in oklab, var(--panel-2) 72%, var(--panel));
 }
-.hall-canvas-host.dragging { cursor: grabbing; }
-.hall-canvas-host.pointing { cursor: pointer; }
-.hall-canvas-host canvas { display: block; width: 100%; height: 100%; }
-
-/* Subtle Enclave/RobCo CRT scanline vignette overlay (zero pointer interference) */
-.hall-crt-scan {
-  position: absolute; inset: 0; pointer-events: none; z-index: 3;
-  background:
-    repeating-linear-gradient(
-      0deg,
-      transparent 0px,
-      transparent 2px,
-      rgb(0 0 0 / var(--scan-alpha)) 2px,
-      rgb(0 0 0 / var(--scan-alpha)) 4px
-    ),
-    radial-gradient(ellipse at center, transparent 58%, rgb(0 0 0 / 0.34) 100%);
+.bookcase-title {
+  display: flex; align-items: center; gap: 0.55rem; flex-wrap: wrap;
 }
-:root[data-theme="light"] .hall-crt-scan {
-  background: radial-gradient(ellipse at center, transparent 68%, rgb(30 22 10 / 0.12) 100%);
+.bookcase-title h2 {
+  margin: 0; font-family: var(--font-display); font-size: 1.06rem; font-weight: 600; letter-spacing: -0.015em;
 }
-
-/* Corner terminal brackets */
-.hall-stage::before, .hall-stage::after {
-  content: ""; position: absolute; width: 18px; height: 18px; pointer-events: none; z-index: 6;
-  border-color: var(--accent); border-style: solid; opacity: 0.72;
+.bookcase-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem; }
+.bookcase-filters button {
+  border: 1px solid var(--line); background: var(--panel); color: var(--ink-2);
+  border-radius: 5px; padding: 0.24rem 0.58rem; font-family: var(--font-mono); font-size: 0.71rem;
+  cursor: pointer; transition: border-color 140ms, background-color 140ms, color 140ms;
 }
-.hall-stage::before { top: 8px; left: 8px; border-width: 2px 0 0 2px; }
-.hall-stage::after { bottom: 8px; right: 8px; border-width: 0 2px 2px 0; }
-
-/* Top floating Enclave telemetry bar */
-.hall-hud-top {
-  position: absolute; top: 0.85rem; left: 1rem; right: 1rem; z-index: 5;
-  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.55rem;
-  pointer-events: none;
-}
-.hall-hud-pill {
-  pointer-events: auto;
-  display: inline-flex; align-items: center; gap: 0.55rem;
-  padding: 0.38rem 0.75rem; border-radius: 6px;
-  background: var(--hud-bg); backdrop-filter: blur(8px);
-  border: 1px solid var(--line-strong);
-  font-family: var(--font-mono); font-size: 0.73rem; color: var(--ink-2);
-  box-shadow: var(--hud-glow);
-}
-.hall-hud-pill .dot-live {
-  width: 0.5rem; height: 0.5rem; border-radius: 999px; background: var(--good);
-  box-shadow: 0 0 8px var(--good); flex: none;
-}
-.hall-hud-pill strong { color: var(--accent-ink); font-weight: 600; letter-spacing: 0.03em; }
-.hall-hud-actions { pointer-events: auto; display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap; }
-.hall-btn {
-  display: inline-flex; align-items: center; gap: 0.35rem;
-  height: 1.95rem; padding: 0 0.7rem; border-radius: 5px;
-  border: 1px solid var(--line-strong); background: var(--hud-bg); backdrop-filter: blur(8px);
-  color: var(--ink); font-family: var(--font-mono); font-size: 0.72rem; cursor: pointer;
-  transition: border-color 140ms, background-color 140ms, color 140ms;
-}
-.hall-btn:hover { border-color: var(--accent); color: var(--accent-ink); text-decoration: none; }
-.hall-btn.active { background: var(--accent-wash); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
-
-/* Hover Targeting Reticle Readout (bottom-left above dock) */
-.hall-reticle {
-  position: absolute; left: 1rem; bottom: 4.35rem; z-index: 5;
-  max-width: min(26rem, calc(100% - 2rem));
-  padding: 0.65rem 0.85rem; border-radius: 6px;
-  background: var(--hud-bg); backdrop-filter: blur(10px);
-  border: 1px solid var(--accent);
-  border-left: 3px solid var(--accent);
-  box-shadow: var(--hud-glow), 0 8px 24px rgb(0 0 0 / 0.45);
-  pointer-events: none;
-  opacity: 0; transform: translateY(6px);
-  transition: opacity 150ms ease, transform 150ms ease;
-}
-.hall-reticle[data-visible="true"] { opacity: 1; transform: none; }
-.hall-reticle .hr-top {
-  display: flex; align-items: center; justify-content: space-between; gap: 0.5rem;
-  font-family: var(--font-mono); font-size: 0.71rem; color: var(--accent-ink); margin-bottom: 0.25rem;
-}
-.hall-reticle .hr-title { font-family: var(--font-display); font-size: 0.92rem; font-weight: 600; color: var(--ink); line-height: 1.25; }
-.hall-reticle .hr-fix { margin-top: 0.25rem; font-size: 0.75rem; color: var(--ink-2); line-height: 1.35; }
-.hall-reticle .hr-cta { margin-top: 0.35rem; font-family: var(--font-mono); font-size: 0.68rem; color: var(--ink-3); text-transform: uppercase; letter-spacing: 0.05em; }
-
-/* Bottom Bay Teleport Terminal Dock */
-.hall-dock {
-  position: absolute; left: 1rem; right: 1rem; bottom: 0.85rem; z-index: 5;
-  display: flex; align-items: center; justify-content: space-between; gap: 0.55rem; flex-wrap: wrap;
-  pointer-events: none;
-}
-.hall-bays {
-  pointer-events: auto;
-  display: flex; align-items: center; gap: 0.3rem; flex-wrap: wrap;
-  padding: 0.28rem; border-radius: 7px;
-  background: var(--hud-bg); backdrop-filter: blur(8px);
-  border: 1px solid var(--line-strong);
-}
-.hall-bays button {
-  border: 1px solid transparent; background: transparent; color: var(--ink-2);
-  border-radius: 5px; padding: 0.28rem 0.58rem;
-  font-family: var(--font-mono); font-size: 0.71rem; cursor: pointer;
-  transition: background-color 140ms, border-color 140ms, color 140ms;
-}
-.hall-bays button:hover { color: var(--ink); background: color-mix(in oklab, var(--panel-3) 70%, transparent); }
-.hall-bays button[aria-pressed="true"] {
+.bookcase-filters button:hover { border-color: var(--line-strong); color: var(--ink); }
+.bookcase-filters button[aria-pressed="true"] {
   background: var(--accent-wash); border-color: var(--accent); color: var(--accent-ink); font-weight: 600;
 }
-.hall-hint {
-  pointer-events: auto;
-  padding: 0.32rem 0.65rem; border-radius: 6px;
-  background: var(--hud-bg); backdrop-filter: blur(8px);
-  border: 1px solid var(--line);
-  font-family: var(--font-mono); font-size: 0.69rem; color: var(--ink-3);
+
+.bookcase-bay {
+  position: relative;
+  padding: 1.35rem 1.1rem 0;
+  background:
+    radial-gradient(ellipse at 50% 0%, color-mix(in oklab, var(--accent) 11%, transparent) 0%, transparent 72%),
+    linear-gradient(180deg, rgb(0 0 0 / 0.42) 0%, rgb(0 0 0 / 0.16) 55%, rgb(0 0 0 / 0.32) 100%);
+  box-shadow: inset 0 12px 28px rgb(0 0 0 / 0.42), inset 14px 0 22px rgb(0 0 0 / 0.28), inset -14px 0 22px rgb(0 0 0 / 0.28);
 }
-.hall-hint kbd {
-  padding: 0 4px; border-radius: 3px; border: 1px solid var(--line-strong);
-  background: var(--panel-2); color: var(--ink-2); font-size: 0.66rem;
+:root[data-theme="light"] .bookcase-bay {
+  background:
+    radial-gradient(ellipse at 50% 0%, rgb(226 194 149 / 0.38) 0%, transparent 72%),
+    linear-gradient(180deg, rgb(60 40 15 / 0.14) 0%, rgb(60 40 15 / 0.05) 60%, rgb(60 40 15 / 0.12) 100%);
+  box-shadow: inset 0 8px 18px rgb(50 32 10 / 0.14);
+}
+.spine-rail {
+  display: flex; align-items: flex-end; gap: 4px;
+  overflow-x: auto; overflow-y: visible;
+  padding: 1.15rem 0.35rem 0;
+  min-height: 222px;
+  scroll-behavior: smooth;
+  scrollbar-width: thin;
 }
 
-/* Right Slide-Out Enclave Terminal Book Reader Drawer */
-.hall-drawer {
-  position: absolute; top: 3.4rem; right: 0.9rem; bottom: 4.1rem; z-index: 7;
-  width: min(26.5rem, calc(100% - 1.8rem));
-  display: flex; flex-direction: column;
-  border-radius: 8px;
-  background: var(--hud-bg); backdrop-filter: blur(14px);
-  border: 1px solid var(--accent);
-  border-top: 3px solid var(--accent);
-  box-shadow: -8px 14px 36px rgb(0 0 0 / 0.58), var(--hud-glow);
-  transform: translateX(calc(100% + 1.5rem));
-  opacity: 0; pointer-events: none;
-  transition: transform 240ms cubic-bezier(.22, 1, .36, 1), opacity 200ms ease;
+/* Individual physical hardcover book spine standing upright on the shelf */
+.spine {
+  position: relative; flex: 0 0 auto;
+  width: 34px; height: 186px;
+  border: 0; padding: 0; margin: 0;
+  border-radius: 3px 3px 1px 1px;
+  display: flex; flex-direction: column; align-items: center; justify-content: space-between;
+  padding: 10px 3px 8px;
+  color: #f6ecd9; cursor: pointer;
+  background:
+    linear-gradient(90deg, rgb(0 0 0 / 0.44) 0%, rgb(255 255 255 / 0.11) 18%, rgb(255 255 255 / 0.02) 52%, rgb(0 0 0 / 0.12) 84%, rgb(0 0 0 / 0.48) 100%),
+    var(--sp-bg, #203b4f);
+  box-shadow:
+    inset 0 2px 0 rgb(255 235 190 / 0.22),
+    inset 0 -3px 0 rgb(0 0 0 / 0.45),
+    2px 0 6px rgb(0 0 0 / 0.38);
+  transition: transform 200ms cubic-bezier(.22, 1, .36, 1), box-shadow 200ms ease, filter 180ms ease;
 }
-.hall-drawer[data-open="true"] { transform: none; opacity: 1; pointer-events: auto; }
-.hall-drawer-head {
-  display: flex; align-items: flex-start; justify-content: space-between; gap: 0.6rem;
-  padding: 0.85rem 1rem 0.65rem; border-bottom: 1px solid var(--line);
+.spine::before, .spine::after {
+  content: ""; position: absolute; left: 3px; right: 3px; height: 2px;
+  background: linear-gradient(90deg, transparent, rgb(228 182 98 / 0.72), transparent);
+  pointer-events: none;
 }
-.hall-drawer-eyebrow {
-  font-family: var(--font-mono); font-size: 0.7rem; text-transform: uppercase;
-  letter-spacing: 0.06em; color: var(--accent-ink); margin-bottom: 0.2rem;
-}
-.hall-drawer-head h3 {
-  margin: 0; font-family: var(--font-display); font-size: 1.05rem; font-weight: 600;
-  line-height: 1.25; color: var(--ink);
-}
-.hall-drawer-body {
-  flex: 1; overflow-y: auto; padding: 0.85rem 1rem; display: grid; gap: 0.7rem; align-content: start;
-  font-size: 0.82rem; color: var(--ink-2);
-}
-.hall-drawer-body pre {
-  margin: 0; max-height: 12.5rem; overflow: auto; font-size: 0.72rem; line-height: 1.45;
-  padding: 0.65rem 0.75rem; border-radius: 6px; border: 1px solid var(--line-strong);
-  background: color-mix(in oklab, var(--page) 88%, var(--panel));
-}
-.hall-drawer-foot {
-  display: flex; align-items: center; justify-content: space-between; gap: 0.5rem;
-  padding: 0.7rem 1rem; border-top: 1px solid var(--line);
-}
-.hall-drawer-pills { display: flex; flex-wrap: wrap; gap: 0.3rem; }
+.spine::before { top: 22px; }
+.spine::after { bottom: 32px; }
 
-/* Loading & Graceful Fallback inside 3D stage */
-.hall-status {
-  position: absolute; inset: 0; z-index: 4;
-  display: grid; place-items: center; text-align: center; padding: 1.5rem;
-  pointer-events: none; transition: opacity 260ms ease;
+.spine:hover, .spine:focus-visible {
+  transform: translateY(-15px) scale(1.03);
+  z-index: 4;
+  box-shadow: 0 12px 22px rgb(0 0 0 / 0.55), 0 0 0 1.5px var(--accent);
+  filter: brightness(1.12);
+  outline: none;
 }
-.hall-status[data-hidden="true"] { opacity: 0; }
-.hall-status-box {
-  pointer-events: auto;
-  padding: 0.9rem 1.3rem; border-radius: 8px;
-  background: var(--hud-bg); border: 1px solid var(--line-strong);
-  font-family: var(--font-mono); font-size: 0.78rem; color: var(--ink-2);
+.spine[aria-selected="true"] {
+  transform: translateY(-20px) scale(1.05);
+  z-index: 5;
+  box-shadow: 0 14px 26px rgb(0 0 0 / 0.62), 0 0 0 2px var(--accent), var(--hud-glow);
+  filter: brightness(1.18);
 }
-.hall-below-head {
-  display: flex; align-items: baseline; justify-content: space-between; gap: 0.75rem;
-  flex-wrap: wrap; margin: 0.5rem 0 1.2rem; padding-top: 0.8rem; border-top: 1px solid var(--line);
+.spine[data-hidden="true"] { display: none; }
+
+/* Authentic archival cloth/leather spine hues & natural height/width variety */
+.spine.c0 { --sp-bg: #6b2227; }
+.spine.c1 { --sp-bg: #1e3b52; }
+.spine.c2 { --sp-bg: #224734; }
+.spine.c3 { --sp-bg: #5c3a1e; }
+.spine.c4 { --sp-bg: #462b4d; }
+.spine.c5 { --sp-bg: #684c1d; }
+.spine.c6 { --sp-bg: #233f42; }
+.spine.c7 { --sp-bg: #522921; }
+
+.spine.h1 { height: 174px; width: 32px; }
+.spine.h2 { height: 186px; width: 35px; }
+.spine.h3 { height: 196px; width: 38px; }
+.spine.h4 { height: 180px; width: 34px; }
+
+.spine-pip {
+  width: 7px; height: 7px; border-radius: 999px; flex: none;
+  background: rgb(255 255 255 / 0.25);
 }
-@media (max-width: 720px) {
-  .hall-stage { height: 460px; }
-  .hall-hint { display: none; }
+.spine-pip.ok { background: var(--good); box-shadow: 0 0 6px var(--good); }
+.spine-lbl {
+  writing-mode: vertical-rl; transform: rotate(180deg);
+  font-family: var(--font-sans); font-size: 0.67rem; font-weight: 600;
+  letter-spacing: 0.01em; color: #f6ebd4;
+  max-height: 102px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  pointer-events: none;
 }
+.spine-id {
+  font-family: var(--font-mono); font-size: 0.59rem; font-weight: 700;
+  padding: 1px 3px; border-radius: 2px;
+  background: rgb(9 12 16 / 0.72); color: #ffd992;
+  border: 1px solid rgb(228 182 98 / 0.45);
+  letter-spacing: -0.03em;
+}
+
+/* Integrated Enclave CRT Reading Desk directly beneath the bookcase shelf plank */
+.reading-desk {
+  position: relative;
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0.75rem 1.25rem;
+  padding: 0.9rem 1.15rem;
+  background: color-mix(in oklab, var(--page) 60%, var(--panel));
+  border-top: 1px solid var(--line);
+}
+@media (max-width: 720px) { .reading-desk { grid-template-columns: 1fr; } }
+.rd-eyebrow {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem;
+  font-family: var(--font-mono); font-size: 0.72rem; color: var(--accent-ink); margin-bottom: 0.25rem;
+}
+.rd-title {
+  margin: 0; font-family: var(--font-display); font-size: 1.04rem; font-weight: 600;
+  color: var(--ink); line-height: 1.25;
+}
+.rd-fix { margin: 0.28rem 0 0; font-size: 0.8rem; color: var(--ink-2); line-height: 1.4; }
+.rd-actions { display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap; }
 
 @media (prefers-reduced-motion: reduce) {
-  .hall-crt-scan { display: none; }
+  .console-bar::after { display: none; }
+  .volume:hover, .spine:hover, .spine[aria-selected="true"] { transform: none !important; }
   *, *::before, *::after { transition-duration: 1ms !important; }
   .statcard, .volume, svg.hbar .fill, svg.hbar .stripes, svg.hbar .closedfill { animation: none !important; }
 }

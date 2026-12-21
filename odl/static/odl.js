@@ -231,4 +231,171 @@
       openPalette();
     }
   });
+
+  // ------------------------------------------------------------------ Interactive Book-Spine Stacks & CRT Reading Desk
+  var bookcase = doc.getElementById("odl-bookcase");
+  if (bookcase) {
+    var spines = Array.prototype.slice.call(bookcase.querySelectorAll(".spine"));
+    var rdEye = doc.getElementById("odl-rd-eyebrow");
+    var rdTitle = doc.getElementById("odl-rd-title");
+    var rdFix = doc.getElementById("odl-rd-fix");
+    var rdOpen = doc.getElementById("odl-rd-open");
+    var rdPrev = doc.getElementById("odl-rd-prev");
+    var rdNext = doc.getElementById("odl-rd-next");
+    var countBadge = doc.getElementById("odl-stack-count");
+    var activeSpine = null;
+    var activeFilter = "all";
+
+    function visibleSpines() {
+      return spines.filter(function (s) { return s.getAttribute("data-hidden") !== "true"; });
+    }
+
+    function selectSpine(btn, scrollIt) {
+      if (!btn) return;
+      if (activeSpine && activeSpine !== btn) activeSpine.setAttribute("aria-selected", "false");
+      activeSpine = btn;
+      btn.setAttribute("aria-selected", "true");
+      if (scrollIt && btn.scrollIntoView) {
+        btn.scrollIntoView({ behavior: reduced ? "auto" : "smooth", inline: "nearest", block: "nearest" });
+      }
+      var cid = btn.getAttribute("data-id") || "";
+      var isa = btn.getAttribute("data-isa") || "";
+      var ver = btn.getAttribute("data-verified") === "1";
+      var kit = btn.getAttribute("data-kit") || "";
+      var secs = (btn.getAttribute("data-sections") || "").split(",").filter(Boolean);
+      if (rdEye) {
+        rdEye.textContent = "";
+        var idSpan = doc.createElement("strong");
+        idSpan.textContent = cid;
+        rdEye.appendChild(idSpan);
+        if (isa) {
+          var isaPill = doc.createElement("span");
+          isaPill.className = "pill";
+          isaPill.textContent = isa;
+          rdEye.appendChild(isaPill);
+        }
+        if (ver) {
+          var vPill = doc.createElement("span");
+          vPill.className = "pill ok";
+          vPill.textContent = kit ? ("Verified · " + kit) : "Compiler-verified";
+          rdEye.appendChild(vPill);
+        }
+        secs.slice(0, 3).forEach(function (sc) {
+          var sp = doc.createElement("span");
+          sp.className = "pill sec";
+          sp.textContent = sc;
+          rdEye.appendChild(sp);
+        });
+      }
+      if (rdTitle) rdTitle.textContent = btn.getAttribute("data-title") || cid;
+      if (rdFix) rdFix.textContent = btn.getAttribute("data-fix") || "Click Open Claim to view the full clean-room A/B compiler probe and verification history.";
+      if (rdOpen) rdOpen.setAttribute("href", btn.getAttribute("data-href") || "/catalog");
+    }
+
+    function stepSpine(delta) {
+      var vis = visibleSpines();
+      if (!vis.length) return;
+      var idx = vis.indexOf(activeSpine);
+      var nextIdx = idx < 0 ? 0 : (idx + delta + vis.length) % vis.length;
+      selectSpine(vis[nextIdx], true);
+    }
+
+    function applyStackFilter(flt, textNeedle) {
+      activeFilter = flt || activeFilter;
+      var q = (textNeedle || "").trim().toLowerCase();
+      var shown = 0;
+      spines.forEach(function (sp) {
+        var isa = sp.getAttribute("data-isa") || "";
+        var ver = sp.getAttribute("data-verified") === "1";
+        var hay = (sp.getAttribute("data-search") || "").toLowerCase();
+        var ok = true;
+        if (activeFilter === "x64") ok = (isa === "x64-msvc");
+        else if (activeFilter === "x86") ok = (isa === "x86-msvc");
+        else if (activeFilter === "console") ok = (isa !== "x64-msvc" && isa !== "x86-msvc");
+        else if (activeFilter === "verified") ok = ver;
+        if (ok && q && hay.indexOf(q) === -1) ok = false;
+        sp.setAttribute("data-hidden", ok ? "false" : "true");
+        if (ok) shown++;
+      });
+      if (countBadge) countBadge.textContent = shown + " shown";
+      var vis = visibleSpines();
+      if (vis.length && (!activeSpine || activeSpine.getAttribute("data-hidden") === "true")) {
+        selectSpine(vis[0], false);
+      }
+    }
+
+    spines.forEach(function (sp) {
+      sp.addEventListener("mouseenter", function () { selectSpine(sp, false); });
+      sp.addEventListener("focus", function () { selectSpine(sp, false); });
+      sp.addEventListener("click", function () { selectSpine(sp, true); });
+      sp.addEventListener("dblclick", function () {
+        var href = sp.getAttribute("data-href");
+        if (href) window.location.href = href;
+      });
+      sp.addEventListener("keydown", function (e) {
+        if (e.key === "ArrowRight") { e.preventDefault(); stepSpine(1); if (activeSpine) activeSpine.focus(); }
+        else if (e.key === "ArrowLeft") { e.preventDefault(); stepSpine(-1); if (activeSpine) activeSpine.focus(); }
+        else if (e.key === "Enter") {
+          var href = sp.getAttribute("data-href");
+          if (href) window.location.href = href;
+        }
+      });
+    });
+
+    bookcase.querySelectorAll("[data-stack-filter]").forEach(function (fb) {
+      fb.addEventListener("click", function () {
+        var flt = fb.getAttribute("data-stack-filter");
+        bookcase.querySelectorAll("[data-stack-filter]").forEach(function (x) {
+          x.setAttribute("aria-pressed", String(x === fb));
+        });
+        var sIn = doc.getElementById("odl-shelf-filter");
+        applyStackFilter(flt, sIn ? sIn.value : "");
+      });
+    });
+
+    if (rdPrev) rdPrev.addEventListener("click", function () { stepSpine(-1); });
+    if (rdNext) rdNext.addEventListener("click", function () { stepSpine(1); });
+
+    if (spines.length) selectSpine(spines[0], false);
+  }
+
+  // ------------------------------------------------------------------ Live Enclave Console Shelf Quick-Filter
+  var shelfFilter = doc.getElementById("odl-shelf-filter");
+  if (shelfFilter) {
+    var volCards = Array.prototype.slice.call(doc.querySelectorAll(".volume[data-filter]"));
+    shelfFilter.addEventListener("input", function () {
+      var q = shelfFilter.value.trim().toLowerCase();
+      volCards.forEach(function (vc) {
+        var hay = (vc.getAttribute("data-filter") || "").toLowerCase();
+        vc.setAttribute("data-filtered", (!q || hay.indexOf(q) !== -1) ? "show" : "hide");
+      });
+      var bc = doc.getElementById("odl-bookcase");
+      if (bc) {
+        var curF = bc.querySelector('[data-stack-filter][aria-pressed="true"]');
+        var flt = curF ? curF.getAttribute("data-stack-filter") : "all";
+        var sps = Array.prototype.slice.call(bc.querySelectorAll(".spine"));
+        var shown = 0;
+        sps.forEach(function (sp) {
+          var isa = sp.getAttribute("data-isa") || "";
+          var ver = sp.getAttribute("data-verified") === "1";
+          var hay = (sp.getAttribute("data-search") || "").toLowerCase();
+          var ok = true;
+          if (flt === "x64") ok = (isa === "x64-msvc");
+          else if (flt === "x86") ok = (isa === "x86-msvc");
+          else if (flt === "console") ok = (isa !== "x64-msvc" && isa !== "x86-msvc");
+          else if (flt === "verified") ok = ver;
+          if (ok && q && hay.indexOf(q) === -1) ok = false;
+          sp.setAttribute("data-hidden", ok ? "false" : "true");
+          if (ok) shown++;
+        });
+        var cb = doc.getElementById("odl-stack-count");
+        if (cb) cb.textContent = shown + " shown";
+      }
+    });
+    shelfFilter.addEventListener("keydown", function (e) {
+      if (e.key === "Enter" && shelfFilter.value.trim()) {
+        window.location.href = "/search?q=" + encodeURIComponent(shelfFilter.value.trim());
+      }
+    });
+  }
 })();

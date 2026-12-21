@@ -74,51 +74,74 @@ def split_bar(open_n: int, matched_n: int, *, label: str = "", small: bool = Fal
     )
 
 
-# Palette themes for crisp procedural geometric cover art (zero copyrighted assets!)
+# Palette themes for crisp procedural archival hardcover art (zero copyrighted assets!)
 _COVER_THEMES = {
-    "f4decomp":  ("#10233d", "#1d406b", "#f0a92a", "#4b8df0", "X64 · MSVC 2012", "FALLOUT 4"),
-    "fnvdecomp": ("#2b1a0c", "#543214", "#f0a92a", "#ff7a1a", "X86 · MSVC 2008 SP1", "NEW VEGAS"),
-    "f3decomp":  ("#0d261a", "#194530", "#34c759", "#199e70", "X86 · MSVC 2005 SP1", "FALLOUT 3"),
-    "oblivion":  ("#2d1218", "#57212b", "#e66767", "#f0a92a", "X86 · MSVC 2003", "OBLIVION"),
-    "spore":     ("#0e2b2b", "#144943", "#34c759", "#9085e9", "X86 · VS2008 + VS2003", "SPORE"),
-    "commons":   ("#161b2a", "#222c4a", "#4b8df0", "#ff7a1a", "MULTI-ISA · CLEAN ROOM", "COMMONS"),
-    "x64":       ("#111d30", "#1a3052", "#4b8df0", "#93bdf7", "WIN64 ABI", "X64"),
-    "x86":       ("#2b1911", "#4a2a17", "#ff7a1a", "#f0a92a", "WIN32 ABI", "X86"),
-    "ppc":       ("#1f1633", "#332259", "#9085e9", "#d55181", "GEKKO / BROADWAY", "PPC"),
-    "mips":      ("#0e261f", "#174236", "#199e70", "#34c759", "R4300 / R5900", "MIPS"),
-    "mw":        ("#261d12", "#3f2f19", "#c98500", "#e66767", "SHARED MIDDLEWARE", "SDK"),
+    "f4decomp":  ("#0f2238", "#1d3d63", "#eea638", "#4ab3f4", "X64 · MSVC 2012", "FALLOUT 4"),
+    "fnvdecomp": ("#2b1a0c", "#543214", "#eea638", "#e57a3c", "X86 · MSVC 2008 SP1", "NEW VEGAS"),
+    "f3decomp":  ("#0d2519", "#18422d", "#3ed57a", "#2bbf87", "X86 · MSVC 2005 SP1", "FALLOUT 3"),
+    "oblivion":  ("#2e1217", "#59202a", "#eb6a6a", "#eea638", "X86 · MSVC 2003", "OBLIVION"),
+    "spore":     ("#15213d", "#263663", "#4ab3f4", "#3ed57a", "X86 · VC2003 + VS2008", "SPORE"),
+    "commons":   ("#131b26", "#1f2c3d", "#eea638", "#4ab3f4", "MULTI-ISA · CLEAN ROOM", "COMMONS"),
+    "x64":       ("#0f1c2e", "#1a304d", "#4ab3f4", "#eea638", "WIN64 ABI", "X64"),
+    "x86":       ("#29170f", "#472716", "#e57a3c", "#eea638", "WIN32 ABI", "X86"),
+    "ppc":       ("#1d1530", "#322254", "#968cf0", "#dc6394", "GEKKO / BROADWAY", "PPC"),
+    "mips":      ("#0d241d", "#163d31", "#2bbf87", "#3ed57a", "R4300 / R5900", "MIPS"),
+    "mw":        ("#241b10", "#3d2c17", "#eea638", "#e57a3c", "SHARED ENGINE SDK", "SDK"),
 }
 
 
-def cover_svg(theme_key: str, eyebrow: str, headline: str, corner_tag: str = "", *, compact: bool = False) -> str:
-    """Procedural geometric SVG cover banner for GOG-style shelf tiles."""
+def cover_svg(
+    theme_key: str,
+    eyebrow: str,
+    headline: str,
+    corner_tag: str = "",
+    *,
+    version_tag: str = "",
+    compact: bool = False,
+) -> str:
+    """Archival spine-creased hardcover SVG jacket (title shown ONCE cleanly; zero inline styles)."""
     c1, c2, acc1, acc2, def_eye, def_head = _COVER_THEMES.get(theme_key, _COVER_THEMES["commons"])
-    eye = esc((eyebrow or def_eye).upper()[:28])
-    head = esc((headline or def_head)[:22])
+    eye = esc((eyebrow or def_eye).upper()[:30])
+    head = esc((headline or def_head)[:24])
     tag = esc(corner_tag.upper()[:12]) if corner_tag else ""
-    gid = esc(f"g-{theme_key}-{abs(hash(headline)) % 9999}")
-    h = 138 if compact else 180
+    vtag = esc(version_tag[:14]) if version_tag else ""
+    gid = esc(f"g-{theme_key}-{abs(hash(headline + eyebrow)) % 9999}")
+    h = 134 if compact else 176
     tag_svg = (
-        f'<rect x="16" y="14" width="{max(44, len(tag) * 7 + 16)}" height="20" rx="4" fill="rgba(9,9,11,0.68)" stroke="rgba(255,255,255,0.18)"/>'
-        f'<text x="24" y="28" fill="#f4f4f5" font-family="Ioskeley Mono, monospace" font-size="10" font-weight="600">{tag}</text>'
+        f'<rect x="28" y="14" width="{max(44, len(tag) * 6.8 + 16):.0f}" height="20" rx="3" '
+        f'fill="rgba(9,12,16,0.72)" stroke="{acc1}" stroke-opacity="0.45"/>'
+        f'<text x="36" y="27.5" fill="#f1f4f8" font-family="Ioskeley Mono, monospace" font-size="9.5" font-weight="600">{tag}</text>'
     ) if tag else ""
+    ver_w = max(44, len(vtag) * 6.6 + 14) if vtag else 0
+    ver_svg = (
+        f'<rect x="{306 - ver_w:.0f}" y="14" width="{ver_w:.0f}" height="20" rx="3" '
+        f'fill="rgba(9,12,16,0.58)" stroke="rgba(255,255,255,0.2)"/>'
+        f'<text x="{306 - ver_w / 2:.0f}" y="27.5" text-anchor="middle" fill="{acc1}" '
+        f'font-family="Ioskeley Mono, monospace" font-size="9.5" font-weight="600">{vtag}</text>'
+    ) if vtag else ""
+    fsz = 20 if len(headline or def_head) > 16 else 23
     return (
         f'<svg viewBox="0 0 320 {h}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="{head}">'
         f'<defs><linearGradient id="{gid}" x1="0" y1="0" x2="1" y2="1">'
         f'<stop offset="0%" stop-color="{c1}"/><stop offset="100%" stop-color="{c2}"/></linearGradient></defs>'
         f'<rect width="320" height="{h}" fill="url(#{gid})"/>'
-        # Subtle architectural blueprint grid lines
-        f'<g stroke="rgba(255,255,255,0.06)" stroke-width="1">'
-        f'<line x1="0" y1="45" x2="320" y2="45"/><line x1="0" y1="90" x2="320" y2="90"/>'
-        f'<line x1="80" y1="0" x2="80" y2="{h}"/><line x1="160" y1="0" x2="160" y2="{h}"/><line x1="240" y1="0" x2="240" y2="{h}"/>'
+        # Hardcover left book-spine binding crease + embossed gold bands
+        f'<rect x="0" y="0" width="16" height="{h}" fill="rgba(0,0,0,0.36)"/>'
+        f'<line x1="16.5" y1="0" x2="16.5" y2="{h}" stroke="rgba(255,255,255,0.16)" stroke-width="1"/>'
+        f'<line x1="18" y1="0" x2="18" y2="{h}" stroke="rgba(0,0,0,0.42)" stroke-width="1.5"/>'
+        f'<rect x="2" y="18" width="12" height="2" fill="{acc1}" fill-opacity="0.6"/>'
+        f'<rect x="2" y="{h - 22}" width="12" height="2" fill="{acc1}" fill-opacity="0.6"/>'
+        # Subtle Enclave schematic grid + corner reticle
+        f'<g stroke="rgba(255,255,255,0.05)" stroke-width="1">'
+        f'<line x1="18" y1="46" x2="320" y2="46"/><line x1="18" y1="92" x2="320" y2="92"/>'
+        f'<line x1="94" y1="0" x2="94" y2="{h}"/><line x1="170" y1="0" x2="170" y2="{h}"/><line x1="246" y1="0" x2="246" y2="{h}"/>'
         '</g>'
-        # Crisp geometric accent shapes
-        f'<circle cx="272" cy="{h - 24}" r="54" fill="{acc1}" fill-opacity="0.16"/>'
-        f'<circle cx="292" cy="{h - 42}" r="28" fill="{acc2}" fill-opacity="0.20"/>'
-        f'<rect x="0" y="{h - 4}" width="320" height="4" fill="{acc1}" fill-opacity="0.75"/>'
-        f'{tag_svg}'
-        f'<text x="16" y="{h - 46}" fill="{acc1}" font-family="Ioskeley Mono, monospace" font-size="10.5" font-weight="600" letter-spacing="0.06em">{eye}</text>'
-        f'<text x="16" y="{h - 20}" fill="#f4f4f5" font-family="Katagami Sans, sans-serif" font-size="22" font-weight="700" letter-spacing="-0.02em">{head}</text>'
+        f'<circle cx="278" cy="{h - 28}" r="50" fill="{acc1}" fill-opacity="0.14"/>'
+        f'<circle cx="296" cy="{h - 46}" r="24" fill="{acc2}" fill-opacity="0.18"/>'
+        f'<rect x="18" y="{h - 4}" width="302" height="4" fill="{acc1}" fill-opacity="0.8"/>'
+        f'{tag_svg}{ver_svg}'
+        f'<text x="28" y="{h - 45}" fill="{acc1}" font-family="Ioskeley Mono, monospace" font-size="10" font-weight="600" letter-spacing="0.06em">{eye}</text>'
+        f'<text x="28" y="{h - 19}" fill="#f4f6f9" font-family="Katagami Sans, sans-serif" font-size="{fsz}" font-weight="700" letter-spacing="-0.02em">{head}</text>'
         '</svg>'
     )
 
