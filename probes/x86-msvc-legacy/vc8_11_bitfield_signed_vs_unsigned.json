@@ -1,0 +1,38 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "vc8-bitfield-signed-vs-unsigned",
+  "title": "On MSVC 2005 SP1 (Fallout 3 / NWN2), signed bitfields extract via shl+sar while unsigned bitfields use shr+and",
+  "sections": [
+    "x86/msvc-2005",
+    "x86/msvc",
+    "mw/aurora"
+  ],
+  "isa": "x86-msvc",
+  "symptoms": [
+    "extent"
+  ],
+  "patterns": [
+    "width-extend"
+  ],
+  "fix": "Declare bitfields unsigned vs signed to match shr+and vs shl+sar on MSVC 2005 SP1.",
+  "notes": "Clean-room MSVC 2005 SP1 bitfield extraction contrast.",
+  "probe": {
+    "toolchain": "x86/msvc-2005",
+    "flags": "/O2 /GS- /Oy",
+    "symbol": "bf_vc8",
+    "source_a": "struct S { int pad : 3; int val : 5; };\nint bf_vc8(const S* s) {\n    return s->val;\n}\n",
+    "source_b": "struct S { unsigned pad : 3; unsigned val : 5; };\nint bf_vc8(const S* s) {\n    return (int)s->val;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "\\bsar\\b"
+      ],
+      "b_contains": [
+        "\\bshr\\b"
+      ],
+      "summary": "Signed bitfield emits sar; unsigned emits shr+and on MSVC 2005."
+    }
+  }
+}

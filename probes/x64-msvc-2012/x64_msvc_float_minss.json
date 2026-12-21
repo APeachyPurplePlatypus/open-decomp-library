@@ -1,0 +1,41 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x64-msvc-float-cmp-operand-flip-fp-fast",
+  "title": "On MSVC 2012 x64, /fp:fast flips float compare comiss xmm1,xmm0 + ja into comiss xmm0,xmm1 + jb by assuming no NaNs",
+  "sections": [
+    "x64/msvc-17.00",
+    "x64/msvc",
+    "mw/havok"
+  ],
+  "isa": "x64-msvc",
+  "symptoms": [
+    "branch-layout",
+    "flags"
+  ],
+  "patterns": [
+    "compare-form"
+  ],
+  "fix": "Check /fp:fast vs /fp:precise when x64 MSVC 2012 emits comiss xmm0,xmm1 + jb vs comiss xmm1,xmm0 + ja on float comparisons.",
+  "notes": "Clean-room MSVC 2012 x64 NaN-aware comiss operand ordering contrast between /fp:fast and /fp:precise.",
+  "probe": {
+    "toolchain": "x64/msvc-17.00",
+    "flags": "/O2 /GS- /fp:fast",
+    "flags_b": "/O2 /GS- /fp:precise",
+    "symbol": "fmin_x64",
+    "source_a": "float fmin_x64(float a, float b) {\n    return (a < b) ? a : b;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "comiss\\s+xmm0,\\s*xmm1",
+        "\\bjb\\b"
+      ],
+      "b_contains": [
+        "comiss\\s+xmm1,\\s*xmm0",
+        "\\bja\\b"
+      ],
+      "summary": "/fp:fast emits comiss xmm0, xmm1 + jb; /fp:precise flips operands to comiss xmm1, xmm0 + ja for NaN semantics."
+    }
+  }
+}

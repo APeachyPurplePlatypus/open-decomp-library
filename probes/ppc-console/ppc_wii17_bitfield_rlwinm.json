@@ -1,0 +1,34 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "ppc-wii17-bitfield-signed-vs-unsigned",
+  "title": "On CodeWarrior Wii 1.7, signed bitfields extract via slwi+srawi while unsigned bitfields extract via a single rlwinm/extrwi",
+  "sections": [
+    "ppc/mwcc-wii-1.7"
+  ],
+  "isa": "ppc-mwcc",
+  "symptoms": [
+    "extent"
+  ],
+  "patterns": [],
+  "fix": "Match unsigned vs signed bitfield members on Wii MWCC 1.7 when extraction uses single rlwinm vs slwi+srawi.",
+  "notes": "Clean-room Freescale CodeWarrior Wii 1.7 PowerPC bitfield extraction probe.",
+  "probe": {
+    "toolchain": "ppc/mwcc-wii-1.7",
+    "flags": "-O4,p -fp hard",
+    "symbol": "bf_wii17",
+    "source_a": "struct S { int pad : 3; int val : 5; };\nint bf_wii17(const struct S* s) {\n    return s->val;\n}\n",
+    "source_b": "struct S { unsigned pad : 3; unsigned val : 5; };\nint bf_wii17(const struct S* s) {\n    return (int)s->val;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "\\bsrawi\\b"
+      ],
+      "b_absent": [
+        "\\bsrawi\\b"
+      ],
+      "summary": "Signed bitfield sign-extends with srawi; unsigned bitfield extracts directly with rlwinm."
+    }
+  }
+}

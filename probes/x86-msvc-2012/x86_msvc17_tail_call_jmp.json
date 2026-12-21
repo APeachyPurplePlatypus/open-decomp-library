@@ -1,0 +1,41 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x86-msvc17-tail-call-jmp",
+  "title": "On MSVC 2012 x86, forwarding a __cdecl call directly lowers to a sibling tail jmp instead of call+add esp",
+  "sections": [
+    "x86/msvc-17.00",
+    "x86/msvc",
+    "mw/c2-backend"
+  ],
+  "isa": "x86-msvc",
+  "symptoms": [
+    "tail-call"
+  ],
+  "patterns": [
+    "return-shape"
+  ],
+  "fix": "Preserve direct tail return shape when target x86 disassembly jumps directly to the callee.",
+  "notes": "Clean-room MSVC 2012 x86 tail-call optimization probe.",
+  "probe": {
+    "toolchain": "x86/msvc-17.00",
+    "flags": "/O2 /GS- /Oy",
+    "symbol": "fwd_x86",
+    "source_a": "extern int __cdecl callee_x86(int x);\nint __cdecl fwd_x86(int x) {\n    return callee_x86(x);\n}\n",
+    "source_b": "extern int __cdecl callee_x86(int x);\nint __cdecl fwd_x86(int x) {\n    return callee_x86(x) + 1;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "\\bjmp\\b"
+      ],
+      "a_absent": [
+        "\\bcall\\b"
+      ],
+      "b_contains": [
+        "\\bcall\\b"
+      ],
+      "summary": "Direct forwarding return emits sibling jmp; adding +1 forces push/call/add esp."
+    }
+  }
+}

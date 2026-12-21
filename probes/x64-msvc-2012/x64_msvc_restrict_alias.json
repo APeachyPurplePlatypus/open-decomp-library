@@ -1,0 +1,32 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x64-msvc-restrict-alias",
+  "title": "On MSVC 2012 x64, __restrict on local/parameter pointers eliminates redundant reloads across stores",
+  "sections": [
+    "x64/msvc-17.00",
+    "x64/msvc",
+    "mw/havok"
+  ],
+  "isa": "x64-msvc",
+  "symptoms": [
+    "load-order",
+    "dead-store"
+  ],
+  "patterns": [],
+  "fix": "Add __restrict (Havok HK_RESTRICT) on non-aliasing destination/source pointers when MSVC x64 avoids reloading *src after writing *dst.",
+  "notes": "Clean-room MSVC 2012 x64 alias-analysis contrast (ssa_alias.obj) matching Havok HK_RESTRICT idiom.",
+  "probe": {
+    "toolchain": "x64/msvc-17.00",
+    "flags": "/O2 /GS- /GR",
+    "symbol": "accum_alias",
+    "source_a": "void accum_alias(int* __restrict dst, const int* __restrict src) {\n    dst[0] = *src;\n    dst[1] = *src + 1;\n    dst[2] = *src + 2;\n}\n",
+    "source_b": "void accum_alias(int* dst, const int* src) {\n    dst[0] = *src;\n    dst[1] = *src + 1;\n    dst[2] = *src + 2;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_insns_lt_b": true,
+      "summary": "__restrict loads *src once into a register; unannotated pointers reload *src after every store to dst."
+    }
+  }
+}

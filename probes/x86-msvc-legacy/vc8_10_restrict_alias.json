@@ -1,0 +1,31 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "vc8-restrict-alias",
+  "title": "On MSVC 2005 SP1 (Fallout 3 / NWN2), __restrict pointers keep *src cached across writes to dst",
+  "sections": [
+    "x86/msvc-2005",
+    "x86/msvc",
+    "mw/gamebryo"
+  ],
+  "isa": "x86-msvc",
+  "symptoms": [
+    "load-order"
+  ],
+  "patterns": [],
+  "fix": "Use __restrict on non-aliasing pointers when MSVC 2005 SP1 avoids reloading *src after stores to dst.",
+  "notes": "Clean-room MSVC 2005 SP1 (cl 14.00) __restrict alias-analysis probe.",
+  "probe": {
+    "toolchain": "x86/msvc-2005",
+    "flags": "/O2 /GS- /Oy",
+    "symbol": "accum_vc8",
+    "source_a": "void accum_vc8(int* __restrict dst, const int* __restrict src) {\n    dst[0] = *src;\n    dst[1] = *src + 1;\n    dst[2] = *src + 2;\n}\n",
+    "source_b": "void accum_vc8(int* dst, const int* src) {\n    dst[0] = *src;\n    dst[1] = *src + 1;\n    dst[2] = *src + 2;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_insns_lt_b": true,
+      "summary": "__restrict caches *src in a register; plain pointers reload *src after each store on MSVC 2005."
+    }
+  }
+}

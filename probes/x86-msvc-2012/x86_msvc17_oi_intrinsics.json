@@ -1,0 +1,38 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x86-msvc17-oi-memcpy-inline",
+  "title": "On MSVC 2012 x86, /Oi expands fixed-size memcpy inline whereas /Oi- calls external memcpy",
+  "sections": [
+    "x86/msvc-17.00",
+    "x86/msvc",
+    "mw/c2-backend"
+  ],
+  "isa": "x86-msvc",
+  "symptoms": [
+    "inlining"
+  ],
+  "patterns": [
+    "call-target"
+  ],
+  "fix": "Check /Oi vs /Oi- (or #pragma intrinsic/function) when fixed-size memcpy expands to mov/movups vs call _memcpy.",
+  "notes": "Clean-room MSVC 2012 x86 cgintrin.obj intrinsic expansion probe.",
+  "probe": {
+    "toolchain": "x86/msvc-17.00",
+    "flags": "/O2 /Oi /GS- /Oy",
+    "flags_b": "/O1 /Oi- /GS- /Oy",
+    "symbol": "cp16_x86",
+    "source_a": "#include <stddef.h>\nextern \"C\" void* __cdecl memcpy(void*, const void*, size_t);\nvoid cp16_x86(void* dst, const void* src) {\n    memcpy(dst, src, 16);\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_absent": [
+        "\\bcall\\b"
+      ],
+      "b_contains": [
+        "\\b(?:call|jmp)\\b"
+      ],
+      "summary": "/O2 /Oi inlines 16-byte memcpy via moves; /O1 /Oi- emits a call/jmp to memcpy."
+    }
+  }
+}

@@ -2358,7 +2358,7 @@ class LibraryApp:
             '<button type="button" id="pg-tab-ab" class="pg-tab" role="tab" aria-selected="true" data-pg-mode="ab">A vs B Diff</button>'
             '<button type="button" id="pg-tab-matrix" class="pg-tab" role="tab" aria-selected="false" data-pg-mode="matrix">Multi-Compiler Matrix &amp; Flag Bisector</button>'
             '</div>'
-            '<div id="pg-ab-panel" class="card"><header><h2>Quick-Start Compiler Presets</h2><span class="small muted">22 verified clean-room A/B templates</span></header><div class="body">'
+            '<div id="pg-ab-panel" class="card"><header><h2>Quick-Start Compiler Presets</h2><span class="small muted">26 verified clean-room A/B templates</span></header><div class="body">'
             '<div id="pg-presets" class="pg-presets"><span class="small muted">Loading presets...</span></div>'
             '<div class="pg-toolbar">'
             '<label class="fld pg-tc-fld">Toolchain<select id="pg-toolchain"></select></label>'

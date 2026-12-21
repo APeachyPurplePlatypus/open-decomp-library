@@ -1,0 +1,37 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "vc71-fastcall-vs-cdecl",
+  "title": "On VC .NET 2003 (Oblivion / JKA), __fastcall cleans stack args with ret 4 whereas __cdecl returns ret 0",
+  "sections": [
+    "x86/msvc-2003",
+    "x86/msvc"
+  ],
+  "isa": "x86-msvc",
+  "symptoms": [
+    "calling-conv"
+  ],
+  "patterns": [
+    "return-shape"
+  ],
+  "fix": "Match __fastcall vs __cdecl (or /Gr) when VC7.1 functions use ecx/edx and ret 4.",
+  "notes": "Clean-room VC++ Toolkit 2003 (cl 13.10) calling-convention contrast.",
+  "probe": {
+    "toolchain": "x86/msvc-2003",
+    "flags": "/O2 /GS- /Oy",
+    "symbol": "fc_vc71",
+    "source_a": "int __fastcall fc_vc71(int a, int b, int c) {\n    return a + b + c;\n}\n",
+    "source_b": "int __cdecl fc_vc71(int a, int b, int c) {\n    return a + b + c;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "\\bret\\s+4\\b"
+      ],
+      "b_contains": [
+        "\\bret\\s+0\\b"
+      ],
+      "summary": "__fastcall emits ret 4; __cdecl emits ret 0 on VC7.1."
+    }
+  }
+}

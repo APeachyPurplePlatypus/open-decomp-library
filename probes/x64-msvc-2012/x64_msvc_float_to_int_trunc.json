@@ -1,0 +1,37 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x64-msvc-float-to-int-signed-vs-unsigned",
+  "title": "On MSVC 2012 x64, casting float to signed int emits 32-bit cvttss2si eax whereas casting to unsigned int widens via 64-bit cvttss2si rax",
+  "sections": [
+    "x64/msvc-17.00",
+    "x64/msvc"
+  ],
+  "isa": "x64-msvc",
+  "symptoms": [
+    "constant-load"
+  ],
+  "patterns": [
+    "width-extend"
+  ],
+  "fix": "Match (int)f vs (unsigned int)f cast signedness when cvttss2si targets rax instead of eax on x64 MSVC.",
+  "notes": "Clean-room MSVC 2012 x64 float-to-integer truncation probe.",
+  "probe": {
+    "toolchain": "x64/msvc-17.00",
+    "flags": "/O2 /GS-",
+    "symbol": "f2i_x64",
+    "source_a": "int f2i_x64(float x) {\n    return (int)x;\n}\n",
+    "source_b": "unsigned int f2i_x64(float x) {\n    return (unsigned int)x;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "cvttss2si\\s+eax"
+      ],
+      "b_contains": [
+        "cvttss2si\\s+rax"
+      ],
+      "summary": "(int)x uses 32-bit cvttss2si eax; (unsigned int)x widens via 64-bit cvttss2si rax."
+    }
+  }
+}

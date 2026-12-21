@@ -1,0 +1,41 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x64-msvc-tail-call-jmp-vs-call",
+  "title": "On MSVC 2012 x64, a direct forwarding return lowers to a sibling tail jmp without allocating shadow space",
+  "sections": [
+    "x64/msvc-17.00",
+    "x64/msvc"
+  ],
+  "isa": "x64-msvc",
+  "symptoms": [
+    "tail-call",
+    "frame-size"
+  ],
+  "patterns": [
+    "return-shape"
+  ],
+  "fix": "Ensure no post-call cleanup or return-value transform blocks tail-call conversion when the target ends in jmp callee.",
+  "notes": "Clean-room MSVC 2012 x64 sibling tail-call contrast (misc.obj).",
+  "probe": {
+    "toolchain": "x64/msvc-17.00",
+    "flags": "/O2 /GS-",
+    "symbol": "fwd_x64",
+    "source_a": "extern int target_fn(int a, int b);\nint fwd_x64(int a, int b) {\n    return target_fn(a + 1, b);\n}\n",
+    "source_b": "extern int target_fn(int a, int b);\nint fwd_x64(int a, int b) {\n    return target_fn(a + 1, b) + 1;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "\\bjmp\\b"
+      ],
+      "a_absent": [
+        "\\bcall\\b"
+      ],
+      "b_contains": [
+        "\\bcall\\b"
+      ],
+      "summary": "Direct return emits sibling jmp without sub rsp; adding +1 forces sub rsp + call + add rsp."
+    }
+  }
+}

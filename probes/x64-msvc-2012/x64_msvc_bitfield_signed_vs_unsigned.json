@@ -1,0 +1,38 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x64-msvc-bitfield-signed-vs-unsigned",
+  "title": "On MSVC 2012 x64, reading a signed bitfield emits shl+sar sign-extension whereas an unsigned bitfield emits shr+and",
+  "sections": [
+    "x64/msvc-17.00",
+    "x64/msvc",
+    "mw/gamebryo"
+  ],
+  "isa": "x64-msvc",
+  "symptoms": [
+    "extent"
+  ],
+  "patterns": [
+    "width-extend"
+  ],
+  "fix": "Declare C++ bitfield members unsigned int vs int to match shr/and vs shl/sar extraction.",
+  "notes": "Clean-room MSVC 2012 x64 bitfield signedness probe.",
+  "probe": {
+    "toolchain": "x64/msvc-17.00",
+    "flags": "/O2 /GS-",
+    "symbol": "read_bf",
+    "source_a": "struct S { int pad : 3; int val : 5; };\nint read_bf(const S* s) {\n    return s->val;\n}\n",
+    "source_b": "struct S { unsigned pad : 3; unsigned val : 5; };\nint read_bf(const S* s) {\n    return (int)s->val;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "\\bsar\\b"
+      ],
+      "b_contains": [
+        "\\bshr\\b"
+      ],
+      "summary": "Signed bitfield extracts via shl+sar; unsigned bitfield extracts via shr+and."
+    }
+  }
+}

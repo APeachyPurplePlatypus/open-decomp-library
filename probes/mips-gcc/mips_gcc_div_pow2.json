@@ -1,0 +1,34 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "mips-gcc-signed-div-pow2",
+  "title": "On MIPS32 GCC (PS1/PS2/PSP), signed x / 4 adds a negative bias before sra whereas unsigned x / 4 emits a single srl",
+  "sections": [
+    "mips/gcc"
+  ],
+  "isa": "mips-gcc",
+  "symptoms": [
+    "extent"
+  ],
+  "patterns": [],
+  "fix": "Match signed vs unsigned integer types on MIPS GCC when power-of-two division emits srl vs bias+sra.",
+  "notes": "Clean-room MIPS32 LE GCC power-of-two division probe.",
+  "probe": {
+    "toolchain": "mips/gcc",
+    "flags": "-O2",
+    "symbol": "div4_mips",
+    "source_a": "int div4_mips(int x) {\n    return x / 4;\n}\n",
+    "source_b": "unsigned int div4_mips(unsigned int x) {\n    return x / 4;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "\\bsra\\b"
+      ],
+      "b_contains": [
+        "\\bsrl\\b"
+      ],
+      "summary": "Signed x / 4 emits bias + sra; unsigned emits bare srl on MIPS32 GCC."
+    }
+  }
+}

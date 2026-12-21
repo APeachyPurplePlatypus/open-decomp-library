@@ -1,0 +1,35 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "ppc-x360-16-fp-fast-div-recip",
+  "title": "On Xbox 360 Xenon MSVC 16.00, /fp:fast folds float division by a constant into fmuls reciprocal whereas /fp:precise emits fdivs",
+  "sections": [
+    "ppc/msvc-x360"
+  ],
+  "isa": "ppc-mwcc",
+  "symptoms": [
+    "flags",
+    "constant-load"
+  ],
+  "patterns": [],
+  "fix": "Toggle /fp:fast vs /fp:precise on Xbox 360 Xenon MSVC 16.00 when float division by a constant emits fmuls instead of fdivs.",
+  "notes": "Clean-room Xbox 360 Xenon MSVC 16.00 reciprocal division folding probe.",
+  "probe": {
+    "toolchain": "ppc/msvc-x360",
+    "flags": "/O2 /fp:fast",
+    "flags_b": "/O2 /fp:precise",
+    "symbol": "fdiv_x360",
+    "source_a": "float fdiv_x360(float x) {\n    return x / 3.0f;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "\\bfmuls\\b"
+      ],
+      "b_contains": [
+        "\\bfdivs\\b"
+      ],
+      "summary": "/fp:fast multiplies by 1/3 with fmuls; /fp:precise emits hardware fdivs."
+    }
+  }
+}

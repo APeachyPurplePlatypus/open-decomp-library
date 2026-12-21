@@ -1,0 +1,40 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "vc9-arch-sse2-precise-double-vs-x87",
+  "title": "On MSVC 2008 SP1 (Spore / FNV), /arch:SSE2 under /fp:precise widens float ops through cvtps2pd/mulsd/addsd whereas default uses x87 fld/fmul/fadd",
+  "sections": [
+    "x86/msvc-2008-sp1",
+    "x86/msvc",
+    "mw/gamebryo",
+    "mw/eastl"
+  ],
+  "isa": "x86-msvc",
+  "symptoms": [
+    "x87-fpu-stack",
+    "flags"
+  ],
+  "patterns": [],
+  "fix": "Check /arch:SSE2 + /fp:precise vs default x87 when Spore/FNV functions widen float ops with cvtps2pd/mulsd/cvtpd2ps.",
+  "notes": "Clean-room MSVC 2008 SP1 (cl 15.00) /arch:SSE2 /fp:precise vs default x87 probe.",
+  "probe": {
+    "toolchain": "x86/msvc-2008-sp1",
+    "flags": "/O2 /GS- /Oy /arch:SSE2",
+    "flags_b": "/O2 /GS- /Oy",
+    "symbol": "fp_vc9",
+    "source_a": "void fp_vc9(float* out, float a, float b, float c) {\n    *out = a * b + c;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "\\bcvtps2pd\\b",
+        "\\bmulsd\\b"
+      ],
+      "b_contains": [
+        "\\bfld\\b",
+        "\\bfmul\\b"
+      ],
+      "summary": "/arch:SSE2 widens float expressions via cvtps2pd/mulsd/addsd under /fp:precise; default emits x87 fld/fmul."
+    }
+  }
+}

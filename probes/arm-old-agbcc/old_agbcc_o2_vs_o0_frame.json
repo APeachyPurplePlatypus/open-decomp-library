@@ -1,0 +1,34 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "arm-old-agbcc-o2-vs-o0-frame",
+  "title": "On GBA old_agbcc, -O0 allocates an r7 frame pointer and stack slots whereas -O2 keeps leaf math in registers",
+  "sections": [
+    "arm/old-agbcc",
+    "arm/agbcc"
+  ],
+  "isa": "arm-gcc",
+  "symptoms": [
+    "frame-size",
+    "thumb-mode"
+  ],
+  "patterns": [],
+  "fix": "Verify whether a GBA translation unit compiles with -O2 vs -O0/-O1 when unexpected r7 frame setup appears.",
+  "notes": "Clean-room GBA pret/old_agbcc optimization-level frame-pointer contrast.",
+  "probe": {
+    "toolchain": "arm/old-agbcc",
+    "flags": "-O2 -mthumb-interwork",
+    "flags_b": "-O0 -mthumb-interwork",
+    "symbol": "leaf_old",
+    "source_a": "int leaf_old(int a, int b) {\n    int c = a + b;\n    return c * 2;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_insns_lt_b": true,
+      "b_contains": [
+        "\\bpush\\b"
+      ],
+      "summary": "-O0 emits push/r7 frame and stack spills whereas -O2 stays strictly in r0-r3."
+    }
+  }
+}

@@ -1,0 +1,35 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x64-msvc-switch-jump-table-vs-cmp",
+  "title": "On MSVC 2012 x64, a dense 6-case switch emits an image-relative indirect jump table whereas a 3-case switch emits cmp/je chains",
+  "sections": [
+    "x64/msvc-17.00",
+    "x64/msvc"
+  ],
+  "isa": "x64-msvc",
+  "symptoms": [
+    "branch-layout"
+  ],
+  "patterns": [],
+  "fix": "Match switch case density and explicit case labels to trigger FgLowerSwitches jump-table vs compare-tree lowering.",
+  "notes": "Clean-room MSVC 2012 x64 switch lowering contrast (fg.obj / lower.obj).",
+  "probe": {
+    "toolchain": "x64/msvc-17.00",
+    "flags": "/O2 /GS-",
+    "symbol": "sw_x64",
+    "source_a": "extern int f0(void); extern int f1(void); extern int f2(void); extern int f3(void); extern int f4(void); extern int f5(void);\nint sw_x64(int k) {\n    switch (k) {\n    case 0: return f0();\n    case 1: return f1();\n    case 2: return f2();\n    case 3: return f3();\n    case 4: return f4();\n    case 5: return f5();\n    default: return -1;\n    }\n}\n",
+    "source_b": "extern int f0(void); extern int f1(void); extern int f2(void);\nint sw_x64(int k) {\n    switch (k) {\n    case 0: return f0();\n    case 1: return f1();\n    case 2: return f2();\n    default: return -1;\n    }\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "\\bjmp\\s+r"
+      ],
+      "b_absent": [
+        "\\bjmp\\s+r"
+      ],
+      "summary": "6 dense switch cases lower to an indirect register jump table (jmp rN); 3 cases stay a cmp/je tree."
+    }
+  }
+}

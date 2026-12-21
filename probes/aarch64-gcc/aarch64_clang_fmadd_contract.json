@@ -1,0 +1,35 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "aarch64-clang-fmadd-contract",
+  "title": "On AArch64 Clang/LLVM (Switch / ARM64), -ffp-contract=fast fuses a*b+c into fmadd whereas -ffp-contract=off emits fmul + fadd",
+  "sections": [
+    "aarch64/clang"
+  ],
+  "isa": "aarch64-gcc",
+  "symptoms": [
+    "flags"
+  ],
+  "patterns": [],
+  "fix": "Pass -ffp-contract=fast vs -ffp-contract=off on Switch/ARM64 Clang to control fmadd fusion.",
+  "notes": "Clean-room AArch64 Clang FMA contraction probe.",
+  "probe": {
+    "toolchain": "aarch64/clang",
+    "flags": "-O2 -ffp-contract=fast",
+    "flags_b": "-O2 -ffp-contract=off",
+    "symbol": "fma_a64",
+    "source_a": "float fma_a64(float a, float b, float c) {\n    return a * b + c;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "\\bfmadd\\b"
+      ],
+      "b_contains": [
+        "\\bfmul\\b",
+        "\\bfadd\\b"
+      ],
+      "summary": "-ffp-contract=fast emits fmadd; -ffp-contract=off emits separate fmul and fadd."
+    }
+  }
+}

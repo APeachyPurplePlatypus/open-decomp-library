@@ -256,6 +256,11 @@ def discover_toolchains(config_path: str | pathlib.Path | None = None,
                 ("mips/ido",),
             ),
             (
+                "mips/ido-6.2", "ido", "mips", "mips-ido",
+                ("toolchains/ido-6.2/cc", "toolchains/ido-6.2/cc.exe", "ido-6.2/cc"),
+                ("mips/ido-62", "n64/ido-6.2"),
+            ),
+            (
                 "mips/ido-7.1", "ido", "mips", "mips-ido",
                 ("toolchains/ido-7.1/cc", "toolchains/ido-7.1/cc.exe", "ido-7.1/cc"),
                 ("mips/ido-71", "n64/ido-7.1"),
@@ -310,6 +315,10 @@ def discover_toolchains(config_path: str | pathlib.Path | None = None,
          () if is_arm64_host else ("--target=aarch64-linux-gnu",), True),
         ("mips/gcc", "gcc", "mips", "mips-gcc", ("mipsel-linux-gnu-gcc",), ("mipsel-linux-gnu-objdump",),
          ("mips/mipsel-gcc", "mips/ee-gcc", "mips/psyq"), (), True),
+        ("ppc/gcc", "gcc", "ppc", "ppc-mwcc", ("powerpc-linux-gnu-gcc",), ("powerpc-linux-gnu-objdump",),
+         ("ppc/powerpc-gcc", "ppc/linux-gcc"), (), False),
+        ("x86/gcc", "gcc", "x86", "x86-msvc", ("i686-linux-gnu-gcc",), ("i686-linux-gnu-objdump",),
+         ("x86/i686-gcc", "x86/linux-gcc"), (), False),
         ("sh4/gcc", "gcc", "sh4", "sh4-gcc", ("sh4-linux-gnu-gcc",), ("sh4-linux-gnu-objdump",),
          ("sh4/dreamcast-gcc", "sh/gcc"), (), False),
         ("m68k/gcc", "gcc", "m68k", "m68k-gcc", ("m68k-linux-gnu-gcc",), ("m68k-linux-gnu-objdump",),
@@ -357,6 +366,21 @@ def discover_toolchains(config_path: str | pathlib.Path | None = None,
             compiler=agbcc_exe,
             version="agbcc-2.95",
             aliases=("arm/gba-agbcc", "gba/agbcc"),
+            disassembler=arm_dis,
+            parser="objdump" if arm_dis else "gnu",
+        )
+
+    old_agbcc_exe = shutil.which("old_agbcc")
+    if old_agbcc_exe and "arm/old-agbcc" not in out:
+        arm_dis = shutil.which("arm-none-eabi-objdump") or llvm_obj
+        out["arm/old-agbcc"] = Toolchain(
+            id="arm/old-agbcc",
+            driver="agbcc",
+            arch="arm",
+            isa_pack="arm-gcc",
+            compiler=old_agbcc_exe,
+            version="old_agbcc-2.95",
+            aliases=("arm/gba-old-agbcc", "gba/old-agbcc"),
             disassembler=arm_dis,
             parser="objdump" if arm_dis else "gnu",
         )

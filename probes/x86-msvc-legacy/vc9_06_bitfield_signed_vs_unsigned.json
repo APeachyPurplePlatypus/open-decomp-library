@@ -1,0 +1,38 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "vc9-bitfield-signed-vs-unsigned",
+  "title": "On MSVC 2008 SP1 (Spore / FNV), signed bitfields emit shl+sar while unsigned bitfields emit shr+and",
+  "sections": [
+    "x86/msvc-2008-sp1",
+    "x86/msvc",
+    "mw/eastl"
+  ],
+  "isa": "x86-msvc",
+  "symptoms": [
+    "extent"
+  ],
+  "patterns": [
+    "width-extend"
+  ],
+  "fix": "Match unsigned vs signed bitfield types on MSVC 2008 SP1 to switch between shr+and and shl+sar.",
+  "notes": "Clean-room MSVC 2008 SP1 bitfield contrast.",
+  "probe": {
+    "toolchain": "x86/msvc-2008-sp1",
+    "flags": "/O2 /GS- /Oy",
+    "symbol": "bf_vc9",
+    "source_a": "struct S { int pad : 3; int val : 5; };\nint bf_vc9(const S* s) {\n    return s->val;\n}\n",
+    "source_b": "struct S { unsigned pad : 3; unsigned val : 5; };\nint bf_vc9(const S* s) {\n    return (int)s->val;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "\\bsar\\b"
+      ],
+      "b_contains": [
+        "\\bshr\\b"
+      ],
+      "summary": "Signed bitfield emits sar; unsigned emits shr+and on MSVC 2008 SP1."
+    }
+  }
+}

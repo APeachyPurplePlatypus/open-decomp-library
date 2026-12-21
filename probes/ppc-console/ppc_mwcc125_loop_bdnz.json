@@ -1,0 +1,35 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "ppc-mwcc125-counted-loop-bdnz",
+  "title": "On CodeWarrior GC 1.2.5n (Melee), -O4,p converts counted loops to hardware mtctr/bdnz whereas -O1 keeps cmpw+blt",
+  "sections": [
+    "ppc/mwcc-1.2.5n"
+  ],
+  "isa": "ppc-mwcc",
+  "symptoms": [
+    "loop-rotation"
+  ],
+  "patterns": [],
+  "fix": "Confirm -O4,p optimization level and simple loop induction variable when Melee loops use mtctr/bdnz.",
+  "notes": "Clean-room CodeWarrior GC 1.2.5n counted CTR loop probe.",
+  "probe": {
+    "toolchain": "ppc/mwcc-1.2.5n",
+    "flags": "-O4,p -fp hard",
+    "flags_b": "-O1 -fp hard",
+    "symbol": "sum_125",
+    "source_a": "int sum_125(const int* a, int n) {\n    int s = 0;\n    int i;\n    for (i = 0; i < n; i++) s += a[i];\n    return s;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "\\bmtctr\\b",
+        "\\bbdnz\\b"
+      ],
+      "b_absent": [
+        "\\bbdnz\\b"
+      ],
+      "summary": "-O4,p emits hardware CTR loop (mtctr+bdnz); -O1 keeps explicit compare/branch."
+    }
+  }
+}

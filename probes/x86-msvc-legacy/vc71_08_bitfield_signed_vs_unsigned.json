@@ -1,0 +1,38 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "vc71-bitfield-signed-vs-unsigned",
+  "title": "On VC .NET 2003 (Oblivion / JKA), signed bitfields emit shl+sar while unsigned bitfields emit shr+and",
+  "sections": [
+    "x86/msvc-2003",
+    "x86/msvc",
+    "mw/gamebryo"
+  ],
+  "isa": "x86-msvc",
+  "symptoms": [
+    "extent"
+  ],
+  "patterns": [
+    "width-extend"
+  ],
+  "fix": "Match signed vs unsigned bitfield declarations when VC7.1 emits sar instead of shr+and.",
+  "notes": "Clean-room VC++ Toolkit 2003 (cl 13.10) bitfield extraction contrast.",
+  "probe": {
+    "toolchain": "x86/msvc-2003",
+    "flags": "/O2 /GS- /Oy",
+    "symbol": "bf_vc71",
+    "source_a": "struct S { int pad : 3; int val : 5; };\nint bf_vc71(const S* s) {\n    return s->val;\n}\n",
+    "source_b": "struct S { unsigned pad : 3; unsigned val : 5; };\nint bf_vc71(const S* s) {\n    return (int)s->val;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "\\bsar\\b"
+      ],
+      "b_contains": [
+        "\\bshr\\b"
+      ],
+      "summary": "Signed bitfield emits sar; unsigned emits shr+and on VC7.1."
+    }
+  }
+}

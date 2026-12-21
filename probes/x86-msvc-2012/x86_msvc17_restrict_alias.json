@@ -1,0 +1,31 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x86-msvc17-restrict-alias",
+  "title": "On MSVC 2012 x86, __restrict pointers eliminate redundant reloads across intervening writes",
+  "sections": [
+    "x86/msvc-17.00",
+    "x86/msvc",
+    "mw/c2-backend"
+  ],
+  "isa": "x86-msvc",
+  "symptoms": [
+    "load-order"
+  ],
+  "patterns": [],
+  "fix": "Use __restrict on non-aliasing pointers when c2.dll keeps *src cached in a register across stores to dst.",
+  "notes": "Clean-room MSVC 2012 x86 alias-analysis contrast.",
+  "probe": {
+    "toolchain": "x86/msvc-17.00",
+    "flags": "/O2 /GS- /Oy",
+    "symbol": "accum_x86",
+    "source_a": "void accum_x86(int* __restrict dst, const int* __restrict src) {\n    dst[0] = *src;\n    dst[1] = *src + 1;\n    dst[2] = *src + 2;\n}\n",
+    "source_b": "void accum_x86(int* dst, const int* src) {\n    dst[0] = *src;\n    dst[1] = *src + 1;\n    dst[2] = *src + 2;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_insns_lt_b": true,
+      "summary": "__restrict caches *src in a register; plain pointers reload *src after each store."
+    }
+  }
+}

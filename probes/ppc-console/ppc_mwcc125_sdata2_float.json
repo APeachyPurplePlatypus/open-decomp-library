@@ -1,0 +1,35 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "ppc-mwcc125-sdata2-float-pool",
+  "title": "On CodeWarrior GC 1.2.5n (Melee), -sdata2 8 loads float constants via @sda21(r2) whereas -sdata2 0 uses lis+lfs",
+  "sections": [
+    "ppc/mwcc-1.2.5n"
+  ],
+  "isa": "ppc-mwcc",
+  "symptoms": [
+    "sdata2-reloc",
+    "constant-load"
+  ],
+  "patterns": [],
+  "fix": "Set -sdata2 8 (default Dolphin/Melee SDA2 threshold) when float constants load via r2 instead of lis.",
+  "notes": "Clean-room CodeWarrior GC 1.2.5n SDA2 constant pooling probe.",
+  "probe": {
+    "toolchain": "ppc/mwcc-1.2.5n",
+    "flags": "-O4,p -fp hard -sdata2 8",
+    "flags_b": "-O4,p -fp hard -sdata2 0",
+    "symbol": "addk_125",
+    "source_a": "float addk_125(float x) {\n    return x + 3.25f;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_absent": [
+        "\\blis\\b"
+      ],
+      "b_contains": [
+        "\\blis\\b"
+      ],
+      "summary": "-sdata2 8 loads float constant from r2 SDA2 without lis; -sdata2 0 emits lis+lfs."
+    }
+  }
+}

@@ -1,0 +1,37 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "arm-old-agbcc-asr-vs-lsr",
+  "title": "On GBA old_agbcc, signed right shift emits Thumb asr whereas unsigned right shift emits lsr",
+  "sections": [
+    "arm/old-agbcc",
+    "arm/agbcc"
+  ],
+  "isa": "arm-gcc",
+  "symptoms": [
+    "thumb-mode"
+  ],
+  "patterns": [
+    "width-extend"
+  ],
+  "fix": "Use signed int (s32) for asr and unsigned int (u32) for lsr on GBA old_agbcc.",
+  "notes": "Clean-room GBA pret/old_agbcc signed vs unsigned shift probe.",
+  "probe": {
+    "toolchain": "arm/old-agbcc",
+    "flags": "-O2 -mthumb-interwork",
+    "symbol": "shr_old",
+    "source_a": "int shr_old(int x) {\n    return x >> 3;\n}\n",
+    "source_b": "unsigned int shr_old(unsigned int x) {\n    return x >> 3;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "\\basrs?\\b"
+      ],
+      "b_contains": [
+        "\\blsrs?\\b"
+      ],
+      "summary": "Signed shift emits Thumb asr; unsigned shift emits lsr on old_agbcc."
+    }
+  }
+}

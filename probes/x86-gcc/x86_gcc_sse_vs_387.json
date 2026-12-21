@@ -1,0 +1,36 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x86-gcc-sse-vs-387",
+  "title": "On IA-32 x86 GCC, -mfpmath=sse -msse2 emits scalar mulss/addss whereas -mfpmath=387 emits x87 flds/fmuls/fadds",
+  "sections": [
+    "x86/gcc"
+  ],
+  "isa": "x86-msvc",
+  "symptoms": [
+    "x87-fpu-stack"
+  ],
+  "patterns": [],
+  "fix": "Pass -mfpmath=sse -msse2 vs -mfpmath=387 when IA-32 GCC emits x87 FPU instructions instead of scalar SSE.",
+  "notes": "Clean-room IA-32 i686-linux-gnu-gcc x87 vs SSE scalar FP contrast.",
+  "probe": {
+    "toolchain": "x86/gcc",
+    "flags": "-O2 -mfpmath=sse -msse2",
+    "flags_b": "-O2 -mfpmath=387",
+    "symbol": "fp_x86gcc",
+    "source_a": "void fp_x86gcc(float* out, float a, float b, float c) {\n    *out = a * b + c;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "\\bmulss\\b",
+        "\\baddss\\b"
+      ],
+      "b_contains": [
+        "\\bfmuls?\\b",
+        "\\bfadds?\\b"
+      ],
+      "summary": "-mfpmath=sse -msse2 emits mulss/addss; -mfpmath=387 emits x87 fmul/fadd."
+    }
+  }
+}

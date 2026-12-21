@@ -1,0 +1,41 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "arm-agbcc-short-signed-vs-unsigned",
+  "title": "On GBA agbcc (Thumb GCC 2.95), signed short loads emit ldrsh/asr sign-extension while unsigned short emits bare ldrh",
+  "sections": [
+    "arm/agbcc",
+    "arm/gcc"
+  ],
+  "isa": "arm-gcc",
+  "symptoms": [
+    "thumb-mode",
+    "extent"
+  ],
+  "patterns": [
+    "width-extend"
+  ],
+  "fix": "Match s16 vs u16 pointer/field signedness when GBA agbcc emits ldrsh or lsl #16 / asr #16 around halfword loads.",
+  "notes": "Clean-room GBA pret/agbcc halfword load signedness contrast.",
+  "probe": {
+    "toolchain": "arm/agbcc",
+    "flags": "-O2 -mthumb-interwork",
+    "symbol": "read_h_agbcc",
+    "source_a": "int read_h_agbcc(const unsigned short* p) {\n    return p[1];\n}\n",
+    "source_b": "int read_h_agbcc(const signed short* p) {\n    return p[1];\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "\\bldrh\\b"
+      ],
+      "a_absent": [
+        "\\b(?:ldrsh|asrs?)\\b"
+      ],
+      "b_contains": [
+        "\\b(?:ldrsh|asrs?)\\b"
+      ],
+      "summary": "unsigned short* emits bare Thumb ldrh; signed short* emits ldrsh or asr sign-extension."
+    }
+  }
+}

@@ -1,0 +1,35 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "ppc-gcc-signed-div-pow2",
+  "title": "On PowerPC32 GCC, signed x / 4 emits srawi + addze bias whereas unsigned x / 4 emits a single rlwinm/srwi",
+  "sections": [
+    "ppc/gcc"
+  ],
+  "isa": "ppc-mwcc",
+  "symptoms": [
+    "extent"
+  ],
+  "patterns": [],
+  "fix": "Match signed vs unsigned integer types whenever PowerPC GCC emits srawi+addze instead of rlwinm.",
+  "notes": "Clean-room PowerPC32 GCC power-of-two division probe.",
+  "probe": {
+    "toolchain": "ppc/gcc",
+    "flags": "-O2",
+    "symbol": "div4_ppc",
+    "source_a": "int div4_ppc(int x) {\n    return x / 4;\n}\n",
+    "source_b": "unsigned int div4_ppc(unsigned int x) {\n    return x / 4;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "\\bsrawi\\b",
+        "\\baddze\\b"
+      ],
+      "b_contains": [
+        "\\b(?:rlwinm|srwi)\\b"
+      ],
+      "summary": "Signed division emits srawi+addze; unsigned emits rlwinm/srwi."
+    }
+  }
+}

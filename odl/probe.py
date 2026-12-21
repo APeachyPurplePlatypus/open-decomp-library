@@ -47,7 +47,7 @@ _MSVC_SAFE_FLAG = re.compile(
 )
 _GNU_SAFE_FLAG = re.compile(
     r"^-(?:O[0123szg]|g0|std=[a-z0-9+]+|G[0-9]{0,3}"
-    r"|m(?:thumb|arm|ips[1-4]|4(?:-single(?:-only)?|-nofpu)?|[23]|[lb]|680[0246]0|(?:no-)?short|32|rtd"
+    r"|m(?:thumb|arm|ips[1-4]|4(?:-single(?:-only)?|-nofpu)?|[23]|[lb]|680[0246]0|(?:no-)?short|32|rtd|regparm=[0-3]"
     r"|fpmath=(?:sse|387)|general-regs-only"
     r"|cpu=[a-z0-9_+-]+|arch=[a-z0-9_+-]+|tune=[a-z0-9_+-]+|abi=[a-z0-9]+|float-abi=[a-z]+"
     r"|(?:no-)?(?:red-zone|abicalls|pic|pie|sse2?|avx2?|fma|long-calls|interwork)|branch-cost=[0-9]{1,2})"

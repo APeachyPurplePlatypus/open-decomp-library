@@ -1,0 +1,35 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "aarch64-gcc-csel-vs-o0-branch",
+  "title": "On AArch64 GCC, -O2 if-conversion lowers short ternaries to branchless csel whereas -O0 emits conditional branches",
+  "sections": [
+    "aarch64/gcc"
+  ],
+  "isa": "aarch64-gcc",
+  "symptoms": [
+    "branch-layout",
+    "csel-vs-branch"
+  ],
+  "patterns": [],
+  "fix": "Write simple value selection as a clean ternary to trigger AArch64 GCC csel if-conversion under -O2.",
+  "notes": "Clean-room AArch64 GCC branchless csel lowering probe.",
+  "probe": {
+    "toolchain": "aarch64/gcc",
+    "flags": "-O2",
+    "flags_b": "-O0",
+    "symbol": "pick_a64",
+    "source_a": "int pick_a64(int cond, int a, int b) {\n    return cond ? a : b;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "\\bcsel\\b"
+      ],
+      "b_absent": [
+        "\\bcsel\\b"
+      ],
+      "summary": "-O2 emits branchless csel; -O0 emits compare/branch and stack frame."
+    }
+  }
+}

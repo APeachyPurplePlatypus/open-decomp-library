@@ -1,0 +1,34 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "m68k-gcc-signed-vs-unsigned-shift",
+  "title": "On Motorola 68000 GCC (Mega Drive / Amiga), signed right shift emits asr.l whereas unsigned right shift emits lsr.l",
+  "sections": [
+    "m68k/gcc"
+  ],
+  "isa": "m68k-gcc",
+  "symptoms": [
+    "extent"
+  ],
+  "patterns": [],
+  "fix": "Match signed vs unsigned integer types on M68k GCC to switch between asr.l and lsr.l.",
+  "notes": "Clean-room M68000 GCC shift signedness contrast.",
+  "probe": {
+    "toolchain": "m68k/gcc",
+    "flags": "-O2 -m68000",
+    "symbol": "shr_m68k",
+    "source_a": "int shr_m68k(int x) {\n    return x >> 3;\n}\n",
+    "source_b": "unsigned int shr_m68k(unsigned int x) {\n    return x >> 3;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "\\basrl?\\b"
+      ],
+      "b_contains": [
+        "\\blsrl?\\b"
+      ],
+      "summary": "Signed right shift emits asr.l; unsigned right shift emits lsr.l on M68k GCC."
+    }
+  }
+}

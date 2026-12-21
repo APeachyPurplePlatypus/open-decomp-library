@@ -1,0 +1,34 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "ppc-gcc-char-sign-ext",
+  "title": "On PowerPC32 GCC, signed char widens via extsb whereas unsigned char masks via clrlwi/rlwinm",
+  "sections": [
+    "ppc/gcc"
+  ],
+  "isa": "ppc-mwcc",
+  "symptoms": [
+    "extent"
+  ],
+  "patterns": [],
+  "fix": "Use signed char vs unsigned char to match extsb vs clrlwi/rlwinm on PowerPC GCC.",
+  "notes": "Clean-room PowerPC32 GCC byte widening probe.",
+  "probe": {
+    "toolchain": "ppc/gcc",
+    "flags": "-O2",
+    "symbol": "widen_ppc",
+    "source_a": "int widen_ppc(signed char x) {\n    return (int)x;\n}\n",
+    "source_b": "int widen_ppc(unsigned char x) {\n    return (int)x;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "\\bextsb\\b"
+      ],
+      "b_contains": [
+        "\\b(?:rlwinm|clrlwi)\\b"
+      ],
+      "summary": "signed char emits extsb; unsigned char emits rlwinm/clrlwi."
+    }
+  }
+}

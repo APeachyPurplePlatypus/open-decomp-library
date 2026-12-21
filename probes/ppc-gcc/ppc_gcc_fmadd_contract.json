@@ -1,0 +1,35 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "ppc-gcc-fmadd-contract",
+  "title": "On PowerPC32 GCC, -ffp-contract=fast fuses a*b+c into fmadds while -ffp-contract=off keeps separate fmuls and fadds",
+  "sections": [
+    "ppc/gcc"
+  ],
+  "isa": "ppc-mwcc",
+  "symptoms": [
+    "flags"
+  ],
+  "patterns": [],
+  "fix": "Toggle -ffp-contract=fast vs -ffp-contract=off on PowerPC GCC to control fmadds contraction.",
+  "notes": "Clean-room PowerPC32 big-endian GCC fused multiply-add contraction probe.",
+  "probe": {
+    "toolchain": "ppc/gcc",
+    "flags": "-O2 -ffp-contract=fast",
+    "flags_b": "-O2 -ffp-contract=off",
+    "symbol": "fma_ppc",
+    "source_a": "float fma_ppc(float a, float b, float c) {\n    return a * b + c;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "\\bfmadds\\b"
+      ],
+      "b_contains": [
+        "\\bfmuls\\b",
+        "\\bfadds\\b"
+      ],
+      "summary": "-ffp-contract=fast emits fmadds; -ffp-contract=off emits fmuls followed by fadds."
+    }
+  }
+}

@@ -1,0 +1,35 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "ppc-wii17-counted-loop-bdnz",
+  "title": "On CodeWarrior Wii 1.7, -O4,p lowers counted loops to mtctr/bdnz whereas -O1 keeps cmpw+branch",
+  "sections": [
+    "ppc/mwcc-wii-1.7"
+  ],
+  "isa": "ppc-mwcc",
+  "symptoms": [
+    "loop-rotation"
+  ],
+  "patterns": [],
+  "fix": "Check -O4,p vs -O1 optimization flags when Wii loops use mtctr/bdnz CTR hardware loops.",
+  "notes": "Clean-room Freescale CodeWarrior Wii 1.7 CTR loop probe.",
+  "probe": {
+    "toolchain": "ppc/mwcc-wii-1.7",
+    "flags": "-O4,p -fp hard",
+    "flags_b": "-O1 -fp hard",
+    "symbol": "sum_wii17",
+    "source_a": "int sum_wii17(const int* a, int n) {\n    int s = 0;\n    int i;\n    for (i = 0; i < n; i++) s += a[i];\n    return s;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "\\bmtctr\\b",
+        "\\bbdnz\\b"
+      ],
+      "b_absent": [
+        "\\bbdnz\\b"
+      ],
+      "summary": "-O4,p lowers counted loop to mtctr/bdnz; -O1 uses compare+branch."
+    }
+  }
+}

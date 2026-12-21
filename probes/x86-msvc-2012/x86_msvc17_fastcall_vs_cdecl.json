@@ -1,0 +1,38 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x86-msvc17-fastcall-vs-cdecl",
+  "title": "On MSVC 2012 x86, __fastcall passes args 1-2 in ecx/edx with callee ret 4 while __cdecl reads all args from esp with ret 0",
+  "sections": [
+    "x86/msvc-17.00",
+    "x86/msvc",
+    "mw/c2-backend"
+  ],
+  "isa": "x86-msvc",
+  "symptoms": [
+    "calling-conv"
+  ],
+  "patterns": [
+    "return-shape"
+  ],
+  "fix": "Annotate __fastcall (or compile with /Gr) when x86 functions read args from ecx/edx and clean extra stack args with ret N.",
+  "notes": "Clean-room MSVC 2012 x86 calling-convention contrast.",
+  "probe": {
+    "toolchain": "x86/msvc-17.00",
+    "flags": "/O2 /GS- /Oy",
+    "symbol": "fc_x86",
+    "source_a": "int __fastcall fc_x86(int a, int b, int c) {\n    return a + b + c;\n}\n",
+    "source_b": "int __cdecl fc_x86(int a, int b, int c) {\n    return a + b + c;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "\\bret\\s+4\\b"
+      ],
+      "b_contains": [
+        "\\bret\\s+0\\b"
+      ],
+      "summary": "__fastcall uses ecx/edx + ret 4; __cdecl uses stack args + ret 0."
+    }
+  }
+}

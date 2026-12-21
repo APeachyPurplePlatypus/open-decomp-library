@@ -1,0 +1,34 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "mips-ido-53-float-int-cvt",
+  "title": "On MIPS IDO 5.3 (N64 SM64), (int)f emits trunc.w.s + mfc1 whereas (float)i emits mtc1 + cvt.s.w",
+  "sections": [
+    "mips/ido-5.3"
+  ],
+  "isa": "mips-ido",
+  "symptoms": [
+    "float-regalloc"
+  ],
+  "patterns": [],
+  "fix": "Identify trunc.w.s/mfc1 vs mtc1/cvt.s.w to distinguish float-to-int truncation from int-to-float conversion on IDO 5.3.",
+  "notes": "Clean-room SGI IDO 5.3 MIPS2 FP/integer conversion probe.",
+  "probe": {
+    "toolchain": "mips/ido-5.3",
+    "flags": "-O2 -mips2 -non_shared",
+    "symbol": "cvt_53",
+    "source_a": "int cvt_53(float f) {\n    return (int)f;\n}\n",
+    "source_b": "float cvt_53(int i) {\n    return (float)i;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "\\btrunc\\.w\\.s\\b"
+      ],
+      "b_contains": [
+        "\\bcvt\\.s\\.w\\b"
+      ],
+      "summary": "(int)f emits trunc.w.s; (float)i emits cvt.s.w on IDO 5.3."
+    }
+  }
+}

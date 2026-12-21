@@ -1,0 +1,34 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "mips-ido-62-sra-vs-srl",
+  "title": "On MIPS IDO 6.2, signed right shift emits sra whereas unsigned right shift emits srl",
+  "sections": [
+    "mips/ido-6.2"
+  ],
+  "isa": "mips-ido",
+  "symptoms": [
+    "extent"
+  ],
+  "patterns": [],
+  "fix": "Use signed int (s32) for sra and unsigned int (u32) for srl on IDO 6.2.",
+  "notes": "Clean-room SGI IDO 6.2 arithmetic vs logical shift contrast.",
+  "probe": {
+    "toolchain": "mips/ido-6.2",
+    "flags": "-O2 -mips2 -non_shared",
+    "symbol": "shr_62",
+    "source_a": "int shr_62(int x) {\n    return x >> 3;\n}\n",
+    "source_b": "unsigned int shr_62(unsigned int x) {\n    return x >> 3;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "\\bsra\\b"
+      ],
+      "b_contains": [
+        "\\bsrl\\b"
+      ],
+      "summary": "Signed right shift emits sra; unsigned emits srl on IDO 6.2."
+    }
+  }
+}

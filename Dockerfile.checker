@@ -3,19 +3,25 @@
 # cap_drop: ALL, mem_limit, cpus, and pids_limit. Communicates ONLY via `/spool` JSON files
 # with the network-only `odl-relay` sidecar container.
 
-# Stage 1: Build open-source GPLv2 GBA `agbcc` (pret/agbcc — GCC 2.95 Thumb C compiler)
+# Stage 1: Build open-source GPLv2 GBA `agbcc` & `old_agbcc` (pret/agbcc — GCC 2.95 Thumb C)
 FROM python:3.12-slim AS agbcc-builder
 RUN apt-get update \
  && apt-get install -y --no-install-recommends gcc libc6-dev make ca-certificates curl \
  && rm -rf /var/lib/apt/lists/* \
  && curl -fsSL https://github.com/pret/agbcc/archive/refs/heads/master.tar.gz -o /tmp/agbcc.tar.gz \
  && mkdir -p /tmp/agbcc && tar -xzf /tmp/agbcc.tar.gz -C /tmp/agbcc --strip-components=1 \
- && make -C /tmp/agbcc/gcc normal -j1 BASE_CFLAGS="-O2 -std=gnu11 -fcommon -fpermissive -Wno-error=incompatible-pointer-types -Wno-error=implicit-function-declaration -Wno-error=int-conversion -Wno-error=return-mismatch -Wno-error=implicit-int" \
+ && AGBCC_CFLAGS="-O2 -std=gnu11 -fcommon -fpermissive -Wno-error=incompatible-pointer-types -Wno-error=implicit-function-declaration -Wno-error=int-conversion -Wno-error=return-mismatch -Wno-error=implicit-int" \
+ && make -C /tmp/agbcc/gcc clean \
+ && make -C /tmp/agbcc/gcc old -j1 BASE_CFLAGS="$AGBCC_CFLAGS" \
+ && strip /tmp/agbcc/gcc/old_agbcc \
+ && cp /tmp/agbcc/gcc/old_agbcc /usr/local/bin/old_agbcc \
+ && make -C /tmp/agbcc/gcc clean \
+ && make -C /tmp/agbcc/gcc normal -j1 BASE_CFLAGS="$AGBCC_CFLAGS" \
  && strip /tmp/agbcc/gcc/agbcc \
  && cp /tmp/agbcc/gcc/agbcc /usr/local/bin/agbcc \
  && rm -rf /tmp/agbcc /tmp/agbcc.tar.gz
 
-# Stage 2: Air-gapped multi-architecture open-source compiler runtime (10 live compilers)
+# Stage 2: Air-gapped multi-architecture open-source compiler runtime (13 live compilers)
 FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -32,6 +38,10 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       gcc-arm-none-eabi \
       gcc-mipsel-linux-gnu \
+      gcc-powerpc-linux-gnu \
+      binutils-powerpc-linux-gnu \
+      gcc-i686-linux-gnu \
+      binutils-i686-linux-gnu \
       gcc-sh4-linux-gnu \
       binutils-sh4-linux-gnu \
       gcc-m68k-linux-gnu \
@@ -48,6 +58,7 @@ RUN apt-get update \
  && chown -R 10002:10002 /spool
 
 COPY --from=agbcc-builder /usr/local/bin/agbcc /usr/local/bin/agbcc
+COPY --from=agbcc-builder /usr/local/bin/old_agbcc /usr/local/bin/old_agbcc
 
 WORKDIR /app
 COPY odl/ /app/odl/

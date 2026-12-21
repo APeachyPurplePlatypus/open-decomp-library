@@ -1,0 +1,29 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "ppc-x360-14-volatile-vs-hoist",
+  "title": "On Xbox 360 Xenon MSVC 14.00, volatile pointers force repeated lwz loads whereas plain pointers hoist loads out of arithmetic",
+  "sections": [
+    "ppc/msvc-x360-14.00"
+  ],
+  "isa": "ppc-mwcc",
+  "symptoms": [
+    "load-order"
+  ],
+  "patterns": [],
+  "fix": "Add volatile qualification when Xenon MSVC 14.00 emits repeated lwz reloads from the same address.",
+  "notes": "Clean-room Xbox 360 Xenon MSVC 14.00 volatile load barrier probe.",
+  "probe": {
+    "toolchain": "ppc/msvc-x360-14.00",
+    "flags": "/O2",
+    "symbol": "vol_x360_14",
+    "source_a": "int vol_x360_14(const volatile int* p) {\n    return *p + *p;\n}\n",
+    "source_b": "int vol_x360_14(const int* p) {\n    return *p + *p;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "b_insns_lt_a": true,
+      "summary": "volatile int* emits two lwz loads; plain int* loads once and shifts/adds."
+    }
+  }
+}

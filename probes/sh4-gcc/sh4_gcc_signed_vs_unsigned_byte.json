@@ -1,0 +1,34 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "sh4-gcc-signed-vs-unsigned-byte",
+  "title": "On SuperH SH-4 GCC (Dreamcast), unsigned char widens via extu.b whereas signed char relies on sign-extending mov.b / exts.b",
+  "sections": [
+    "sh4/gcc"
+  ],
+  "isa": "sh4-gcc",
+  "symptoms": [
+    "extent"
+  ],
+  "patterns": [],
+  "fix": "Match unsigned char vs signed char on Dreamcast SH-4 GCC when extu.b appears or disappears after mov.b.",
+  "notes": "Clean-room SH-4 GCC byte load widening contrast (SH-4 mov.b inherently sign-extends).",
+  "probe": {
+    "toolchain": "sh4/gcc",
+    "flags": "-O2 -m4-single-only",
+    "symbol": "read_b_sh4",
+    "source_a": "int read_b_sh4(const unsigned char* p) {\n    return p[0];\n}\n",
+    "source_b": "int read_b_sh4(const signed char* p) {\n    return p[0];\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "\\bextu\\.b\\b"
+      ],
+      "b_absent": [
+        "\\bextu\\.b\\b"
+      ],
+      "summary": "SH-4 mov.b sign-extends natively, so unsigned char appends extu.b while signed char omits it."
+    }
+  }
+}

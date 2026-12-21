@@ -1,0 +1,35 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x86-gcc-omit-frame-pointer",
+  "title": "On IA-32 x86 GCC, -fno-omit-frame-pointer emits push ebp / mov esp, ebp frame setup omitted by -fomit-frame-pointer",
+  "sections": [
+    "x86/gcc"
+  ],
+  "isa": "x86-msvc",
+  "symptoms": [
+    "ebp-frame",
+    "frame-size"
+  ],
+  "patterns": [],
+  "fix": "Toggle -fomit-frame-pointer vs -fno-omit-frame-pointer to match ebp frame setup on IA-32 ELF GCC.",
+  "notes": "Clean-room IA-32 GCC frame-pointer omission contrast.",
+  "probe": {
+    "toolchain": "x86/gcc",
+    "flags": "-O2 -fno-omit-frame-pointer",
+    "flags_b": "-O2 -fomit-frame-pointer",
+    "symbol": "fp_frame_x86",
+    "source_a": "extern int ext_fn(int x);\nint fp_frame_x86(int x) {\n    return ext_fn(x + 1) + 2;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "push\\s+%?ebp"
+      ],
+      "b_absent": [
+        "push\\s+%?ebp"
+      ],
+      "summary": "-fno-omit-frame-pointer saves ebp; -fomit-frame-pointer omits it."
+    }
+  }
+}

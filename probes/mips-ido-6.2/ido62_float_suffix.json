@@ -1,0 +1,36 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "mips-ido-62-float-suffix-single-vs-double",
+  "title": "On MIPS IDO 6.2, omitting 'f' on a float literal forces double promotion (cvt.d.s / add.d / cvt.s.d)",
+  "sections": [
+    "mips/ido-6.2"
+  ],
+  "isa": "mips-ido",
+  "symptoms": [
+    "float-regalloc",
+    "extent"
+  ],
+  "patterns": [],
+  "fix": "Append the 'f' suffix (1.0f instead of 1.0) whenever unexpected cvt.d.s / add.d double promotions appear on IDO 6.2.",
+  "notes": "Clean-room SGI IDO 6.2 MIPS2 single-vs-double float literal promotion probe.",
+  "probe": {
+    "toolchain": "mips/ido-6.2",
+    "flags": "-O2 -mips2 -non_shared",
+    "symbol": "bump_f62",
+    "source_a": "float bump_f62(float x) {\n    return x + 1.0f;\n}\n",
+    "source_b": "float bump_f62(float x) {\n    return x + 1.0;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "^add\\.s\\s+"
+      ],
+      "b_contains": [
+        "^cvt\\.d\\.s\\s+",
+        "^add\\.d\\s+"
+      ],
+      "summary": "1.0f keeps single-precision add.s on IDO 6.2; unsuffixed 1.0 promotes through cvt.d.s / add.d."
+    }
+  }
+}

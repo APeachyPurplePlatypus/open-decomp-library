@@ -1,0 +1,29 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x64-gcc-restrict-alias",
+  "title": "On SysV AMD64 GCC, __restrict pointers eliminate redundant reloads across intervening writes",
+  "sections": [
+    "x64/gcc"
+  ],
+  "isa": "x64-gcc",
+  "symptoms": [
+    "load-order"
+  ],
+  "patterns": [],
+  "fix": "Add __restrict on non-aliasing pointer arguments when x64 GCC keeps *src cached in a register across stores.",
+  "notes": "Clean-room SysV AMD64 GCC alias-analysis contrast.",
+  "probe": {
+    "toolchain": "x64/gcc",
+    "flags": "-O2",
+    "symbol": "accum_x64gcc",
+    "source_a": "void accum_x64gcc(int* __restrict dst, const int* __restrict src) {\n    dst[0] = *src;\n    dst[1] = *src + 1;\n    dst[2] = *src + 2;\n}\n",
+    "source_b": "void accum_x64gcc(int* dst, const int* src) {\n    dst[0] = *src;\n    dst[1] = *src + 1;\n    dst[2] = *src + 2;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_insns_lt_b": true,
+      "summary": "__restrict loads *src once; aliased pointers reload *src after each write to dst."
+    }
+  }
+}

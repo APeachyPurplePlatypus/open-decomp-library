@@ -1,0 +1,29 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "arm-gcc-thumb-vs-arm-mode",
+  "title": "On ARM GCC (arm7tdmi), -mthumb returns via bx lr with narrow Thumb ops whereas -marm emits conditional 32-bit ARM instructions",
+  "sections": [
+    "arm/gcc"
+  ],
+  "isa": "arm-gcc",
+  "symptoms": [
+    "thumb-mode"
+  ],
+  "patterns": [],
+  "fix": "Confirm -mthumb vs -marm per-function mode (or __attribute__((target(\"arm\")))) on GBA/NDS ARM GCC units.",
+  "notes": "Clean-room arm-none-eabi-gcc ARM7TDMI Thumb vs ARM ISA mode contrast.",
+  "probe": {
+    "toolchain": "arm/gcc",
+    "flags": "-O2 -mcpu=arm7tdmi -mthumb",
+    "flags_b": "-O2 -mcpu=arm7tdmi -marm",
+    "symbol": "clamp_arm",
+    "source_a": "int clamp_arm(int x, int lo) {\n    return (x < lo) ? lo : x;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "b_insns_lt_a": true,
+      "summary": "32-bit -marm uses predicated movlt without a branch; -mthumb emits a conditional branch."
+    }
+  }
+}

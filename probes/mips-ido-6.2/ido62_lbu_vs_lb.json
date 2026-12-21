@@ -1,0 +1,34 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "mips-ido-62-lbu-vs-lb",
+  "title": "On MIPS IDO 6.2, unsigned char* emits zero-extending lbu while signed char* emits sign-extending lb",
+  "sections": [
+    "mips/ido-6.2"
+  ],
+  "isa": "mips-ido",
+  "symptoms": [
+    "extent"
+  ],
+  "patterns": [],
+  "fix": "Match unsigned char (u8) vs signed char (s8) pointer types to switch between lbu and lb on IDO 6.2.",
+  "notes": "Clean-room SGI IDO 6.2 byte-load signedness contrast.",
+  "probe": {
+    "toolchain": "mips/ido-6.2",
+    "flags": "-O2 -mips2 -non_shared",
+    "symbol": "load_b62",
+    "source_a": "int load_b62(const unsigned char* p) {\n    return p[0];\n}\n",
+    "source_b": "int load_b62(const signed char* p) {\n    return p[0];\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "\\blbu\\b"
+      ],
+      "b_contains": [
+        "\\blb\\b"
+      ],
+      "summary": "unsigned char* emits lbu; signed char* emits lb on IDO 6.2."
+    }
+  }
+}

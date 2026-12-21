@@ -1,0 +1,41 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "arm-old-agbcc-signed-vs-unsigned-byte",
+  "title": "On GBA old_agbcc (early GCC 2.95), signed char loads emit ldrsb/asr sign-extension while unsigned char emits bare ldrb",
+  "sections": [
+    "arm/old-agbcc",
+    "arm/agbcc"
+  ],
+  "isa": "arm-gcc",
+  "symptoms": [
+    "thumb-mode",
+    "extent"
+  ],
+  "patterns": [
+    "width-extend"
+  ],
+  "fix": "Match s8 vs u8 pointer signedness when early GBA old_agbcc emits extra lsl/asr or ldrsb around byte loads.",
+  "notes": "Clean-room GBA pret/old_agbcc Thumb-1 probe comparing unsigned char* vs signed char* indexed loads.",
+  "probe": {
+    "toolchain": "arm/old-agbcc",
+    "flags": "-O2 -mthumb-interwork",
+    "symbol": "read_b_old",
+    "source_a": "int read_b_old(const unsigned char* p) {\n    return p[1];\n}\n",
+    "source_b": "int read_b_old(const signed char* p) {\n    return p[1];\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "\\bldrb\\b"
+      ],
+      "a_absent": [
+        "\\b(?:ldrsb|asrs?)\\b"
+      ],
+      "b_contains": [
+        "\\b(?:ldrsb|asrs?)\\b"
+      ],
+      "summary": "unsigned char* emits bare ldrb; signed char* adds ldrsb or asr sign-extension on old_agbcc."
+    }
+  }
+}
