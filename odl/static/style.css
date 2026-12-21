@@ -86,6 +86,8 @@
   --rack-face-b: #16130f;
   --rack-bevel: rgb(255 215 140 / 0.24);
   --rack-shadow: rgb(0 0 0 / 0.72);
+  --tab-grad: linear-gradient(90deg, #1d7a3d 0%, #5ee68a 48%, #26994d 100%);
+  --tab-border: rgb(150 255 185 / 0.55);
 
   /* Prism C/C++ syntax tokens (Amber CRT, high readability) */
   --code-kw: #ff9c6e;
@@ -136,6 +138,8 @@
   --rack-face-b: #0c140e;
   --rack-bevel: rgb(140 255 175 / 0.22);
   --rack-shadow: rgb(0 0 0 / 0.75);
+  --tab-grad: linear-gradient(90deg, #b88228 0%, #f5d388 48%, #c78d2e 100%);
+  --tab-border: rgb(255 235 180 / 0.52);
 
   --code-kw: #9effb9;
   --code-fn: #70e8ff;
@@ -181,6 +185,8 @@
   --rack-face-b: #574f42;
   --rack-bevel: rgb(255 250 240 / 0.55);
   --rack-shadow: rgb(40 32 20 / 0.22);
+  --tab-grad: linear-gradient(90deg, #126131 0%, #2ea65c 48%, #16753b 100%);
+  --tab-border: rgb(180 240 200 / 0.5);
 
   --code-kw: #a81823;
   --code-fn: #1842a8;
@@ -672,8 +678,8 @@ main {
 .tape-tab {
   height: 7px; flex: none;
   margin: 2px 5px 4px;
-  background: linear-gradient(90deg, #b88228 0%, #f5d388 45%, #c78d2e 100%);
-  border: 1px solid rgb(255 235 180 / 0.5);
+  background: var(--tab-grad);
+  border: 1px solid var(--tab-border);
   box-shadow: 0 1px 2px rgb(0 0 0 / 0.6);
 }
 .tape-tab.open {

@@ -1011,7 +1011,7 @@ class LibraryApp:
             '<div class="holorack-head">'
             '<div class="holorack-title"><h2>// HOLOTAPE ARCHIVE RACK</h2>'
             f'<span class="pill" id="odl-stack-count">{len(claims_asc)} tapes</span>'
-            '<span class="small muted mono">BRASS LOCK TAB = COMPILER-VERIFIED · OPEN NOTCH = PENDING</span></div>'
+            '<span class="small muted mono">LOCK TAB = COMPILER-VERIFIED · OPEN NOTCH = PENDING</span></div>'
             '<div class="holorack-filters" role="group" aria-label="Filter holotape cartridges">'
             f'<button type="button" data-stack-filter="all" aria-pressed="true">All ({len(claims_asc)})</button>'
             '<button type="button" data-stack-filter="x64" aria-pressed="false">x64</button>'
