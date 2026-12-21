@@ -90,6 +90,16 @@ _COVER_THEMES = {
 }
 
 
+def _fit_text(text: str, max_chars: int) -> str:
+    t = " ".join((text or "").split())
+    if len(t) <= max_chars:
+        return t
+    cut = t[:max_chars - 1].rsplit(" ", 1)[0]
+    if len(cut) < max_chars // 2:
+        cut = t[:max_chars - 1]
+    return cut.rstrip(" ,·/-") + "…"
+
+
 def cover_svg(
     theme_key: str,
     eyebrow: str,
@@ -99,49 +109,56 @@ def cover_svg(
     version_tag: str = "",
     compact: bool = False,
 ) -> str:
-    """Archival spine-creased hardcover SVG jacket (title shown ONCE cleanly; zero inline styles)."""
+    """Tactical archive dossier header SVG (dynamic pill widths & adaptive font sizing; zero mid-word clipping)."""
     c1, c2, acc1, acc2, def_eye, def_head = _COVER_THEMES.get(theme_key, _COVER_THEMES["commons"])
-    eye = esc((eyebrow or def_eye).upper()[:30])
-    head = esc((headline or def_head)[:24])
-    tag = esc(corner_tag.upper()[:12]) if corner_tag else ""
-    vtag = esc(version_tag[:14]) if version_tag else ""
-    gid = esc(f"g-{theme_key}-{abs(hash(headline + eyebrow)) % 9999}")
-    h = 134 if compact else 176
+    raw_eye = (eyebrow or def_eye).upper()
+    raw_head = headline or def_head
+    raw_tag = corner_tag.upper() if corner_tag else ""
+    raw_vtag = version_tag or ""
+
+    eye = esc(_fit_text(raw_eye, 42))
+    head = esc(_fit_text(raw_head, 30))
+    tag = esc(_fit_text(raw_tag, 18)) if raw_tag else ""
+    vtag = esc(_fit_text(raw_vtag, 16)) if raw_vtag else ""
+    gid = esc(f"g-{theme_key}-{abs(hash(raw_head + raw_eye)) % 9999}")
+    h = 138 if compact else 176
+
+    tag_w = max(54, len(raw_tag[:18]) * 6.4 + 18) if tag else 0
     tag_svg = (
-        f'<rect x="28" y="14" width="{max(44, len(tag) * 6.8 + 16):.0f}" height="20" rx="3" '
-        f'fill="rgba(9,12,16,0.72)" stroke="{acc1}" stroke-opacity="0.45"/>'
-        f'<text x="36" y="27.5" fill="#f1f4f8" font-family="Ioskeley Mono, monospace" font-size="9.5" font-weight="600">{tag}</text>'
+        f'<rect x="18" y="14" width="{tag_w:.0f}" height="21" '
+        f'fill="rgba(6,10,16,0.78)" stroke="{acc1}" stroke-opacity="0.65"/>'
+        f'<text x="{18 + tag_w / 2:.1f}" y="28" text-anchor="middle" fill="#eef4fa" '
+        f'font-family="Ioskeley Mono, monospace" font-size="9.2" font-weight="700" letter-spacing="0.06em">{tag}</text>'
     ) if tag else ""
-    ver_w = max(44, len(vtag) * 6.6 + 14) if vtag else 0
+
+    ver_w = max(50, len(raw_vtag[:16]) * 6.4 + 16) if vtag else 0
     ver_svg = (
-        f'<rect x="{306 - ver_w:.0f}" y="14" width="{ver_w:.0f}" height="20" rx="3" '
-        f'fill="rgba(9,12,16,0.58)" stroke="rgba(255,255,255,0.2)"/>'
-        f'<text x="{306 - ver_w / 2:.0f}" y="27.5" text-anchor="middle" fill="{acc1}" '
-        f'font-family="Ioskeley Mono, monospace" font-size="9.5" font-weight="600">{vtag}</text>'
+        f'<rect x="{302 - ver_w:.0f}" y="14" width="{ver_w:.0f}" height="21" '
+        f'fill="rgba(6,10,16,0.72)" stroke="rgba(255,255,255,0.28)"/>'
+        f'<text x="{302 - ver_w / 2:.1f}" y="28" text-anchor="middle" fill="{acc1}" '
+        f'font-family="Ioskeley Mono, monospace" font-size="9.2" font-weight="600">{vtag}</text>'
     ) if vtag else ""
-    fsz = 17.5 if len(headline or def_head) > 18 else (19.5 if len(headline or def_head) > 13 else 22.5)
+
+    eye_fsz = 8.4 if len(raw_eye) > 32 else 9.4
+    head_len = len(raw_head)
+    fsz = 16.5 if head_len > 22 else (18.5 if head_len > 16 else 21.5)
     return (
         f'<svg viewBox="0 0 320 {h}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="{head}">'
         f'<defs><linearGradient id="{gid}" x1="0" y1="0" x2="1" y2="1">'
         f'<stop offset="0%" stop-color="{c1}"/><stop offset="100%" stop-color="{c2}"/></linearGradient></defs>'
         f'<rect width="320" height="{h}" fill="url(#{gid})"/>'
-        # Hardcover left book-spine binding crease + embossed gold bands
-        f'<rect x="0" y="0" width="16" height="{h}" fill="rgba(0,0,0,0.36)"/>'
-        f'<line x1="16.5" y1="0" x2="16.5" y2="{h}" stroke="rgba(255,255,255,0.16)" stroke-width="1"/>'
-        f'<line x1="18" y1="0" x2="18" y2="{h}" stroke="rgba(0,0,0,0.42)" stroke-width="1.5"/>'
-        f'<rect x="2" y="18" width="12" height="2" fill="{acc1}" fill-opacity="0.6"/>'
-        f'<rect x="2" y="{h - 22}" width="12" height="2" fill="{acc1}" fill-opacity="0.6"/>'
-        # Subtle Enclave schematic grid + corner reticle
-        f'<g stroke="rgba(255,255,255,0.05)" stroke-width="1">'
-        f'<line x1="18" y1="46" x2="320" y2="46"/><line x1="18" y1="92" x2="320" y2="92"/>'
-        f'<line x1="94" y1="0" x2="94" y2="{h}"/><line x1="170" y1="0" x2="170" y2="{h}"/><line x1="246" y1="0" x2="246" y2="{h}"/>'
+        # Tactical schematic grid + reticle accent
+        f'<g stroke="rgba(255,255,255,0.06)" stroke-width="1">'
+        f'<line x1="0" y1="48" x2="320" y2="48"/><line x1="0" y1="94" x2="320" y2="94"/>'
+        f'<line x1="80" y1="0" x2="80" y2="{h}"/><line x1="160" y1="0" x2="160" y2="{h}"/><line x1="240" y1="0" x2="240" y2="{h}"/>'
         '</g>'
-        f'<circle cx="278" cy="{h - 28}" r="50" fill="{acc1}" fill-opacity="0.14"/>'
-        f'<circle cx="296" cy="{h - 46}" r="24" fill="{acc2}" fill-opacity="0.18"/>'
-        f'<rect x="18" y="{h - 4}" width="302" height="4" fill="{acc1}" fill-opacity="0.8"/>'
+        f'<circle cx="274" cy="{h - 32}" r="48" fill="none" stroke="{acc1}" stroke-opacity="0.22" stroke-width="1"/>'
+        f'<circle cx="274" cy="{h - 32}" r="24" fill="{acc2}" fill-opacity="0.16"/>'
+        f'<rect x="0" y="0" width="4" height="{h}" fill="{acc1}" fill-opacity="0.85"/>'
+        f'<rect x="0" y="{h - 3}" width="320" height="3" fill="{acc1}" fill-opacity="0.78"/>'
         f'{tag_svg}{ver_svg}'
-        f'<text x="28" y="{h - 45}" fill="{acc1}" font-family="Ioskeley Mono, monospace" font-size="10" font-weight="600" letter-spacing="0.06em">{eye}</text>'
-        f'<text x="28" y="{h - 19}" fill="#f4f6f9" font-family="Katagami Sans, sans-serif" font-size="{fsz}" font-weight="700" letter-spacing="-0.02em">{head}</text>'
+        f'<text x="18" y="{h - 46}" fill="{acc1}" font-family="Ioskeley Mono, monospace" font-size="{eye_fsz}" font-weight="600" letter-spacing="0.04em">{eye}</text>'
+        f'<text x="18" y="{h - 18}" fill="#f4f7fb" font-family="Katagami Sans, sans-serif" font-size="{fsz}" font-weight="700" letter-spacing="-0.01em">{head}</text>'
         '</svg>'
     )
 

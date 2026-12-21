@@ -390,6 +390,8 @@ main {
   content: "// "; color: var(--accent); opacity: 0.75;
 }
 .card > .body { padding: 0.9rem 1rem 1rem; flex: 1; min-width: 0; }
+.card > .cover { border-bottom: 1px solid var(--line-strong); overflow: hidden; }
+.card > .cover svg { display: block; width: 100%; height: auto; }
 
 /* ------------------------------------------------------------------ Pip-Boy Compact Telemetry Strip (replaces big SaaS KPI boxes on secondary pages) */
 .fluid-stats {
@@ -810,6 +812,9 @@ table.grid th, table.grid td {
   text-align: left; padding: 0.52rem 0.65rem; border-bottom: 1px solid var(--line);
   vertical-align: top; overflow-wrap: anywhere;
 }
+table.grid td.mono:first-child { white-space: nowrap; overflow-wrap: normal; }
+table.grid td > .pill { margin-left: 0.35rem; vertical-align: middle; }
+table.grid td > .pill:first-child { margin-left: 0; }
 table.grid th {
   color: var(--accent-ink); font-family: var(--font-mono); font-size: 0.71rem;
   font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em;

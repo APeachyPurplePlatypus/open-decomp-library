@@ -20,7 +20,7 @@ import urllib.error
 import urllib.parse
 from typing import Any
 
-from . import brief as briefm, facts as factsm, isa as isam, mcp as mcpm, profiles as profm, store, ui, web_auth as authm
+from . import backup as backupm, brief as briefm, facts as factsm, isa as isam, mcp as mcpm, profiles as profm, store, ui, web_auth as authm
 
 READ_TOOLS = {
     "whoami", "list_sections", "list_claims", "get_claim", "find_fix",
@@ -210,6 +210,51 @@ class RateLimiter:
             return len(q)
 
 
+def _parse_project_meta(pr: profm.ProjectProfile) -> tuple[str, str, str]:
+    raw = re.sub(r"\s+Shelf\s*$", "", pr.title, flags=re.I).strip()
+    m = re.match(r"^(.+?)\s*\(([^)]+)\)\s*$", raw)
+    if m:
+        name = m.group(1).strip()
+        ver_raw = m.group(2).strip()
+        ver = ver_raw if (ver_raw.startswith("v") or not ver_raw[0].isdigit() or " " in ver_raw) else f"v{ver_raw}"
+        if "SporeApp" in ver:
+            ver = "2008 Win32"
+    else:
+        name, ver = raw, ""
+    name = name.replace("TES IV: ", "")
+    mw_labels = {
+        "mw/havok": "Havok", "mw/gamebryo": "Gamebryo", "mw/scaleform": "Scaleform",
+        "mw/umbra": "Umbra", "mw/renderware": "RenderWare 4", "mw/eastl": "EASTL",
+    }
+    mws = [mw_labels[s] for s in pr.inherits_sections if s in mw_labels]
+    stack_summary = " · ".join(mws) if mws else f"{pr.default_isa} target"
+    return name, ver, stack_summary
+
+
+def _project_applicable_claims(pr: profm.ProjectProfile, claims: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Return deduplicated claims strictly compatible with `pr`'s ISA pack(s) and inherited sections."""
+    inh = set(pr.inherits_sections)
+    proj_tc_vers = {s["slug"] for s in pr.sections if s.get("kind") == "toolchain" and s.get("version")}
+    exact: list[dict[str, Any]] = []
+    general: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for c in claims:
+        cid = c["id"]
+        if cid in seen:
+            continue
+        if c["isa_pack"] not in pr.isa_packs and c["isa_pack"] != "base":
+            continue
+        c_secs = set(c.get("sections") or ())
+        if inh and c_secs and not (c_secs & inh):
+            continue
+        seen.add(cid)
+        if proj_tc_vers and (c_secs & proj_tc_vers):
+            exact.append(c)
+        else:
+            general.append(c)
+    return exact + general
+
+
 class LibraryApp:
     """Thread-safe application state holding SQLite path, profile, auth config, and optional facts DB."""
 
@@ -231,6 +276,7 @@ class LibraryApp:
             base_url=self._base_url, default_open=profile.public_read
         )
         self.oauth_opener = oauth_opener
+        self.backup_scheduler: backupm.BackupScheduler | None = None
         self.limiter = RateLimiter()
         self.write_lock = threading.Lock()
         self._key_lock = threading.Lock()
@@ -675,7 +721,7 @@ class LibraryApp:
   </div>
 </footer>
 <dialog id="odl-palette" class="palette" aria-label="Quick jump">
-  <div class="phead"><input id="odl-pinput" type="search" placeholder="Jump to project shelf, compiler section, claim L0001, roadmap..." autocomplete="off"></div>
+  <div class="phead"><input id="odl-pinput" type="search" placeholder="Jump to archive, compiler section, claim L0001, roadmap..." autocomplete="off"></div>
   <ul id="odl-plist"></ul>
 </dialog>
 <script src="{ui.esc(self.asset_url('odl.js'))}" defer></script>{hl_scripts}{"".join(f'<script src="{ui.esc(self.asset_url(sc))}" defer></script>' for sc in extra_scripts)}
@@ -855,29 +901,9 @@ class LibraryApp:
         all_projs.sort(key=lambda pid: (proj_order.index(pid) if pid in proj_order else 99, pid))
         loaded_projs = [profm.load_profile(pid) for pid in all_projs]
 
-        def _parse_project(pr: profm.ProjectProfile) -> tuple[str, str, str]:
-            raw = re.sub(r"\s+Shelf\s*$", "", pr.title, flags=re.I).strip()
-            m = re.match(r"^(.+?)\s*\(([^)]+)\)\s*$", raw)
-            if m:
-                name = m.group(1).strip()
-                ver_raw = m.group(2).strip()
-                ver = ver_raw if (ver_raw.startswith("v") or not ver_raw[0].isdigit() or " " in ver_raw) else f"v{ver_raw}"
-                if "SporeApp" in ver:
-                    ver = "2008 Win32"
-            else:
-                name, ver = raw, ""
-            name = name.replace("TES IV: ", "")
-            mw_labels = {
-                "mw/havok": "Havok", "mw/gamebryo": "Gamebryo", "mw/scaleform": "Scaleform",
-                "mw/umbra": "Umbra", "mw/renderware": "RenderWare 4", "mw/eastl": "EASTL",
-            }
-            mws = [mw_labels[s] for s in pr.inherits_sections if s in mw_labels]
-            stack_summary = " · ".join(mws) if mws else f"{pr.default_isa} target"
-            return name, ver, stack_summary
-
         sec_proj_map: dict[str, list[str]] = {}
         for pr in loaded_projs:
-            short, _, _ = _parse_project(pr)
+            short, _, _ = _parse_project_meta(pr)
             for slug in pr.inherits_sections:
                 sec_proj_map.setdefault(slug, []).append(short)
 
@@ -885,8 +911,8 @@ class LibraryApp:
         proj_rows = []
         proj_meta_list = []
         for idx, pr in enumerate(loaded_projs):
-            name, ver, stack_summary = _parse_project(pr)
-            inh = sum(sec_counts.get(slug, 0) for slug in pr.inherits_sections)
+            name, ver, stack_summary = _parse_project_meta(pr)
+            inh = len(_project_applicable_claims(pr, claims))
             tc_list = [s["slug"] for s in pr.sections if s.get("kind") == "toolchain" and s.get("version")]
             tc_label = " + ".join(tc_list[:2]) or pr.default_isa
             access = "PRIVATE" if not pr.public_read else "OPEN"
@@ -1164,7 +1190,7 @@ class LibraryApp:
             '<div class="head">'
             f'<div><h1>{ui.esc(h1_txt)}</h1><div class="sub">{ui.esc(sub_txt)} ({len(claims)} shown)</div></div>'
             f'<div class="side">{sec_feed_btn}{new_btn}<div class="seg" role="group" aria-label="View">'
-            '<a href="/">Shelves</a><a href="/catalog" aria-current="page">Catalog</a>'
+            '<a href="/">Archives</a><a href="/catalog" aria-current="page">Catalog</a>'
             '</div></div></div>'
         )
         body = (
@@ -1184,15 +1210,24 @@ class LibraryApp:
         try:
             pr = profm.load_profile(profile_id)
         except FileNotFoundError:
-            return 404, self._page("Shelf not found", f'<div class="card"><div class="body">Project shelf {ui.esc(profile_id)} not found.</div></div>', "shelves", theme, density, user=user)
+            return 404, self._page("Archive not found", f'<div class="card"><div class="body">Archive {ui.esc(profile_id)} not found.</div></div>', "shelves", theme, density, user=user)
 
         conn = self._conn()
         try:
-            claims = [c for c in store.list_claims(conn, {"limit": 200}) if c["isa_pack"] in pr.isa_packs or set(c["sections"]) & set(pr.inherits_sections)]
+            claims = _project_applicable_claims(pr, store.list_claims(conn, {"limit": 200}))
         finally:
             conn.close()
 
-        cov = ui.cover_svg(pr.id, f"{pr.default_isa} · {', '.join(pr.oracles)}", pr.title, "PROJECT SHELF", compact=True)
+        clean_name, ver_tag, _ = _parse_project_meta(pr)
+        page_h1 = f"{clean_name} ({ver_tag})" if ver_tag else clean_name
+        cov = ui.cover_svg(
+            pr.id,
+            f"{pr.default_isa} · {' · '.join(pr.oracles)}",
+            clean_name,
+            "ARCHIVE",
+            version_tag=ver_tag,
+            compact=True,
+        )
         sec_pills = "".join(f'<a class="pill sec" href="/catalog?section={ui.esc(s)}">{ui.esc(s)}</a>' for s in pr.inherits_sections)
         rubric_rows = "".join(
             f"<tr><td class='mono'><strong>{ui.esc(chk['id'])}</strong></td><td><span class='pill'>{ui.esc(chk.get('severity',''))}</span></td>"
@@ -1210,12 +1245,12 @@ class LibraryApp:
             )
         flags_default = (pr.flag_variants or {}).get("default") or "—"
         body = (
-            f'<div class="head"><div><h1>{ui.esc(pr.title)}</h1><div class="sub">{ui.esc(pr.subtitle)}</div></div>'
-            f'<div class="side"><a class="pill" href="/">Back to shelves</a></div></div>'
+            f'<div class="head"><div><h1>{ui.esc(page_h1)}</h1><div class="sub">{ui.esc(pr.subtitle)}</div></div>'
+            f'<div class="side"><a class="pill" href="/">&larr; Archives</a></div></div>'
             + ui.stat_cards([
                 {"label": "Default ISA", "value": pr.default_isa, "sub": "Local zero-leak diff pack", "tone": "accent"},
                 {"label": "Inherited sections", "value": len(pr.inherits_sections), "sub": "Toolchains & middleware", "tone": "good"},
-                {"label": "Applicable claims", "value": len(claims), "sub": "Matched by ISA & sections", "href": f"/catalog?isa={pr.default_isa}"},
+                {"label": "Applicable claims", "value": len(claims), "sub": f"Strictly {pr.default_isa} matched", "href": f"/catalog?isa={pr.default_isa}"},
                 {"label": "Rubric checks", "value": len((pr.rubric or {}).get("checks") or []), "sub": (pr.rubric or {}).get("version", ""), "tone": "warn"},
             ])
             + '<div class="split"><div class="stack">'
@@ -1232,7 +1267,7 @@ class LibraryApp:
             + f'<p class="small muted">{ui.esc((pr.policy or {}).get("forbidden_note", ""))}</p>'
             + '</div></div></div></div>'
         )
-        return 200, self._page(pr.title, body, "shelves", theme, density, user=user)
+        return 200, self._page(page_h1, body, "shelves", theme, density, user=user)
 
     def render_sections(self, theme: str, density: str, *, user: dict[str, Any] | None = None) -> bytes:
         conn = self._conn()
@@ -2047,7 +2082,7 @@ class LibraryApp:
                 f'<div class="sub">Authenticated as <span class="mono">{ui.esc(user["login"])}</span></div></div></div>'
                 '<div class="card"><div class="body">'
                 '<p>You are signed in and ready to post claims, confirm findings, create roadmaps, or manage API keys.</p>'
-                '<p><a class="btn primary" href="/keys">Manage API keys</a> <a class="btn" href="/new">+ New claim</a> <a class="btn" href="/">Back to shelves</a></p>'
+                '<p><a class="btn primary" href="/keys">Manage API keys</a> <a class="btn" href="/new">+ New claim</a> <a class="btn" href="/">Back to archives</a></p>'
                 '</div></div>'
             )
             return self._page("Sign in", body, "login", theme, density, user=user, notice=notice)
@@ -2069,7 +2104,7 @@ class LibraryApp:
                 '<p class="small">GitHub sign-in is not configured on this instance yet. Set <code class="mono">GITHUB_CLIENT_ID</code> and '
                 '<code class="mono">GITHUB_CLIENT_SECRET</code> in the container environment with callback URL:</p>'
                 f'<pre>{ui.esc(cb)}</pre>'
-                '<p class="small muted">Reading shelves, browsing claims, and connecting read-only MCP clients still work without signing in.</p>'
+                '<p class="small muted">Browsing archives, reading claims, and connecting read-only MCP clients still work without signing in.</p>'
                 '</div></div>'
             )
 
@@ -2305,7 +2340,10 @@ def make_handler(app: LibraryApp):
                     mc_cnt = conn.execute("SELECT COUNT(DISTINCT claim_id) FROM confirmations WHERE is_machine = 1 AND agrees = 1").fetchone()[0]
                 finally:
                     conn.close()
-                return self._send_json(200, {"ok": True, "profile": app.profile.id, "claims": c_cnt, "sections": s_cnt, "machine_verified": mc_cnt})
+                payload: dict[str, Any] = {"ok": True, "profile": app.profile.id, "claims": c_cnt, "sections": s_cnt, "machine_verified": mc_cnt}
+                if app.backup_scheduler is not None:
+                    payload["backups"] = app.backup_scheduler.status()
+                return self._send_json(200, payload)
 
             if path == "/start.md":
                 conn = app._conn()

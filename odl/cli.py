@@ -21,6 +21,7 @@ import sys
 
 from . import (
     __version__,
+    backup as backupm,
     checker as checkerm,
     diff as diffm,
     importers as impm,
@@ -297,6 +298,12 @@ def _cmd_checker(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_backup(args: argparse.Namespace) -> int:
+    res = backupm.backup_sqlite(args.db, args.dir or None, keep=args.keep)
+    print(json.dumps(res, indent=2))
+    return 0 if res.get("ok") else 1
+
+
 def _cmd_serve(args: argparse.Namespace) -> int:
     prof = profm.load_profile(args.profile)
     base_url = args.base_url or f"http://{args.host}:{args.port}"
@@ -313,6 +320,16 @@ def _cmd_serve(args: argparse.Namespace) -> int:
                 impm.seed_roadmaps(conn, args.seed_roadmaps, actor)
         finally:
             conn.close()
+    bk_hours = args.backup_hours if args.backup_hours is not None else float(os.environ.get("ODL_BACKUP_HOURS") or "0")
+    bk_keep = args.backup_keep if args.backup_keep is not None else int(os.environ.get("ODL_BACKUP_KEEP") or "14")
+    if bk_hours > 0:
+        app.backup_scheduler = backupm.BackupScheduler(
+            args.db,
+            args.backup_dir or os.environ.get("ODL_BACKUP_DIR") or None,
+            interval_hours=bk_hours,
+            keep=bk_keep,
+        )
+        app.backup_scheduler.start()
     srv = srvm.create_server(app, host=args.host, port=args.port)
     print(f"Serving {prof.title} ({prof.id}) on {base_url} (MCP: {base_url}/mcp, start.md: {base_url}/start.md)", flush=True)
     try:
@@ -320,6 +337,8 @@ def _cmd_serve(args: argparse.Namespace) -> int:
     except KeyboardInterrupt:
         pass
     finally:
+        if app.backup_scheduler is not None:
+            app.backup_scheduler.stop()
         srv.server_close()
     return 0
 
@@ -404,6 +423,11 @@ def main(argv: list[str] | None = None) -> int:
     p_chk.add_argument("--toolchain", default="", help="Only verify probes for this toolchain slug")
     p_chk.add_argument("--toolchains", help="Path to a toolchains.json registry")
 
+    p_bk = sub.add_parser("backup", help="Take an atomic, integrity-checked online SQLite snapshot")
+    p_bk.add_argument("--db", required=True)
+    p_bk.add_argument("--dir", default="", help="Output backup directory (default: <db_dir>/backups)")
+    p_bk.add_argument("--keep", type=int, default=14, help="Number of recent snapshots to keep")
+
     p_srv = sub.add_parser("serve", help="Run The Open Decompilation Library HTTP + MCP server")
     p_srv.add_argument("--db", required=True)
     p_srv.add_argument("--facts", default="")
@@ -413,6 +437,9 @@ def main(argv: list[str] | None = None) -> int:
     p_srv.add_argument("--base-url", default="")
     p_srv.add_argument("--seed-probes", default="")
     p_srv.add_argument("--seed-roadmaps", default="")
+    p_srv.add_argument("--backup-hours", type=float, default=None, help="Periodic online SQLite backup interval in hours (or ODL_BACKUP_HOURS)")
+    p_srv.add_argument("--backup-keep", type=int, default=None, help="Max SQLite backup snapshots to keep (or ODL_BACKUP_KEEP)")
+    p_srv.add_argument("--backup-dir", default="", help="Snapshot output dir (or ODL_BACKUP_DIR)")
 
     args = ap.parse_args(argv)
     if args.cmd == "isa":
@@ -435,6 +462,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_import_facts(args)
     if args.cmd == "checker":
         return _cmd_checker(args)
+    if args.cmd == "backup":
+        return _cmd_backup(args)
     if args.cmd == "serve":
         return _cmd_serve(args)
     return 2

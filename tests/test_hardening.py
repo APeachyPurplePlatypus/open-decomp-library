@@ -205,6 +205,27 @@ class ProductionHardeningTests(unittest.TestCase):
                 gh_srv.shutdown()
                 gh_srv.server_close()
 
+    def test_online_sqlite_backup_retention_and_healthz(self):
+        from odl import backup as backupm
+        with tempfile.TemporaryDirectory() as td:
+            db = pathlib.Path(td) / "odl.sqlite3"
+            bdir = pathlib.Path(td) / "backups"
+            prof = profiles.load_profile("commons")
+            app = server.LibraryApp(db, prof)
+            r1 = backupm.backup_sqlite(db, bdir, keep=2)
+            r2 = backupm.backup_sqlite(db, bdir, keep=2)
+            r3 = backupm.backup_sqlite(db, bdir, keep=2)
+            self.assertTrue(r1["ok"] and r2["ok"] and r3["ok"])
+            self.assertEqual(r3["kept"], 2)
+            self.assertEqual(len(backupm.list_backups(bdir)), 2)
+
+            sched = backupm.BackupScheduler(db, bdir, interval_hours=24, keep=2)
+            app.backup_scheduler = sched
+            st_d = sched.status()
+            self.assertTrue(st_d["enabled"])
+            self.assertEqual(st_d["count"], 2)
+            self.assertIsNotNone(st_d["last_at"])
+
 
 if __name__ == "__main__":
     unittest.main()
