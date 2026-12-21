@@ -6,7 +6,7 @@
 # Stage 1: Build open-source GPLv2 GBA `agbcc` (pret/agbcc — GCC 2.95 Thumb C compiler)
 FROM python:3.12-slim AS agbcc-builder
 RUN apt-get update \
- && apt-get install -y --no-install-recommends gcc make ca-certificates curl \
+ && apt-get install -y --no-install-recommends gcc libc6-dev make ca-certificates curl \
  && rm -rf /var/lib/apt/lists/* \
  && curl -fsSL https://github.com/pret/agbcc/archive/refs/heads/master.tar.gz -o /tmp/agbcc.tar.gz \
  && mkdir -p /tmp/agbcc && tar -xzf /tmp/agbcc.tar.gz -C /tmp/agbcc --strip-components=1 \

@@ -37,7 +37,9 @@ WRITE_TOOLS = {
 }
 
 STATIC_DIR = pathlib.Path(__file__).resolve().parent / "static"
-SKILL_MD_PATH = pathlib.Path(__file__).resolve().parent.parent / "skills" / "odl-decomp" / "SKILL.md"
+_REPO_SKILL_MD = pathlib.Path(__file__).resolve().parent.parent / "skills" / "odl-decomp" / "SKILL.md"
+_SHARE_SKILL_MD = pathlib.Path(sys.prefix) / "share" / "open-decomp-library" / "skills" / "odl-decomp" / "SKILL.md"
+SKILL_MD_PATH = _REPO_SKILL_MD if _REPO_SKILL_MD.is_file() else _SHARE_SKILL_MD
 
 # Fixed static allowlist (never arbitrary directory traversal)
 STATIC_FILES: dict[str, tuple[str, str]] = {

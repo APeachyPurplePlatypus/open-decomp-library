@@ -11,6 +11,7 @@ import json
 import os
 import pathlib
 import re
+import sys
 from typing import Any
 
 W_TITLE = 3.0
@@ -21,7 +22,9 @@ BODY_CAP = 2.0
 MAX_INFERRED = 3
 MIN_INFERRED_SCORE = 1.0
 
-DEFAULT_ISA_DIR = pathlib.Path(__file__).resolve().parent.parent / "profiles" / "isa"
+_REPO_ISA_DIR = pathlib.Path(__file__).resolve().parent.parent / "profiles" / "isa"
+_SHARE_ISA_DIR = pathlib.Path(sys.prefix) / "share" / "open-decomp-library" / "profiles" / "isa"
+DEFAULT_ISA_DIR = _REPO_ISA_DIR if _REPO_ISA_DIR.is_dir() else _SHARE_ISA_DIR
 
 
 @dataclasses.dataclass(frozen=True)

@@ -1,0 +1,116 @@
+name: PR Probe Diff Preview
+
+on:
+  pull_request:
+    paths:
+      - "probes/**/*.json"
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  preview-probes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install open-source cross-compilers for PR verification
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc g++ clang llvm \
+            gcc-arm-none-eabi gcc-mipsel-linux-gnu \
+            gcc-aarch64-linux-gnu gcc-sh4-linux-gnu gcc-m68k-linux-gnu \
+            gcc-mingw-w64-i686
+
+      - name: Validate and compile changed probes
+        id: run
+        run: |
+          python - <<'PY'
+          import json, os, pathlib, subprocess, sys
+          from odl import probe, toolchains
+
+          base_ref = os.environ.get("GITHUB_BASE_REF", "main")
+          diff_out = subprocess.check_output(
+              ["git", "diff", "--name-only", "--diff-filter=AM", f"origin/{base_ref}...HEAD", "--", "probes/"],
+              text=True,
+          ).splitlines()
+          changed = [p for p in diff_out if p.endswith(".json") and pathlib.Path(p).is_file()]
+          if not changed:
+              pathlib.Path("preview.md").write_text("<!-- odl-probe-preview -->\nNo added or modified probe files in this PR.\n", encoding="utf-8")
+              sys.exit(0)
+
+          reg = toolchains.discover_toolchains()
+          rows = []
+          details = []
+          any_fail = False
+
+          for rel in changed[:20]:
+              p = pathlib.Path(rel)
+              try:
+                  spec = probe.validate_probe_file(p)
+              except Exception as e:
+                  any_fail = True
+                  rows.append(f"| `{rel}` | — | **INVALID** | `{str(e)[:120]}` |")
+                  continue
+              pr = spec["probe"]
+              tc_id = pr["toolchain"]
+              tc = toolchains.resolve_toolchain(tc_id, reg)
+              if tc is None:
+                  rows.append(f"| `{rel}` | `{tc_id}` | VALID (needs `/toolchains:ro`) | Schema OK; will verify on air-gapped farm |")
+                  continue
+              res = probe.verify_probe(spec, reg)
+              prev = probe.compile_ab_preview(pr, reg)
+              if res["passed"]:
+                  rows.append(f"| `{rel}` | `{tc.id} {tc.version}` | **PASS** | A={prev.get('a_count',0)} · B={prev.get('b_count',0)} insns |")
+              else:
+                  any_fail = True
+                  rows.append(f"| `{rel}` | `{tc.id} {tc.version}` | **FAIL** | `{'; '.join(res.get('failures') or [res.get('error','')])[:120]}` |")
+              if prev.get("ok"):
+                  a_txt = "\n".join(prev.get("a_instructions") or [])
+                  b_txt = "\n".join(prev.get("b_instructions") or [])
+                  details.append(
+                      f"<details><summary><code>{spec['id']}</code> ({tc.id}) — A={prev['a_count']} vs B={prev['b_count']} insns</summary>\n\n"
+                      f"**Side A (`{pr.get('flags','')}`)**\n```asm\n{a_txt}\n```\n"
+                      f"**Side B (`{pr.get('flags_b') or pr.get('flags','')}`)**\n```asm\n{b_txt}\n```\n</details>"
+                  )
+
+          md = [
+              "<!-- odl-probe-preview -->",
+              "### ODL Clean-Room Probe Verification Preview",
+              "",
+              "| Probe | Compiler | Status | Details |",
+              "|---|---|---|---|",
+              *rows,
+              "",
+              *details,
+          ]
+          pathlib.Path("preview.md").write_text("\n".join(md) + "\n", encoding="utf-8")
+          if any_fail:
+              sys.exit(1)
+          PY
+
+      - name: Post or update sticky PR comment
+        if: always() && hashFiles('preview.md') != ''
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const body = fs.readFileSync('preview.md', 'utf8');
+            const { owner, repo } = context.repo;
+            const issue_number = context.issue.number;
+            const comments = await github.rest.issues.listComments({ owner, repo, issue_number });
+            const existing = comments.data.find(c => c.body && c.body.includes('<!-- odl-probe-preview -->'));
+            if (existing) {
+              await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
+            } else {
+              await github.rest.issues.createComment({ owner, repo, issue_number, body });
+            }
