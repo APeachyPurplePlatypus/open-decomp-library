@@ -2,6 +2,32 @@
 
 All notable changes to **The Open Decompilation Library (`odl`)** are documented in this file.
 
+## [0.3.0] — 2026-12-21
+
+Major cross-compiler intelligence, console symbol atlas, and developer workflow release for **The Open Decompilation Library (`odl`)**.
+
+### Zero-Leak Compiler & Flag Fingerprinter (`odl fingerprint` + `/playground`)
+- Added **`odl/fingerprint.py`** and the **`odl fingerprint`** CLI subcommand with **7 built-in compiler/flag sweep suites** (`x86-msvc`, `x64-msvc`, `ppc-mwcc`, `x360`, `mips-ido`, `gba-arm`, `x64-gnu`) supporting both remote air-gapped matrix sweeps and `--offline` local compilation. Target assembly **never leaves the user's machine** (`0 bytes uploaded`).
+- Added a collapsible **Zero-Leak Local Target Fingerprinter (100% browser-local, 0 bytes uploaded)** inside `/playground` Matrix with real-time client-side LCS exact + register-invariant mnemonic similarity scoring and a ranked candidate leaderboard.
+
+### Multi-Compiler Backend Pass Atlas (`/passes`, `/api/v1/passes`, MCP `list_compiler_passes`)
+- Generalized `c2.dll` compiler-pass cross-links into a **6-backend, 37-pass Multi-Compiler Pass Atlas** (`odl/passes.py`) covering **MSVC `c2.dll`** (12 passes linked to 10,326 MS-PDB symbols), **Xbox 360 Xenon MSVC** (3 passes), **CodeWarrior PPC `mwcc`** (6 passes), **SGI IDO MIPS `cfe`/`uopt`/`ugen`/`as1`** (5 passes), **GBA `pret/agbcc` GCC 2.95 RTL** (5 passes), and **Modern GCC & LLVM/Clang** (6 passes).
+- Generalized the **"Why Did `<Compiler>` Do That?"** insight cards on `/claim/<id>` and `/playground` across all 6 backends, preserving 100% backward compatibility with `/c2-passes` and `/api/v1/c2_passes`.
+
+### Console Symbol Atlas (`dtk` Importer), MWCC C++ Demangler & GameCube Twins
+- Added a generic clean-room **`decomp-toolkit` (`dtk`)** symbol & split-unit importer (`odl import-facts --format dtk --splits ...`) plus a pure-Python **Metrowerks CodeWarrior C++ demangler** (`decode_mwcc_mangled`) integrated into `/facts/twins`.
+- Added 3 GameCube project shelves (`melee`, `zeldaret-tp`, `zeldaret-tww`) and expanded the live Symbol Atlas to **9 mounted PC & console databases (`496,840` functions)** with live 3-way **Dolphin SDK** (`GXSet*`, `OSCreateThread`) and 2-way **Nintendo JSystem** (`J3DMaterial`, `JKRHeap`) cross-project twins alongside Gamebryo/Havok/Scaleform twins.
+
+### One-Command Clean-Room Probe Authoring (`odl prove`)
+- Added **`odl/prove.py`** and the **`odl prove`** CLI subcommand: validates clean-room sandbox rules, compiles A vs B remotely on the air-gapped ODL farm (or `--local` offline), auto-synthesizes regex assertions + ISA symptoms + matched backend passes, validates `odl.probe.v1`, and writes `--out <file.json>` or posts directly to `/api/v1/post_claim` (`--submit`).
+
+### 26 Live Air-Gapped Compilers & 206 Verified Clean-Room Probes
+- Added **4 new live compilers (`22 → 26`)**: GBA **`arm/old-agbcc`** (built alongside `agbcc` in `Dockerfile.checker`), **`ppc/gcc`** (PowerPC32 BE), **`x86/gcc`** (IA-32 ELF), and native ARM64 N64 **`mips/ido-6.2`** (`41` total sections, `26` Playground presets).
+- Authored **45 new clean-room synthetic probes (`161 → 206`)**, achieving **`206 / 206` (100%)** live verification across all **26 / 26** air-gapped compilers, and raised the `list_claims` cap from 200 to 1,000 so Home, Catalog, Shelves, Pass Atlas, and `Ctrl+K` display all 206+ claims.
+
+### Community & UI Polish
+- Added strict-CSP one-click **Copy Markdown** buttons to `/playground` (A/B & Matrix) and `/facts/twins`, plus PyPI/CI/GHCR/License badges and live UI screenshots in `README.md`.
+
 ## [0.2.0] — 2026-12-21
 
 Major ecosystem & live compiler-farm release for **The Open Decompilation Library (`odl`)**.

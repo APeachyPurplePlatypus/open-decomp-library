@@ -963,7 +963,7 @@ class LibraryApp:
     def build_jump_index(self) -> dict[str, Any]:
         conn = self._conn()
         try:
-            claims = store.list_claims(conn, {"limit": 200})
+            claims = store.list_claims(conn, {"limit": 500})
             secs = store.list_sections(conn)
             rms = store.list_roadmaps(conn)
         finally:
@@ -1008,7 +1008,7 @@ class LibraryApp:
     def render_shelves(self, theme: str, density: str, *, user: dict[str, Any] | None = None) -> bytes:
         conn = self._conn()
         try:
-            claims = store.list_claims(conn, {"limit": 200})
+            claims = store.list_claims(conn, {"limit": 500})
             secs = store.list_sections(conn)
             rms = store.list_roadmaps(conn)
         finally:
@@ -1264,7 +1264,7 @@ class LibraryApp:
             isa_f = (query.get("isa") or [""])[0]
             author_f = (query.get("author") or [""])[0].strip()
             sort_f = (query.get("sort") or [""])[0].strip().lower()
-            claims = store.list_claims(conn, {"section": sec_f, "isa": isa_f, "author": author_f, "limit": 200})
+            claims = store.list_claims(conn, {"section": sec_f, "isa": isa_f, "author": author_f, "limit": 500})
             secs = store.list_sections(conn)
         finally:
             conn.close()
@@ -1377,7 +1377,7 @@ class LibraryApp:
 
         conn = self._conn()
         try:
-            claims = _project_applicable_claims(pr, store.list_claims(conn, {"limit": 200}))
+            claims = _project_applicable_claims(pr, store.list_claims(conn, {"limit": 500}))
         finally:
             conn.close()
 

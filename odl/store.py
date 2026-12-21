@@ -1589,7 +1589,7 @@ def list_claims(conn: sqlite3.Connection, data: dict[str, Any] | None = None) ->
         params.append(str(d["author"]).strip())
     if not d.get("include_duplicates"):
         where.append("NOT EXISTS (SELECT 1 FROM claim_duplicates cd WHERE cd.claim_id = c.id)")
-    limit = min(200, max(1, int(d.get("limit") or 50)))
+    limit = min(1000, max(1, int(d.get("limit") or 50)))
     rows = conn.execute(
         f"SELECT c.* FROM claims c WHERE {' AND '.join(where)} ORDER BY c.seq DESC LIMIT ?",
         params + [limit],
