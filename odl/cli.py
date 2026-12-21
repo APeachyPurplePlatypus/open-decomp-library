@@ -4,6 +4,8 @@ Subcommands:
   odl isa list | show <pack>
   odl profile list | show <name>
   odl diff [--isa PACK] [--symbol NAME] [--explain] [--json] [--query --url URL] [FILE|-]
+  odl decompme <SLUG_OR_URL> [--isa PACK] [--toolchain TC] [--url URL] [--no-query] [--explain] [--json]
+  odl watch <PATH...> [--cmd CMD] [--diff-file FILE] [--isa PACK] [--toolchain TC] [--url URL] [--no-query] [--once]
   odl toolchains [--toolchains FILE] [--json]
   odl probe validate <PATH> | verify <PATH> [--toolchains FILE] [--show-asm] [--json]
   odl init --db FILE [--profile commons] [--seed-probes DIR] [--seed-roadmaps FILE] [--admin LOGIN]
@@ -23,6 +25,7 @@ from . import (
     __version__,
     backup as backupm,
     checker as checkerm,
+    companion as compm,
     diff as diffm,
     importers as impm,
     isa as isam,
@@ -152,6 +155,57 @@ def _cmd_diff(args: argparse.Namespace) -> int:
         if c.get("fix"):
             print(f"    fix: {c['fix']}")
     return 0
+
+
+def _cmd_decompme(args: argparse.Namespace) -> int:
+    try:
+        res = compm.analyze_decompme(
+            args.scratch or "",
+            file_path=args.file or "",
+            isa_override=args.isa or "",
+            toolchain_override=args.toolchain or "",
+            url=args.url or "",
+            query=not args.no_query,
+            limit=args.limit,
+            api_base=args.api_base or compm.DEFAULT_DECOMPME_API,
+        )
+    except (ValueError, RuntimeError, FileNotFoundError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(res, indent=2))
+    else:
+        print(compm.format_decompme_report(res, explain=args.explain))
+    return 0
+
+
+def _cmd_watch(args: argparse.Namespace) -> int:
+    if not args.watch_cmd and not args.diff_file:
+        print("odl watch requires --cmd \"...\" or --diff-file PATH (or both).", file=sys.stderr)
+        return 2
+    try:
+        sess = compm.WatchSession(
+            args.paths,
+            isa=args.isa,
+            toolchain=args.toolchain or "",
+            symbol=args.symbol or "",
+            cmd=args.watch_cmd or "",
+            diff_file=args.diff_file or "",
+            url=args.url or "",
+            query=not args.no_query,
+            limit=args.limit,
+            cmd_timeout=args.timeout,
+        )
+    except (ValueError, FileNotFoundError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    return sess.watch_loop(
+        interval=args.interval,
+        once=args.once,
+        max_cycles=args.max_cycles,
+        json_mode=args.json,
+        explain=args.explain,
+    )
 
 
 def _cmd_probe(args: argparse.Namespace) -> int:
@@ -466,6 +520,35 @@ def main(argv: list[str] | None = None) -> int:
     p_diff.add_argument("--query", action="store_true", help="Send ONLY vocabulary words to a library's find_fix")
     p_diff.add_argument("--url", default="", help="Library base URL (or ODL_URL / LIBRARY_URL)")
 
+    p_dm = sub.add_parser("decompme", help="Analyze a public decomp.me scratch zero-leak and fetch ranked ODL fixes")
+    p_dm.add_argument("scratch", nargs="?", default="", help="decomp.me scratch slug or URL (e.g. AbCdE or https://decomp.me/scratch/AbCdE)")
+    p_dm.add_argument("--file", default="", help="Optional local decomp.me scratch JSON file for offline analysis")
+    p_dm.add_argument("--isa", default="", help="Override auto-detected ISA pack (e.g. ppc-mwcc, mips-ido, arm-gcc, x86-msvc)")
+    p_dm.add_argument("--toolchain", default="", help="Override auto-detected toolchain section filter")
+    p_dm.add_argument("--url", default="", help="ODL server URL (default: ODL_URL or https://odl.hashemlabs.com)")
+    p_dm.add_argument("--api-base", default="", help="Custom decomp.me API base URL (default: https://decomp.me/api)")
+    p_dm.add_argument("--no-query", action="store_true", help="Run local diff extraction only without querying ODL")
+    p_dm.add_argument("--limit", type=int, default=6, help="Max ODL claims to display (default: 6)")
+    p_dm.add_argument("--explain", action="store_true", help="Print per-symptom matching reasons")
+    p_dm.add_argument("--json", action="store_true", help="Print machine-readable JSON")
+
+    p_w = sub.add_parser("watch", help="Watch source or diff files on save, re-run local check, and refresh zero-leak ODL fix hints")
+    p_w.add_argument("paths", nargs="*", help="Source or diff file path(s) to watch")
+    p_w.add_argument("--cmd", dest="watch_cmd", default="", help="Local compile/diff command to run on save (supports {file} placeholder)")
+    p_w.add_argument("--diff-file", default="", help="Diff or objdiff JSON file to read after --cmd (or watch directly)")
+    p_w.add_argument("--isa", default="x64-msvc", help="ISA pack id (default: x64-msvc)")
+    p_w.add_argument("--toolchain", default="", help="Optional toolchain filter for ODL fix queries")
+    p_w.add_argument("--symbol", default="", help="Optional symbol name inside multi-symbol objdiff JSON")
+    p_w.add_argument("--url", default="", help="ODL server URL (default: ODL_URL or https://odl.hashemlabs.com)")
+    p_w.add_argument("--no-query", action="store_true", help="Analyze locally without querying ODL")
+    p_w.add_argument("--interval", type=float, default=0.5, help="File poll interval in seconds (default: 0.5)")
+    p_w.add_argument("--timeout", type=int, default=60, help="Per-run --cmd timeout in seconds (default: 60)")
+    p_w.add_argument("--limit", type=int, default=5, help="Max ODL claims to show per cycle (default: 5)")
+    p_w.add_argument("--once", action="store_true", help="Run one cycle and exit")
+    p_w.add_argument("--max-cycles", type=int, default=0, help="Exit cleanly after N cycles (0 = unlimited)")
+    p_w.add_argument("--explain", action="store_true", help="Print per-symptom matching reasons")
+    p_w.add_argument("--json", action="store_true", help="Output one JSON object per cycle (NDJSON)")
+
     p_pr = sub.add_parser("probe", help="Validate and verify clean-room synthetic compiler probes")
     pr_sub = p_pr.add_subparsers(dest="probe_action", required=True)
     p_val = pr_sub.add_parser("validate", help="Validate probe JSON schema and clean-room seatbelts")
@@ -569,6 +652,10 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_toolchains(args)
     if args.cmd == "diff":
         return _cmd_diff(args)
+    if args.cmd == "decompme":
+        return _cmd_decompme(args)
+    if args.cmd == "watch":
+        return _cmd_watch(args)
     if args.cmd == "probe":
         return _cmd_probe(args)
     if args.cmd == "init":

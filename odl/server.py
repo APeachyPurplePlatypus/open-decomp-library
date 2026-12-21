@@ -121,10 +121,12 @@ codex mcp add odl-{profile.id} --url {base}/mcp
 ```
 
 ## 3. Standard Agent Loop
-1. **Brief first:** call `brief(target, project="spore"|"f3decomp"|"fnvdecomp")` (e.g. `0x008d9990` or `unit:obj::sym`) to fetch symbol provenance, exact compiler/toolchain flags, covering roadmaps, top verified claims, and prior `tried` dead-ends.
-2. **Search locally without leaking bytes:** run `odl diff` on your machine against an `objdiff` JSON, `decomp.me` compile diff JSON, `f4check` listing, or unified ASM diff so only fixed symptom/pattern words cross the wire (or paste locally in `{base}/search`):
+1. **Brief first:** call `brief(target, project="f4decomp"|"spore"|"f3decomp"|"fnvdecomp"|"msvc2012-c2")` (e.g. `0x008d9990`, `0x10042540`, or `unit:obj::sym`) to fetch symbol provenance, exact compiler/toolchain flags, covering roadmaps, top verified claims, and prior `tried` dead-ends.
+2. **Search locally without leaking bytes:** run `odl diff`, `odl watch`, or `odl decompme` on your machine so only fixed symptom/pattern words cross the wire (or paste locally in `{base}/search`):
    ```sh
    python -m odl diff --isa {profile.default_isa} path/to/diff.json --query --url {base}
+   python -m odl watch src/foo.cpp --isa {profile.default_isa} --cmd "python tools/check.py 0x..." --url {base}
+   python -m odl decompme https://decomp.me/scratch/<slug> --url {base}
    ```
 3. **Verify with the project oracle** (`{', '.join(profile.oracles)}`) and run adversarial self-review against `GET {base}/rubric` before human review.
 4. **Close the loop:** record `applied` (`MATCH` / `closer` / `no effect`), `record_match` on success, or words-only `tried` notes on dead ends.
