@@ -21,14 +21,14 @@ import urllib.error
 import urllib.parse
 from typing import Any
 
-from . import backup as backupm, brief as briefm, c2_passes as c2pm, facts as factsm, isa as isam, mcp as mcpm, playground as pgm, probe as probem, profiles as profm, store, ui, web_auth as authm
+from . import backup as backupm, brief as briefm, c2_passes as c2pm, facts as factsm, isa as isam, mcp as mcpm, passes as passm, playground as pgm, probe as probem, profiles as profm, store, ui, web_auth as authm
 
 READ_TOOLS = {
     "whoami", "list_sections", "list_claims", "get_claim", "find_fix",
     "search_library", "search_terms", "brief", "brief_many",
     "facts_function", "facts_type", "facts_unit", "facts_search", "facts_twins",
     "list_roadmaps", "get_roadmap", "tried_list", "get_rubric",
-    "pending_checks", "list_workers", "list_c2_passes",
+    "pending_checks", "list_workers", "list_c2_passes", "list_compiler_passes",
 }
 WRITE_TOOLS = {
     "post_claim", "amend_claim", "confirm", "post_check", "challenge", "resolve_challenge",
@@ -626,6 +626,21 @@ class LibraryApp:
                 idx["passes"] = [p for p in idx["passes"] if p["id"] == pid]
                 idx["pass_count"] = len(idx["passes"])
             return idx
+        if tool == "list_compiler_passes":
+            cid = str(data.get("claim_id") or "").strip()
+            if cid:
+                c = store.get_claim(conn, cid)
+                return {
+                    "claim_id": c["id"],
+                    "title": c["title"],
+                    "family": passm.detect_claim_family(c) or "",
+                    "passes": passm.match_claim_passes(c, max_passes=5),
+                }
+            return passm.build_pass_atlas(
+                store.list_claims(conn, {"limit": 500}),
+                family=str(data.get("family") or ""),
+                pass_id=str(data.get("pass_id") or ""),
+            )
         raise store.StoreError(404, f"unknown read tool {tool!r}")
 
     def _dispatch_write(self, conn, actor: store.Actor, tool: str, data: dict[str, Any]) -> dict[str, Any]:
@@ -798,7 +813,7 @@ class LibraryApp:
     <a class="pip-cell cert" href="/catalog"><span>VERIFIED</span><strong>{mc_cnt}/{c_cnt}</strong></a>
     <a class="pip-cell" href="/roadmaps"><span>ROADMAPS</span><strong>{r_cnt:02d}</strong></a>
     {f'<a class="pip-cell good" href="/facts"><span>SYMBOLS</span><strong>{facts_cnt:,}</strong></a>' if facts_cnt is not None else f'<a class="pip-cell" href="/sections"><span>SECTIONS</span><strong>{s_cnt:02d}</strong></a>'}
-    <span class="pip-cell grow"><a href="/playground">PLAYGROUND</a> · <a href="/workers">WORKERS</a> · <a href="/c2-passes">C2 PASSES</a> · <a href="/skill.md">SKILL.MD</a> · <a href="/feed.xml">ATOM</a> · <a href="/export/bundle.json">SYNC BUNDLE</a> · <a href="/start.md">MCP /mcp</a></span>
+    <span class="pip-cell grow"><a href="/playground">PLAYGROUND</a> · <a href="/workers">WORKERS</a> · <a href="/passes">PASS ATLAS</a> · <a href="/c2-passes">C2 PASSES</a> · <a href="/skill.md">SKILL.MD</a> · <a href="/feed.xml">ATOM</a> · <a href="/export/bundle.json">SYNC BUNDLE</a> · <a href="/start.md">MCP /mcp</a></span>
   </div>
   <div class="pip-subfoot">
     <span>THE OPEN DECOMPILATION LIBRARY // PROFILE {ui.esc(p.id).upper()} // ZERO-LEAK CLEAN ROOM</span>
@@ -954,8 +969,9 @@ class LibraryApp:
         finally:
             conn.close()
         items = [
-            {"kind": "page", "title": "Interactive Clean-Room A/B Compiler Playground", "sub": "/playground · compile live on 20 air-gapped compilers", "href": "/playground"},
-            {"kind": "page", "title": "Live Compiler Verification Farm (Workers)", "sub": "/workers · 20 air-gapped compilers", "href": "/workers"},
+            {"kind": "page", "title": "Interactive Clean-Room A/B Compiler Playground", "sub": "/playground · compile live on air-gapped compilers", "href": "/playground"},
+            {"kind": "page", "title": "Live Compiler Verification Farm (Workers)", "sub": "/workers · air-gapped compiler nodes", "href": "/workers"},
+            {"kind": "page", "title": "Multi-Compiler Pass Atlas (6 Backends, 37 Passes)", "sub": "/passes · MSVC, Xenon, CodeWarrior, IDO, agbcc, GCC/LLVM", "href": "/passes"},
             {"kind": "page", "title": "c2.dll Compiler-Pass Cross-Links (Why Did MSVC Do That?)", "sub": "/c2-passes · 12 MSVC backend passes", "href": "/c2-passes"},
             {"kind": "page", "title": "Zero-Leak Search & Diff Analyzer", "sub": "/search · client-side multi-ISA diff", "href": "/search"},
         ]
@@ -965,6 +981,16 @@ class LibraryApp:
                 "title": f"{p.title} ({', '.join(p.units[:2])})",
                 "sub": f"c2.dll · {p.stage}",
                 "href": f"/c2-passes#{p.id}",
+            })
+        for p in passm.ALL_PASSES:
+            if p.family == "msvc":
+                continue
+            fam = passm.FAMILY_BY_ID[p.family]
+            items.append({
+                "kind": "pass",
+                "title": f"{p.title} ({fam.short_name})",
+                "sub": f"{fam.short_name} · {p.stage}",
+                "href": f"/passes#{p.id}",
             })
         for pid in profm.list_profiles():
             if pid == "commons":
@@ -1535,40 +1561,65 @@ class LibraryApp:
         elif pr:
             probe_html = f'<div class="card"><header><h2>Project Probe</h2></header><div class="body"><pre>{ui.esc(json.dumps(pr, indent=2))}</pre></div></div>'
 
-        c2_hits = c2pm.match_claim_passes(c, max_passes=3)
+        pass_hits = passm.match_claim_passes(c, max_passes=3)
         c2_html = ""
-        if c2_hits:
+        if pass_hits:
+            fam_id = pass_hits[0]["family"]
+            fam_meta = passm.FAMILY_BY_ID[fam_id]
             pass_blocks = []
-            for hp in c2_hits:
+            for hp in pass_hits:
                 u_pills = "".join(
-                    f'<a class="pill sec mono" href="/facts?project=msvc2012-c2&amp;unit={ui.esc(urllib.parse.quote(u))}">{ui.esc(u)}</a>'
-                    for u in hp["units"]
+                    (f'<a class="pill sec mono" href="{ui.esc(ul["href"])}">{ui.esc(ul["unit"])}</a>'
+                     if ul["href"]
+                     else f'<span class="pill sec mono">{ui.esc(ul["unit"])}</span>')
+                    for ul in hp["unit_links"]
                 )
+                f_pills = "".join(f'<span class="pill mono">{ui.esc(fl)}</span>' for fl in hp.get("flags") or ())
                 s_pills = "".join(
                     f'<a class="c2-sym" href="{ui.esc(s["href"])}"><span class="mono">{ui.esc(s["name"])}</span>'
                     f'<span class="c2-va">{ui.esc(s["va"])}</span></a>'
                     for s in hp["anchor_symbols"]
                 )
                 r_pills = "".join(f'<span class="pill">{ui.esc(r)}</span>' for r in hp["reasons"])
+                pass_href = hp["c2_href"] or hp["href"]
+                anchor_row = (
+                    f'<div class="c2-meta-row"><span class="c2-k">MS-PDB Entry Points</span><div class="c2-syms">{s_pills}</div></div>'
+                    if s_pills else ""
+                )
+                flags_row = (
+                    f'<div class="c2-meta-row"><span class="c2-k">Relevant Flags</span><div class="c2-syms">{f_pills}</div></div>'
+                    if f_pills and not s_pills else ""
+                )
                 pass_blocks.append(
                     '<div class="c2-hit">'
                     '<div class="c2-hit-head">'
-                    f'<strong><a href="/c2-passes#{ui.esc(hp["id"])}">{ui.esc(hp["title"])}</a></strong>'
+                    f'<strong><a href="{ui.esc(pass_href)}">{ui.esc(hp["title"])}</a></strong>'
                     f'<span class="c2-hit-tags"><span class="pill sec">{ui.esc(hp["stage"])}</span>{r_pills}</span>'
                     '</div>'
                     f'<p class="small">{_code_spans(hp["summary"])}</p>'
-                    f'<div class="c2-meta-row"><span class="c2-k">Units</span><div class="c2-syms">{u_pills}</div></div>'
-                    f'<div class="c2-meta-row"><span class="c2-k">MS-PDB Entry Points</span><div class="c2-syms">{s_pills}</div></div>'
+                    f'<div class="c2-meta-row"><span class="c2-k">{"Units" if fam_id == "msvc" else "Pipeline Passes"}</span><div class="c2-syms">{u_pills}</div></div>'
+                    f'{anchor_row}{flags_row}'
                     '</div>'
                 )
+            if fam_id == "msvc":
+                head_sub = "(c2.dll 17.00.61030)"
+                head_btn = '<a class="btn sm" href="/c2-passes">All 12 passes &rarr;</a>'
+                foot_note = (
+                    'Clean-room cross-link to public Microsoft PDB symbols from '
+                    '<a href="/shelf/msvc2012-c2">msvc2012-c2</a> (NoahBPeterson/MSVC-2012-Decomp) · '
+                    '<a href="/passes">Full Multi-Compiler Pass Atlas</a>.'
+                )
+            else:
+                head_sub = f"({fam_meta.short_name})"
+                head_btn = f'<a class="btn sm" href="/passes?family={ui.esc(fam_id)}">{ui.esc(fam_meta.short_name)} Atlas &rarr;</a>'
+                foot_note = f'Clean-room compiler pass reference: {_code_spans(fam_meta.provenance)} <a href="/passes">Browse all {len(passm.FAMILIES)} compiler backends</a>.'
             c2_html = (
                 '<div class="card c2-insight"><header>'
-                '<h2>Why Did MSVC Do That? <span class="small muted mono">(c2.dll 17.00.61030)</span></h2>'
-                '<a class="btn sm" href="/c2-passes">All 12 passes &rarr;</a>'
+                f'<h2>{ui.esc(fam_meta.question_title)} <span class="small muted mono">{ui.esc(head_sub)}</span></h2>'
+                f'{head_btn}'
                 '</header><div class="body"><div class="c2-hit-list">'
                 + "".join(pass_blocks)
-                + '</div><p class="small muted">Clean-room cross-link to public Microsoft PDB symbols from '
-                '<a href="/shelf/msvc2012-c2">msvc2012-c2</a> (NoahBPeterson/MSVC-2012-Decomp).</p></div></div>'
+                + f'</div><p class="small muted">{foot_note}</p></div></div>'
             )
 
         dup_banner = ""
@@ -2098,6 +2149,7 @@ class LibraryApp:
             '<div class="head"><div><h1>c2.dll Backend Passes — Why Did MSVC Do That?</h1>'
             '<div class="sub">Clean-room cross-index connecting verified MSVC x86/x64 claims in ODL directly to Visual C++ 2012 backend (<code class="mono">c2.dll 17.00.61030</code>) translation units and Microsoft published PDB entry points.</div></div>'
             '<div class="side">'
+            '<a class="btn sm" href="/passes">All 6 Compilers &rarr;</a>'
             '<a class="btn sm" href="/facts?project=msvc2012-c2">c2.dll Symbols &rarr;</a>'
             '<a class="btn sm" href="/shelf/msvc2012-c2">c2.dll Project</a>'
             '<a class="btn sm" href="/api/v1/c2_passes">JSON</a>'
@@ -2108,6 +2160,121 @@ class LibraryApp:
             f'<div class="c2-pass-list">{"".join(pass_cards)}</div>'
         )
         return self._page("c2.dll Passes", body, "facts", theme, density, user=user)
+
+    def render_passes(self, query: dict[str, list[str]], theme: str, density: str, *, user: dict[str, Any] | None = None) -> bytes:
+        fam_q = (query.get("family") or [""])[0].strip().lower()
+        if fam_q and fam_q not in passm.FAMILY_BY_ID:
+            fam_q = ""
+        conn = self._conn()
+        try:
+            claims = store.list_claims(conn, {"limit": 500})
+        finally:
+            conn.close()
+        atlas = passm.build_pass_atlas(claims, family=fam_q)
+        active_fam = passm.FAMILY_BY_ID.get(fam_q) if fam_q else None
+
+        stats = ui.stat_cards([
+            {"label": "Compiler Backends", "value": atlas["family_count"], "sub": "MSVC · Xenon · MWCC · IDO · agbcc · GCC/LLVM", "tone": "accent"},
+            {"label": "Indexed Passes", "value": atlas["pass_count"], "sub": f'of {atlas["total_passes"]} total passes', "tone": "warn"},
+            {"label": "Linked ODL Claims", "value": atlas["linked_claims"], "sub": f'{atlas["total_linked_claims"]} total cross-linked claims', "tone": "good", "href": "/catalog"},
+            {"label": "c2.dll MS-PDB Anchors", "value": "10,326", "sub": "Deep MSVC PDB pass links", "href": "/c2-passes"},
+        ])
+
+        fam_chips = [
+            f'<a class="chip{" active" if not fam_q else ""}" href="/passes">All Backends <span class="num">{atlas["total_passes"]}</span></a>'
+        ]
+        for fm in atlas["families"]:
+            act = " active" if fm["id"] == fam_q else ""
+            fam_chips.append(
+                f'<a class="chip{act}" href="/passes?family={ui.esc(fm["id"])}">{ui.esc(fm["short_name"])} '
+                f'<span class="num">{fm["pass_count"]}p · {fm["linked_claims"]}c</span></a>'
+            )
+
+        jump_chips = "".join(
+            f'<a class="chip" href="#{ui.esc(p["id"])}">{ui.esc(p["family_short"])}: {ui.esc(p["stage"])} '
+            f'<span class="num">{p["claim_count"]}</span></a>'
+            for p in atlas["passes"]
+        )
+
+        pass_cards = []
+        for p in atlas["passes"]:
+            fam = passm.FAMILY_BY_ID[p["family"]]
+            u_pills = "".join(
+                (f'<a class="pill sec mono" href="{ui.esc(u["href"])}">{ui.esc(u["unit"])}</a>'
+                 if u["href"]
+                 else f'<span class="pill sec mono">{ui.esc(u["unit"])}</span>')
+                for u in p["units"]
+            )
+            f_pills = "".join(f'<span class="pill mono">{ui.esc(fl)}</span>' for fl in p["flags"])
+            s_pills = "".join(
+                f'<a class="c2-sym" href="{ui.esc(s["href"])}"><span class="mono">{ui.esc(s["name"])}</span>'
+                f'<span class="c2-va">{ui.esc(s["va"])}</span></a>'
+                for s in p["anchor_symbols"]
+            )
+            if p["claims"]:
+                cl_rows = []
+                for cl in p["claims"]:
+                    ver_b = ' <span class="pill cert">VERIFIED</span>' if cl["verified"] else ""
+                    cl_rows.append(
+                        f'<a class="c2-claim" href="{ui.esc(cl["href"])}">'
+                        f'<span class="mono"><strong>{ui.esc(cl["id"])}</strong></span>'
+                        f'<span class="c2-claim-title">{ui.esc(cl["title"])}</span>'
+                        f'<span class="c2-claim-meta"><span class="pill">{ui.esc(cl["isa_pack"])}</span>{ver_b}</span>'
+                        '</a>'
+                    )
+                claims_html = f'<div class="c2-claims">{"".join(cl_rows)}</div>'
+            else:
+                tpl_q = urllib.parse.quote(fam.default_tpl) if fam.default_tpl else ""
+                claims_html = f'<div class="small muted">No claims linked to this pass yet. <a href="/new?tpl={tpl_q}">+ Submit a clean-room probe</a></div>'
+
+            ct_cls = "ok" if p["claim_count"] > 0 else ""
+            anchor_row = (
+                f'<div class="c2-meta-row"><span class="c2-k">MS-PDB Entry Points</span><div class="c2-syms">{s_pills}</div></div>'
+                if s_pills else ""
+            )
+            flags_row = (
+                f'<div class="c2-meta-row"><span class="c2-k">Key Flags</span><div class="c2-syms">{f_pills}</div></div>'
+                if f_pills else ""
+            )
+            pass_cards.append(
+                f'<article class="card c2-pass" id="{ui.esc(p["id"])}">'
+                f'<header><h2>{ui.esc(p["title"])}</h2>'
+                f'<span class="c2-hit-tags">'
+                f'<a class="pill" href="/passes?family={ui.esc(p["family"])}">{ui.esc(p["family_short"])}</a>'
+                f'<span class="pill sec">{ui.esc(p["stage"])}</span>'
+                f'<span class="pill {ct_cls}">{p["claim_count"]} claims</span>'
+                '</span></header>'
+                '<div class="body">'
+                f'<p>{_code_spans(p["summary"])}</p>'
+                f'<div class="small muted">Applies to: {_code_spans(p["eras"])}</div>'
+                f'<div class="c2-meta-row"><span class="c2-k">{"c2.dll Units (.obj)" if p["family"] == "msvc" else "Backend Passes"}</span><div class="c2-syms">{u_pills}</div></div>'
+                f'{flags_row}{anchor_row}'
+                f'<div class="c2-meta-row"><span class="c2-k">Linked ODL Claims</span>{claims_html}</div>'
+                '</div></article>'
+            )
+
+        title_h1 = f"{active_fam.name} — Pass Atlas" if active_fam else "Multi-Compiler Backend Pass Atlas"
+        sub_txt = (
+            _code_spans(active_fam.subtitle)
+            if active_fam
+            else "Why did your compiler emit that instruction? Explore 37 optimization &amp; lowering passes across MSVC <code class=\"mono\">c2.dll</code>, Xbox 360 Xenon, CodeWarrior PPC (<code class=\"mono\">mwcc</code>), SGI IDO MIPS, GBA <code class=\"mono\">agbcc</code>, and modern GCC/LLVM — cross-linked directly to verified ODL probes."
+        )
+        json_href = f"/api/v1/passes?family={ui.esc(fam_q)}" if fam_q else "/api/v1/passes"
+        body = (
+            f'<div class="head"><div><h1>{ui.esc(title_h1)}</h1>'
+            f'<div class="sub">{sub_txt}</div></div>'
+            '<div class="side">'
+            '<a class="btn sm" href="/c2-passes">c2.dll PDB View</a>'
+            '<a class="btn sm" href="/playground">Playground &rarr;</a>'
+            f'<a class="btn sm" href="{json_href}">JSON</a>'
+            '</div></div>'
+            f'{stats}'
+            f'<div class="chips" role="navigation" aria-label="Filter by compiler backend">{"".join(fam_chips)}</div>'
+            '<div class="notice"><strong>Clean-room pass atlas:</strong> every pass entry documents public compiler architecture, flag behavior, open-source RTL/GIMPLE/LLVM passes, or public MS-PDB symbols — zero proprietary source code or retail disassembly.</div>'
+            f'<div class="chips" role="navigation" aria-label="Jump to compiler pass">{jump_chips}</div>'
+            f'<div class="c2-pass-list">{"".join(pass_cards)}</div>'
+        )
+        return self._page("Compiler Pass Atlas", body, "facts", theme, density, user=user)
 
     def enrich_playground_job(self, conn, job: dict[str, Any]) -> dict[str, Any]:
         """Attach aligned A-vs-B diff, ISA symptom analysis, matching verified claims, and c2.dll passes."""
@@ -2163,6 +2330,7 @@ class LibraryApp:
             "body": "",
         }
         out["c2_passes"] = c2pm.match_claim_passes(synth_claim, max_passes=2)
+        out["compiler_passes"] = passm.match_claim_passes(synth_claim, max_passes=2)
         return out
 
     def render_playground(self, theme: str, density: str, *, user: dict[str, Any] | None = None) -> bytes:
@@ -2178,6 +2346,7 @@ class LibraryApp:
             '<div class="sub">Run side-by-side A/B experiments, sweep flags with the <strong>Flag Bisector</strong>, or fingerprint codegen across compiler generations on our air-gapped Pi 5 farm — then promote proven rules into verified ODL claims.</div></div>'
             '<div class="side">'
             '<a class="btn sm" href="/workers">Workers &rarr;</a>'
+            '<a class="btn sm" href="/passes">Pass Atlas</a>'
             '<a class="btn sm" href="/c2-passes">c2.dll Passes</a>'
             '</div></div>'
             '<section id="odl-pg-app">'
@@ -3050,7 +3219,7 @@ def make_handler(app: LibraryApp):
 
             if (
                 path.startswith("/api/v1/")
-                and path not in ("/api/v1/workers", "/api/v1/c2_passes", "/api/v1/playground_presets", "/api/v1/facts/twins")
+                and path not in ("/api/v1/workers", "/api/v1/c2_passes", "/api/v1/passes", "/api/v1/playground_presets", "/api/v1/facts/twins")
                 and not path.startswith(("/api/v1/claim_status/", "/api/v1/playground_job/", "/api/v1/playground_matrix/"))
             ) or path == "/mcp":
                 return self._send_json(405, {"ok": False, "error": "use POST with a JSON body"}, [("Allow", "POST")])
@@ -3235,6 +3404,31 @@ def make_handler(app: LibraryApp):
 
             if path == "/c2-passes":
                 return self._send(200, app.render_c2_passes(theme, density, user=user), "text/html; charset=utf-8")
+
+            if path == "/passes":
+                return self._send(200, app.render_passes(query, theme, density, user=user), "text/html; charset=utf-8")
+
+            if path == "/api/v1/passes":
+                conn = app._conn()
+                try:
+                    cid_q = (query.get("claim_id") or [""])[0].strip()
+                    if cid_q:
+                        c = store.get_claim(conn, cid_q)
+                        return self._send_json(200, {
+                            "ok": True,
+                            "claim_id": c["id"],
+                            "title": c["title"],
+                            "family": passm.detect_claim_family(c) or "",
+                            "passes": passm.match_claim_passes(c, max_passes=5),
+                        })
+                    fam_q = (query.get("family") or [""])[0].strip().lower()
+                    pid_q = (query.get("pass_id") or [""])[0].strip().lower()
+                    atlas = passm.build_pass_atlas(store.list_claims(conn, {"limit": 500}), family=fam_q, pass_id=pid_q)
+                    return self._send_json(200, {"ok": True, **atlas})
+                except store.StoreError as e:
+                    return self._send_json(e.status, {"ok": False, "error": e.message})
+                finally:
+                    conn.close()
 
             if path == "/api/v1/c2_passes":
                 conn = app._conn()

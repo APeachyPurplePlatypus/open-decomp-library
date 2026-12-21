@@ -91,6 +91,14 @@ TOOL_DOCS: dict[str, tuple[str, dict[str, Any]]] = {
             "pass_id": {"type": "string", "description": "Optional pass slug (e.g. regalloc-ncolor, eh-unwind, question-cmov)"},
         },
     }),
+    "list_compiler_passes": ("Multi-Compiler Pass Atlas mapping verified ODL claims to backend compiler passes across MSVC c2.dll, Xbox 360 Xenon MSVC, CodeWarrior PPC (mwcc), SGI IDO MIPS, GBA agbcc, and modern GCC/LLVM.", {
+        "type": "object",
+        "properties": {
+            "family": {"type": "string", "description": "Optional compiler family filter: msvc, xenon, mwcc, ido, agbcc, gcc-llvm"},
+            "claim_id": {"type": "string", "description": "Optional claim ID (e.g. L0012) to inspect its matching backend compiler passes"},
+            "pass_id": {"type": "string", "description": "Optional pass slug (e.g. mwcc-fmadd-fp, ido-cfe-promote, agbcc-thumb-ext, gcc-llvm-ifcvt)"},
+        },
+    }),
 }
 
 

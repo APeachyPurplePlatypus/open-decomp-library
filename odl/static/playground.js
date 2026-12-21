@@ -367,14 +367,16 @@
     c1.appendChild(c1b);
     grid.appendChild(c1);
 
-    // Right: c2.dll Passes (if MSVC) + Suggested Probe Assertions
+    // Right: Backend Compiler Passes + Suggested Probe Assertions
     var c2 = mk("div", "card");
     var c2h = mk("header");
-    var c2Hits = job.c2_passes || [];
-    c2h.appendChild(mk("h3", "", c2Hits.length ? "Why Did MSVC Do That? (c2.dll) & Assertions" : "Suggested Probe Assertions"));
+    var c2Hits = (job.compiler_passes && job.compiler_passes.length) ? job.compiler_passes : (job.c2_passes || []);
+    var qTitle = (c2Hits.length && c2Hits[0].question_title) ? c2Hits[0].question_title : "Why Did MSVC Do That? (c2.dll)";
+    var famShort = (c2Hits.length && c2Hits[0].family_short) ? " (" + c2Hits[0].family_short + ")" : "";
+    c2h.appendChild(mk("h3", "", c2Hits.length ? (qTitle + famShort + " & Assertions") : "Suggested Probe Assertions"));
     if (c2Hits.length) {
-      var allL = mk("a", "btn sm", "All 12 passes →");
-      allL.href = "/c2-passes";
+      var allL = mk("a", "btn sm", (c2Hits[0].family && c2Hits[0].family !== "msvc") ? "Pass Atlas →" : "All passes →");
+      allL.href = (c2Hits[0].family && c2Hits[0].family !== "msvc") ? ("/passes?family=" + encodeURIComponent(c2Hits[0].family)) : "/c2-passes";
       c2h.appendChild(allL);
     }
     c2.appendChild(c2h);
@@ -385,20 +387,30 @@
         var hb = mk("div", "c2-hit");
         var hh = mk("div", "c2-hit-head");
         var pl = mk("a", "", hp.title);
-        pl.href = "/c2-passes#" + hp.id;
+        pl.href = hp.c2_href || hp.href || ("/passes#" + hp.id);
         var stg = mk("strong");
         stg.appendChild(pl);
         hh.appendChild(stg);
         hh.appendChild(mk("span", "pill sec", hp.stage));
         hb.appendChild(hh);
         var symsRow = mk("div", "c2-syms");
-        (hp.anchor_symbols || []).slice(0, 3).forEach(function (s) {
-          var sa = mk("a", "c2-sym");
-          sa.href = s.href;
-          sa.appendChild(mk("span", "mono", s.name));
-          sa.appendChild(mk("span", "c2-va", s.va));
-          symsRow.appendChild(sa);
-        });
+        var anchors = (hp.anchor_symbols || []).slice(0, 3);
+        if (anchors.length) {
+          anchors.forEach(function (s) {
+            var sa = mk("a", "c2-sym");
+            sa.href = s.href;
+            sa.appendChild(mk("span", "mono", s.name));
+            sa.appendChild(mk("span", "c2-va", s.va));
+            symsRow.appendChild(sa);
+          });
+        } else {
+          (hp.units || []).slice(0, 4).forEach(function (u) {
+            symsRow.appendChild(mk("span", "pill sec mono", u));
+          });
+          (hp.flags || []).slice(0, 3).forEach(function (fl) {
+            symsRow.appendChild(mk("span", "pill mono", fl));
+          });
+        }
         hb.appendChild(symsRow);
         c2b.appendChild(hb);
       });

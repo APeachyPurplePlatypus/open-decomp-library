@@ -221,7 +221,7 @@ class C2PassesTests(unittest.TestCase):
         jitems = json.loads(jraw)["items"]
         self.assertTrue(any(it["href"] == "/c2-passes" for it in jitems))
         self.assertTrue(any(it["href"] == "/c2-passes#regalloc-ncolor" for it in jitems))
-        self.assertTrue(any("20 air-gapped compilers" in it.get("sub", "") for it in jitems))
+        self.assertTrue(any("air-gapped compilers" in it.get("sub", "") for it in jitems))
 
         st, sh_html = self._get("/shelf/msvc2012-c2")
         self.assertEqual(st, 200)
