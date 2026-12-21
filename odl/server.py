@@ -135,12 +135,11 @@ def _read_cookies(headers) -> dict[str, str]:
 
 def _read_prefs(headers) -> tuple[str, str]:
     ck = _read_cookies(headers)
-    raw_t = (ck.get("odl_theme") or "green").strip().lower()
-    legacy = {"dark": "green", "robco": "green", "enclave": "amber", "light": "paper"}
+    raw_t = (ck.get("odl_theme") or "enclave").strip().lower()
+    legacy = {"dark": "enclave", "paper": "enclave", "light": "enclave", "robco": "green"}
     raw_t = legacy.get(raw_t, raw_t)
-    theme = raw_t if raw_t in ("green", "amber", "paper") else "green"
-    density = ck.get("odl_density") if ck.get("odl_density") in ("comfortable", "compact", "dense") else "compact"
-    return theme, density
+    theme = raw_t if raw_t in ("enclave", "amber", "green") else "enclave"
+    return theme, "standard"
 
 
 def _f1(form: dict[str, list[str]], key: str, default: str = "") -> str:
@@ -238,7 +237,7 @@ class LibraryApp:
         self._new_keys: dict[str, tuple[float, str, str]] = {}
         self._static_cache: dict[str, bytes] = {}
         self._static_versions: dict[str, str] = {}
-        for name in ("style.css", "odl.js", "search.js", "highlight.js", "favicon.svg"):
+        for name in ("style.css", "odl.js", "search.js", "highlight.js", "favicon.svg", "favicon-32.png", "apple-touch-icon.png"):
             fp = STATIC_DIR / name
             if fp.is_file():
                 blob = fp.read_bytes()
@@ -597,12 +596,9 @@ class LibraryApp:
             if user.get("is_admin"):
                 nav_html += nav_a("/audit", "Audit", "audit")
 
-        t_green = "true" if theme not in ("amber", "paper") else "false"
+        t_enclave = "true" if theme not in ("amber", "green") else "false"
         t_amber = "true" if theme == "amber" else "false"
-        t_paper = "true" if theme == "paper" else "false"
-        d_comf = "true" if density == "comfortable" else "false"
-        d_comp = "true" if density == "compact" else "false"
-        d_dens = "true" if density == "dense" else "false"
+        t_green = "true" if theme == "green" else "false"
 
         if user:
             auth_html = (
@@ -632,25 +628,21 @@ class LibraryApp:
             )
 
         doc = f"""<!doctype html>
-<html lang="en" data-theme="{ui.esc(theme)}" data-density="{ui.esc(density)}">
+<html lang="en" data-theme="{ui.esc(theme)}">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{ui.esc(title)} — {ui.esc(p.title)}</title>
 <link rel="icon" type="image/svg+xml" href="{ui.esc(self.asset_url('favicon.svg'))}">
-<link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32.png">
-<link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png">
+<link rel="icon" type="image/png" sizes="32x32" href="{ui.esc(self.asset_url('favicon-32.png'))}">
+<link rel="apple-touch-icon" sizes="180x180" href="{ui.esc(self.asset_url('apple-touch-icon.png'))}">
 <link rel="alternate" type="application/atom+xml" title="{ui.esc(p.title)} Atom Feed" href="/feed.xml">{extra_head}
 <link rel="stylesheet" href="{ui.esc(self.asset_url('style.css'))}">
 </head>
 <body>
 <header class="top">
-  <div class="sys-banner">
-    <span class="sys-id"><span class="dot-live" aria-hidden="true"></span>ONLINE · {ui.esc(p.id).upper()} · {c_cnt} CLAIMS · {mc_cnt} VERIFIED</span>
-    <span>CLEAN-ROOM · ZERO BYTES ON WIRE · MCP /mcp</span>
-  </div>
   <div class="bar">
     <a class="brand" href="/">
-      <span class="brand-mark"><img src="{ui.esc(self.asset_url('favicon.svg'))}" alt="" width="34" height="34"></span>
+      <span class="brand-mark"><img src="{ui.esc(self.asset_url('apple-touch-icon.png'))}" alt="" width="40" height="40"></span>
       <span class="brand-text">
         <span class="name">{ui.esc(p.title)}</span>
         <span class="tag2">{ui.esc(p.subtitle or 'Open Decompilation Library')}</span>
@@ -658,15 +650,10 @@ class LibraryApp:
     </a>
     <div class="tools">
       <button type="button" class="kbtn" data-open-palette>Jump <kbd>Ctrl K</kbd></button>
-      <div class="seg" role="group" aria-label="Phosphor theme">
-        <button type="button" data-set-theme="green" aria-pressed="{t_green}">Green</button>
+      <div class="seg" role="group" aria-label="Terminal theme">
+        <button type="button" data-set-theme="enclave" aria-pressed="{t_enclave}">Blue</button>
         <button type="button" data-set-theme="amber" aria-pressed="{t_amber}">Amber</button>
-        <button type="button" data-set-theme="paper" aria-pressed="{t_paper}">Paper</button>
-      </div>
-      <div class="seg" role="group" aria-label="Density">
-        <button type="button" data-set-density="comfortable" aria-pressed="{d_comf}">Comf</button>
-        <button type="button" data-set-density="compact" aria-pressed="{d_comp}">Cmp</button>
-        <button type="button" data-set-density="dense" aria-pressed="{d_dens}">Dns</button>
+        <button type="button" data-set-theme="green" aria-pressed="{t_green}">Green</button>
       </div>
       {auth_html}
     </div>

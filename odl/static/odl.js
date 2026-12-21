@@ -11,12 +11,11 @@
     doc.cookie = name + "=" + encodeURIComponent(val) + "; path=/; max-age=31536000; SameSite=Lax";
   }
 
-  // ------------------------------------------------------------------ Theme & Density switches (Green / Amber / Paper)
+  // ------------------------------------------------------------------ Terminal theme switcher (Enclave / Amber / Green)
   function normTheme(t) {
-    if (t === "dark" || t === "robco") return "green";
-    if (t === "enclave") return "amber";
-    if (t === "light") return "paper";
-    return (t === "green" || t === "amber" || t === "paper") ? t : "green";
+    if (t === "dark" || t === "paper" || t === "light") return "enclave";
+    if (t === "robco") return "green";
+    return (t === "enclave" || t === "amber" || t === "green") ? t : "enclave";
   }
   function applyTheme(t) {
     var nt = normTheme(t);
@@ -30,19 +29,8 @@
       window.dispatchEvent(new CustomEvent("odl-theme-change", { detail: { theme: nt } }));
     } catch (_) {}
   }
-  function applyDensity(d) {
-    root.setAttribute("data-density", d);
-    try { localStorage.setItem("odl_density", d); } catch (_) {}
-    setCookie("odl_density", d);
-    doc.querySelectorAll("[data-set-density]").forEach(function (b) {
-      b.setAttribute("aria-pressed", String(b.getAttribute("data-set-density") === d));
-    });
-  }
   doc.querySelectorAll("[data-set-theme]").forEach(function (b) {
     b.addEventListener("click", function () { applyTheme(b.getAttribute("data-set-theme")); });
-  });
-  doc.querySelectorAll("[data-set-density]").forEach(function (b) {
-    b.addEventListener("click", function () { applyDensity(b.getAttribute("data-set-density")); });
   });
 
   // ------------------------------------------------------------------ Pi Hub en-GB animated numerals (620ms cubic ease-out)

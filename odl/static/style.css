@@ -1,7 +1,7 @@
-/* The Open Decompilation Library — RobCo / Pip-Boy Terminal OS × Physical Archive Stacks
-   Zero SaaS cards. Authentic Fallout terminal chrome (stepped Pip-Boy tabs, inverted-selection
-   directories, CRT phosphor glow & subtle scanlines, bottom Pip-Boy status bar) paired with
-   our tactile recessed mahogany physical book-spine bookcase.
+/* The Open Decompilation Library — Enclave / Fallout Terminal OS × Holotape Archive Rack
+   Zero SaaS cards. Authentic Fallout terminal chrome (stepped tabs, inverted-selection
+   directories, CRT phosphor glow & subtle scanlines, bottom status HUD bar) paired with
+   our slotted steel holotape archive rack & tape deck.
    Typography: Katagami Sans (Display), Katagami Text (Prose), Ioskeley Mono (Terminal/Code). */
 
 @font-face {
@@ -49,56 +49,56 @@
   font-display: swap;
 }
 
-/* ------------------------------------------------------------------ Phosphor Palettes: GREEN (default), AMBER, PAPER (Field Manual) */
-:root, :root[data-theme="green"] {
+/* ------------------------------------------------------------------ Terminal Palettes: ENCLAVE (default), AMBER, GREEN */
+:root, :root[data-theme="enclave"] {
   color-scheme: dark;
-  --page: #030b05;
-  --panel: #061309;
-  --panel-2: #0a1e0f;
-  --panel-3: #102e17;
-  --line: #174524;
-  --line-strong: #2e8446;
-  --ink: #caffda;
-  --ink-2: #7de89d;
-  --ink-3: #469c60;
-  --accent: #42ff7b;
-  --accent-ink: #9effb9;
-  --accent-wash: #0c2e16;
-  --inv-ink: #030b05;
-  --accent-2: #ffb83d;
-  --good: #42ff7b;
-  --warn: #ffb83d;
-  --bad: #ff6b6b;
-  --s1: #42ff7b; --s2: #ffb83d; --s3: #3be8bd; --s4: #a8f058;
-  --s5: #7de89d; --s6: #42ff7b; --s7: #70d6ff; --s8: #ff6b6b;
-  --grid: #0e2915;
-  --sel: #144d24;
-  --hatch-gap: rgb(3 11 5 / 0.55);
-  --track: #0b2111;
+  --page: #06090e;
+  --panel: #0a0f17;
+  --panel-2: #101723;
+  --panel-3: #172131;
+  --line: #1e3148;
+  --line-strong: #375a80;
+  --ink: #e8f1fa;
+  --ink-2: #9db7d1;
+  --ink-3: #617d99;
+  --accent: #4ec2ff;
+  --accent-ink: #b8e6ff;
+  --accent-wash: #0e253b;
+  --inv-ink: #050a10;
+  --accent-2: #f5ba42;
+  --good: #45e096;
+  --warn: #f5ba42;
+  --bad: #ff5c6c;
+  --s1: #4ec2ff; --s2: #f5ba42; --s3: #45e096; --s4: #9be0ff;
+  --s5: #a8b5ff; --s6: #45e096; --s7: #70d6ff; --s8: #ff5c6c;
+  --grid: #112030;
+  --sel: #163857;
+  --hatch-gap: rgb(6 9 14 / 0.55);
+  --track: #0e1724;
   --tint: 16%;
-  --glow: rgb(66 255 123 / 0.36);
-  --glow-soft: rgb(66 255 123 / 0.12);
-  --scan-alpha: 0.105;
+  --glow: rgb(78 194 255 / 0.34);
+  --glow-soft: rgb(78 194 255 / 0.11);
+  --scan-alpha: 0.065;
 
-  --rack-top: #374f3d;
-  --rack-face-a: #1a291e;
-  --rack-face-b: #0c140e;
-  --rack-bevel: rgb(140 255 175 / 0.22);
-  --rack-shadow: rgb(0 0 0 / 0.75);
-  /* Warm amber-gold / copper-orange anodized certification lock tab (high contrast against green phosphor) */
-  --tab-grad: linear-gradient(90deg, #b85814 0%, #ffc44d 48%, #d9771e 100%);
-  --tab-border: rgb(255 215 130 / 0.62);
-  --cert-ink: #ffca57;
-  --cert-border: #e89624;
-  --cert-bg: #241706;
+  --rack-top: #4c627a;
+  --rack-face-a: #222e3d;
+  --rack-face-b: #101721;
+  --rack-bevel: rgb(180 225 255 / 0.25);
+  --rack-shadow: rgb(0 0 0 / 0.78);
+  /* Enclave command gold / anodized brass certification lock tab & badge palette */
+  --tab-grad: linear-gradient(90deg, #a66c12 0%, #ffd55e 48%, #cf8f1d 100%);
+  --tab-border: rgb(255 224 140 / 0.65);
+  --cert-ink: #ffd466;
+  --cert-border: #d99b26;
+  --cert-bg: #241a07;
 
-  --code-kw: #9effb9;
-  --code-fn: #70e8ff;
-  --code-str: #d9ff85;
-  --code-num: #ffd975;
-  --code-pp: #a9f5c2;
-  --code-cm: #4f9464;
-  --code-op: #a8f0be;
+  --code-kw: #78d2ff;
+  --code-fn: #ffd466;
+  --code-str: #70eba8;
+  --code-num: #ffa070;
+  --code-pp: #c0b5ff;
+  --code-cm: #617d99;
+  --code-op: #b8d2ea;
 
   --font-display: "Katagami Sans", "Segoe UI Variable Display", system-ui, sans-serif;
   --font-sans: "Katagami Text", "Katagami Sans", "Segoe UI Variable Text", system-ui, sans-serif;
@@ -155,61 +155,59 @@
   --code-op: #e8c789;
 }
 
-:root[data-theme="paper"] {
-  color-scheme: light;
-  --page: #f4efe2;
-  --panel: #ece5d5;
-  --panel-2: #e3dac6;
-  --panel-3: #fbf8f1;
-  --line: #cfc4ad;
-  --line-strong: #8f8064;
-  --ink: #171410;
-  --ink-2: #453d31;
-  --ink-3: #6c6150;
-  --accent: #9c5208;
-  --accent-ink: #7a3e04;
-  --accent-wash: #e8d6b8;
-  --inv-ink: #fbf8f1;
-  --accent-2: #175c32;
-  --good: #0e7035;
-  --warn: #9c5208;
-  --bad: #b82924;
-  --s1: #9c5208; --s2: #c24b1c; --s3: #0e7035; --s4: #8c6200;
-  --s5: #9c3460; --s6: #0e7035; --s7: #3f469e; --s8: #b82924;
-  --grid: #dfd6c3;
-  --sel: #e0c9a0;
-  --hatch-gap: rgb(251 248 241 / 0.55);
-  --track: #dcd3bf;
-  --tint: 14%;
-  --glow: transparent;
-  --glow-soft: transparent;
-  --scan-alpha: 0;
+:root[data-theme="green"] {
+  color-scheme: dark;
+  --page: #030b05;
+  --panel: #061309;
+  --panel-2: #0a1e0f;
+  --panel-3: #102e17;
+  --line: #174524;
+  --line-strong: #2e8446;
+  --ink: #caffda;
+  --ink-2: #7de89d;
+  --ink-3: #469c60;
+  --accent: #42ff7b;
+  --accent-ink: #9effb9;
+  --accent-wash: #0c2e16;
+  --inv-ink: #030b05;
+  --accent-2: #ffb83d;
+  --good: #42ff7b;
+  --warn: #ffb83d;
+  --bad: #ff6b6b;
+  --s1: #42ff7b; --s2: #ffb83d; --s3: #3be8bd; --s4: #a8f058;
+  --s5: #7de89d; --s6: #42ff7b; --s7: #70d6ff; --s8: #ff6b6b;
+  --grid: #0e2915;
+  --sel: #144d24;
+  --hatch-gap: rgb(3 11 5 / 0.55);
+  --track: #0b2111;
+  --tint: 16%;
+  --glow: rgb(66 255 123 / 0.36);
+  --glow-soft: rgb(66 255 123 / 0.12);
+  --scan-alpha: 0.105;
 
-  --rack-top: #a69c8a;
-  --rack-face-a: #7a705f;
-  --rack-face-b: #574f42;
-  --rack-bevel: rgb(255 250 240 / 0.55);
-  --rack-shadow: rgb(40 32 20 / 0.22);
-  --tab-grad: linear-gradient(90deg, #a64d0f 0%, #e6952e 48%, #b85b14 100%);
-  --tab-border: rgb(255 210 150 / 0.55);
-  --cert-ink: #8c4106;
-  --cert-border: #b86214;
-  --cert-bg: #f0dec2;
+  --rack-top: #374f3d;
+  --rack-face-a: #1a291e;
+  --rack-face-b: #0c140e;
+  --rack-bevel: rgb(140 255 175 / 0.22);
+  --rack-shadow: rgb(0 0 0 / 0.75);
+  /* Warm amber-gold / copper-orange anodized certification lock tab (high contrast against green phosphor) */
+  --tab-grad: linear-gradient(90deg, #b85814 0%, #ffc44d 48%, #d9771e 100%);
+  --tab-border: rgb(255 215 130 / 0.62);
+  --cert-ink: #ffca57;
+  --cert-border: #e89624;
+  --cert-bg: #241706;
 
-  --code-kw: #a81823;
-  --code-fn: #1842a8;
-  --code-str: #0f5c26;
-  --code-num: #754400;
-  --code-pp: #5f32b0;
-  --code-cm: #575247;
-  --code-op: #24211b;
+  --code-kw: #9effb9;
+  --code-fn: #70e8ff;
+  --code-str: #d9ff85;
+  --code-num: #ffd975;
+  --code-pp: #a9f5c2;
+  --code-cm: #4f9464;
+  --code-op: #a8f0be;
 }
 
-/* Density scaling */
-html { font-size: 14px; -webkit-text-size-adjust: 100%; }
-html[data-density="comfortable"] { font-size: 15.5px; }
-html[data-density="compact"] { font-size: 14px; }
-html[data-density="dense"] { font-size: 12.5px; }
+/* Balanced default display scale (midpoint between former compact 14px and comfortable 15.5px) */
+html { font-size: 14.75px; -webkit-text-size-adjust: 100%; }
 
 *, *::before, *::after { box-sizing: border-box; }
 body {
@@ -241,7 +239,6 @@ body::after {
     ),
     radial-gradient(ellipse at center, transparent 62%, rgb(0 0 0 / 0.34) 100%);
 }
-:root[data-theme="paper"] body::after { display: none; }
 
 ::selection { background: var(--accent); color: var(--inv-ink); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -255,39 +252,27 @@ a:hover { text-decoration: underline; text-underline-offset: 3px; }
 .muted { color: var(--ink-3); }
 .small { font-size: 0.76rem; }
 
-/* ------------------------------------------------------------------ RobCo Boot Strip & Pip-Boy Stepped Tab Chrome */
+/* ------------------------------------------------------------------ Terminal Header & Stepped Tab Chrome */
 .top {
   width: 100%;
   max-width: 1380px;
   margin: 0 auto;
-  padding: 0.7rem 1.5rem 0;
-}
-.sys-banner {
-  display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap;
-  padding: 0.28rem 0 0.45rem;
-  border-bottom: 1px solid var(--line);
-  font-family: var(--font-mono); font-size: 0.69rem; letter-spacing: 0.06em;
-  text-transform: uppercase; color: var(--ink-3);
-}
-.sys-banner .sys-id { display: inline-flex; align-items: center; gap: 0.5rem; color: var(--accent-ink); }
-.sys-banner .dot-live {
-  width: 0.48rem; height: 0.48rem; background: var(--good);
-  box-shadow: 0 0 8px var(--good); display: inline-block; flex: none;
+  padding: 0.65rem 1.5rem 0;
 }
 
 .bar {
   display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap;
-  padding: 0.65rem 0 0.6rem;
+  padding: 0.35rem 0 0.6rem;
 }
 .brand { display: flex; align-items: center; gap: 0.65rem; color: var(--ink); }
 .brand:hover { text-decoration: none; }
 .brand-mark {
-  width: 2.25rem; height: 2.25rem; flex: none;
+  width: 2.65rem; height: 2.65rem; flex: none;
   display: grid; place-items: center; overflow: hidden;
-  background: var(--panel-2); border: 1.5px solid var(--accent);
-  box-shadow: 0 0 12px var(--glow-soft);
+  background: var(--page); border: 1px solid var(--line-strong);
+  box-shadow: 0 0 14px var(--glow-soft);
 }
-.brand-mark img { display: block; width: 100%; height: 100%; }
+.brand-mark img { display: block; width: 100%; height: 100%; object-fit: contain; }
 .brand-text .name {
   display: block; font-family: var(--font-mono); font-size: 1.02rem; font-weight: 700;
   letter-spacing: 0.04em; text-transform: uppercase; line-height: 1.15;
@@ -597,13 +582,6 @@ main {
     repeating-linear-gradient(90deg, transparent 0 38px, rgb(0 0 0 / 0.22) 38px 40px),
     linear-gradient(180deg, rgb(0 0 0 / 0.62) 0%, rgb(0 0 0 / 0.26) 55%, rgb(0 0 0 / 0.52) 100%);
   box-shadow: inset 0 14px 28px rgb(0 0 0 / 0.6), inset 14px 0 22px rgb(0 0 0 / 0.35), inset -14px 0 22px rgb(0 0 0 / 0.35);
-}
-:root[data-theme="paper"] .rack-bay {
-  background:
-    radial-gradient(ellipse at 50% 0%, rgb(166 156 138 / 0.28) 0%, transparent 72%),
-    repeating-linear-gradient(90deg, transparent 0 38px, rgb(60 50 35 / 0.08) 38px 40px),
-    linear-gradient(180deg, rgb(50 44 34 / 0.16) 0%, rgb(50 44 34 / 0.06) 55%, rgb(50 44 34 / 0.16) 100%);
-  box-shadow: inset 0 8px 18px rgb(40 34 24 / 0.18);
 }
 .tape-rail {
   display: flex; align-items: flex-end; gap: 5px;
