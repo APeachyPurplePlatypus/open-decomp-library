@@ -274,6 +274,14 @@ def _cmd_import_facts(args: argparse.Namespace) -> int:
         res = impm.import_units_json(args.input, args.out, project_name=args.profile or "f3decomp", default_toolchain=args.toolchain or "")
     elif args.format == "linker-map":
         res = impm.import_linker_map(args.input, args.out, project_name=args.profile or "project", toolchain=args.toolchain or "")
+    elif args.format == "f4-index":
+        res = impm.import_f4_index(
+            args.input, args.out,
+            symbols_path=args.symbols or "",
+            unit_sets_path=args.unit_sets or "",
+            project_name=args.profile or "f4decomp",
+            toolchain=args.toolchain or "x64/msvc-17.00",
+        )
     else:
         print(f"unsupported facts format {args.format!r}", file=sys.stderr)
         return 2
@@ -449,11 +457,13 @@ def main(argv: list[str] | None = None) -> int:
     p_kc.add_argument("--checker", action="store_true")
 
     p_imp = sub.add_parser("import-facts", help="Build a read-only facts.sqlite3 from project symbols")
-    p_imp.add_argument("--format", required=True, choices=["spore-names", "spore-repo", "objdiff-report", "units-json", "linker-map"])
+    p_imp.add_argument("--format", required=True, choices=["spore-names", "spore-repo", "objdiff-report", "units-json", "linker-map", "f4-index"])
     p_imp.add_argument("--input", required=True)
     p_imp.add_argument("--out", required=True)
     p_imp.add_argument("--profile", default="spore")
     p_imp.add_argument("--objdiff", default="")
+    p_imp.add_argument("--symbols", default="", help="Optional f4decomp_symbols.json for --format f4-index")
+    p_imp.add_argument("--unit-sets", default="", help="Optional pdb_unit_sets.json for --format f4-index")
     p_imp.add_argument("--toolchain", default="")
 
     p_srm = sub.add_parser("sync-roadmaps", help="Update roadmap progress from a decomp repo (// @ 0x...) or objdiff JSON report")

@@ -1,0 +1,25 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "msvc17_out_struct_zero_hoist",
+  "title": "On MSVC 2012 x64, zero-initializing a struct inside vs outside a loop shifts zero stores and xor zero-idioms",
+  "isa": "x64-msvc",
+  "sections": ["x64/msvc-17.00", "x64/msvc", "mw/havok", "mw/gamebryo"],
+  "symptoms": ["dead-store", "branch-layout"],
+  "patterns": ["zero-idiom"],
+  "tags": ["msvc", "x64", "struct-init", "loop", "zero"],
+  "fix": "Check whether a local/out struct is zero-initialized once before the loop or reset inside each loop iteration when extra zero stores or `xorps`/`xor` idioms appear inside the loop.",
+  "body": "Declaring an uninitialized local struct before a loop and resetting its fields inside the loop emits per-iteration zeroing stores, whereas initializing it once before the loop leaves the loop body store-free.",
+  "probe": {
+    "toolchain": "x64/msvc-17.00",
+    "symbol": "fill_batch",
+    "flags": "/O2 /GS- /GR /fp:fast",
+    "source_a": "struct Pair { int a; int b; int c; int d; };\nextern int feed(Pair* p, int idx);\nint fill_batch(int n) {\n    Pair p;\n    int s = 0;\n    for (int i = 0; i < n; ++i) {\n        p.a = 0; p.b = 0; p.c = 0; p.d = 0;\n        s += feed(&p, i);\n    }\n    return s;\n}\n",
+    "source_b": "struct Pair { int a; int b; int c; int d; };\nextern int feed(Pair* p, int idx);\nint fill_batch(int n) {\n    Pair p = {0, 0, 0, 0};\n    int s = 0;\n    for (int i = 0; i < n; ++i) {\n        s += feed(&p, i);\n    }\n    return s;\n}\n",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["\\bcall\\b"],
+      "b_contains": ["\\bcall\\b"]
+    }
+  }
+}

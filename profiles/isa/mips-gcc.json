@@ -1,0 +1,34 @@
+{
+  "id": "mips-gcc",
+  "extends": "mips-ido",
+  "arch": "mips",
+  "description": "MIPS32 Little-Endian GCC (PS1 psyq, PS2 ee-gcc, PSP, mipsel-linux-gnu-gcc: $gp small-data, delay slots, mult/mflo, jalr).",
+  "symptoms": [
+    {
+      "id": "small-data-g",
+      "help": "small-data threshold (-G 0 vs -G 8) changes $gp-relative vs lui/addiu addressing",
+      "title_keywords": ["-g\\s*[0-9]+", "small[\\s_.-]*data", "\\.sdata\\b", "\\.sbss\\b", "%gp_rel"],
+      "body_keywords": ["-g\\s*[0-9]+", "small[\\s_.-]*data", "\\.sdata"]
+    },
+    {
+      "id": "hi-lo-mul",
+      "help": "HI/LO multiply/divide (mult/multu/mflo/mfhi) vs shift/add strength reduction differs",
+      "title_keywords": ["\\bmultu?\\b", "\\bmflo\\b", "\\bmfhi\\b", "\\bdivu?\\b", "hi/lo"],
+      "body_keywords": ["\\bmultu?\\b", "\\bmflo\\b|\\bmfhi\\b"]
+    }
+  ],
+  "patterns": [
+    {
+      "id": "width-extend",
+      "help": "lbu vs lb, lhu vs lh, or andi/sll+sra sign/zero extension differs",
+      "title_keywords": ["\\blbu\\b", "\\blhu\\b", "\\bseb\\b|\\bseh\\b", "(?:zero|sign)[\\s_.-]*extend\\w*"],
+      "body_keywords": ["\\blbu\\b|\\blb\\b", "\\blhu\\b|\\blh\\b"]
+    }
+  ],
+  "asm": {
+    "extra_detectors": [
+      "mips-ido-patterns",
+      "mips-gcc-patterns"
+    ]
+  }
+}

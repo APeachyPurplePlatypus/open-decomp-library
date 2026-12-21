@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "mips_gcc_o2_vs_o0_frame",
+  "title": "On MIPS32 LE GCC (PS1/PS2), -O0 allocates an explicit $fp stack frame while -O2 compiles leaf functions without stack traffic",
+  "isa": "mips-gcc",
+  "sections": ["mips/gcc"],
+  "symptoms": ["frame-size", "flags"],
+  "patterns": [],
+  "tags": ["mips", "ps1", "ps2", "optimization", "frame-pointer"],
+  "fix": "Check -O2 vs -O0 (or -fno-omit-frame-pointer) when a simple leaf function allocates a stack frame and saves $fp.",
+  "body": "Unoptimized -O0 builds on MIPS GCC set up a frame pointer ($fp) and spill arguments to the stack even in tiny leaf functions, whereas -O2 keeps all arithmetic in registers with zero stack allocation.",
+  "probe": {
+    "toolchain": "mips/gcc",
+    "lang": "c",
+    "symbol": "leaf_sum",
+    "flags": "-O2 -mno-abicalls -fno-pic",
+    "flags_b": "-O0 -mno-abicalls -fno-pic",
+    "source_a": "int leaf_sum(int a, int b) {\n    int s = a + b;\n    return s + 1;\n}\n",
+    "expect": {
+      "asm_differs": true,
+      "a_absent": ["\\$fp", "addiu\\s+\\$sp"],
+      "b_contains": ["addiu\\s+\\$sp", "\\$fp"]
+    }
+  }
+}

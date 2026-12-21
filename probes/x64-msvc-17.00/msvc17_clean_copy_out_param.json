@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "msvc17_clean_copy_out_param",
+  "title": "On MSVC 2012 x64, accumulating into a local value and writing *out once avoids per-iteration pointer reloads across calls",
+  "isa": "x64-msvc",
+  "sections": ["x64/msvc-17.00", "x64/msvc", "mw/havok", "mw/gamebryo"],
+  "symptoms": ["load-order", "dead-store"],
+  "patterns": [],
+  "tags": ["msvc", "x64", "aliasing", "out-param", "clean-copy"],
+  "fix": "Copy an address-taken or pointer out-parameter into a clean local variable during a loop with calls, then store back to *out once at exit.",
+  "body": "Because an external call may alias `*out`, updating `*out += step(i)` inside a loop forces MSVC 2012 to reload and store through `*out` on every iteration. Accumulating into a local `int acc` keeps the sum in a callee-saved register and emits a single store at loop exit.",
+  "probe": {
+    "toolchain": "x64/msvc-17.00",
+    "symbol": "sum_steps",
+    "flags": "/O2 /GS- /GR /fp:fast",
+    "source_a": "extern int step_val(int i);\nvoid sum_steps(int n, int* out) {\n    *out = 0;\n    for (int i = 0; i < n; ++i) {\n        *out += step_val(i);\n    }\n}\n",
+    "source_b": "extern int step_val(int i);\nvoid sum_steps(int n, int* out) {\n    int acc = 0;\n    for (int i = 0; i < n; ++i) {\n        acc += step_val(i);\n    }\n    *out = acc;\n}\n",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["\\badd\\s+dword\\s+ptr\\s+\\["],
+      "b_absent": ["\\badd\\s+dword\\s+ptr\\s+\\["],
+      "b_contains": ["\\badd\\s+[a-z0-9]+,\\s*eax"]
+    }
+  }
+}

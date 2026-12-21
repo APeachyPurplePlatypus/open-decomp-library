@@ -1,0 +1,28 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "mips_gcc_lhu_vs_lh",
+  "title": "On MIPS32 LE GCC (PS1/PS2), reading unsigned short emits lhu while signed short emits lh",
+  "isa": "mips-gcc",
+  "sections": ["mips/gcc"],
+  "symptoms": ["register-swap"],
+  "patterns": ["width-extend"],
+  "tags": ["mips", "ps1", "ps2", "signedness", "short"],
+  "fix": "Match unsigned short (u16) vs signed short (s16) when lhu and lh disagree.",
+  "body": "MIPS32 GCC emits lhu for unsigned 16-bit loads and lh for signed 16-bit loads. Matching the field signedness resolves the halfword load opcode immediately.",
+  "probe": {
+    "toolchain": "mips/gcc",
+    "lang": "c",
+    "symbol": "read_half",
+    "flags": "-O2 -mno-abicalls -fno-pic",
+    "source_a": "int read_half(const unsigned short* p) {\n    return p[2];\n}\n",
+    "source_b": "int read_half(const signed short* p) {\n    return p[2];\n}\n",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["\\blhu\\b"],
+      "a_absent": ["\\blh\\b"],
+      "b_contains": ["\\blh\\b"],
+      "b_absent": ["\\blhu\\b"]
+    }
+  }
+}

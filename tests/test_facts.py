@@ -138,6 +138,26 @@ class FactsAndBriefTests(unittest.TestCase):
         ov_f3 = facts.summary(fdir, project="f3decomp")
         self.assertEqual(ov_f3["counts"]["functions"], 1)
 
+        # Brief falls back to covering roadmap section & project profile when target isn't in facts
+        dbp = self.root / "odl_brief.sqlite3"
+        prof = profiles.load_profile("commons")
+        conn = store.connect(dbp)
+        try:
+            store.init_db(conn, prof)
+            m = store.ensure_member(conn, "tester", trusted=True, is_admin=True)
+            actor = store.Actor(member_id=m["id"], login="tester", is_admin=True)
+            store.create_roadmap(conn, actor, {
+                "id": "RM99",
+                "title": "RenderWare VC2003 slice",
+                "section": "x86/msvc-2003",
+                "targets": [{"target": "0x0112c570", "size": 8, "state": "open"}],
+            })
+            b = brief.brief_one(conn, fdir, prof, "0x0112c570", project="spore")
+            self.assertEqual(b["build"]["toolchain"], "x86/msvc-2003")
+            self.assertEqual(b["isa"], "x86-msvc")
+        finally:
+            conn.close()
+
 
 if __name__ == "__main__":
     unittest.main()

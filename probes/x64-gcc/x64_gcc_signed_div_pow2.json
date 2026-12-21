@@ -1,0 +1,28 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x64_gcc_signed_div_pow2",
+  "title": "On SysV AMD64 GCC, signed x / 4 emits negative-bias adjustment plus sar whereas unsigned x / 4 emits a single shr",
+  "isa": "x64-gcc",
+  "sections": ["x64/gcc"],
+  "symptoms": ["register-swap"],
+  "patterns": ["cmov-vs-branch"],
+  "tags": ["x64", "gcc", "division", "signedness"],
+  "fix": "Check signed vs unsigned integer types when power-of-two division adds a negative-rounding bias (lea + cmovns + sar) instead of a plain shr.",
+  "body": "C signed division truncates toward zero, so GCC emits a bias correction (test/lea/cmovns) before sar eax, 2; unsigned division compiles directly to shr eax, 2.",
+  "probe": {
+    "toolchain": "x64/gcc",
+    "lang": "c",
+    "symbol": "div4",
+    "flags": "-O2",
+    "source_a": "int div4(int x) {\n    return x / 4;\n}\n",
+    "source_b": "unsigned int div4(unsigned int x) {\n    return x / 4;\n}\n",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["\\bsar\\b"],
+      "a_absent": ["\\bshr\\b"],
+      "b_contains": ["\\bshr\\b"],
+      "b_absent": ["\\bsar\\b"]
+    }
+  }
+}

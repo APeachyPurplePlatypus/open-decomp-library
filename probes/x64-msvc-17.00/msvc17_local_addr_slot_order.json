@@ -1,0 +1,25 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "msvc17_local_addr_slot_order",
+  "title": "On MSVC 2012 x64, stack slot layout of address-taken locals depends on their alignment and size rather than declaration order",
+  "isa": "x64-msvc",
+  "sections": ["x64/msvc-17.00", "x64/msvc", "mw/havok", "mw/gamebryo"],
+  "symptoms": ["stack-layout", "frame-size"],
+  "patterns": ["lea-arith"],
+  "tags": ["msvc", "x64", "stack-slots", "alignment", "locals"],
+  "fix": "Check the exact width/alignment (`int` vs `long long` / `void*`) of address-taken locals when two `[rsp+off]` stack slots swap relative offsets.",
+  "body": "MSVC 2012 packs address-taken locals by size/alignment classes rather than strict source declaration order, so changing an address-taken local between 4-byte `int` and 8-byte `long long` shifts frame offsets and home-slot reuse.",
+  "probe": {
+    "toolchain": "x64/msvc-17.00",
+    "symbol": "pass_two_locals",
+    "flags": "/O2 /GS- /GR /fp:fast",
+    "source_a": "extern int take_ptrs(void* a, void* b);\nint pass_two_locals(int x, long long y) {\n    int a = x + 1;\n    long long b = y + 2;\n    return take_ptrs(&a, &b);\n}\n",
+    "source_b": "extern int take_ptrs(void* a, void* b);\nint pass_two_locals(int x, long long y) {\n    int a = x + 1;\n    int b = (int)y + 2;\n    return take_ptrs(&a, &b);\n}\n",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["\\blea\\b.*rsp"],
+      "b_contains": ["\\blea\\b.*rsp"]
+    }
+  }
+}

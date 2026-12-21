@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "arm_volatile_reload",
+  "title": "On ARM7TDMI GCC, a volatile pointer reloads MMIO/memory on every read whereas a plain pointer loads once",
+  "isa": "arm-gcc",
+  "sections": ["arm/gcc"],
+  "symptoms": ["load-order"],
+  "patterns": [],
+  "tags": ["arm", "volatile", "mmio", "gba", "nds"],
+  "fix": "Mark hardware register or shared memory pointers volatile (e.g. GBA/NDS REG_* MMIO registers) when the target emits repeated ldr instructions instead of caching in a register.",
+  "body": "Console ARM code (GBA/NDS MMIO registers and hardware timers) relies heavily on volatile pointers. Without volatile, -O2 hoists and reuses a single ldr; with volatile, every read emits its own ldr.",
+  "probe": {
+    "toolchain": "arm/gcc",
+    "lang": "c",
+    "symbol": "sample_reg",
+    "flags": "-O2 -mcpu=arm7tdmi -marm",
+    "source_a": "int sample_reg(volatile const int* reg) {\n    int a = *reg;\n    int b = *reg;\n    return a + b;\n}\n",
+    "source_b": "int sample_reg(const int* reg) {\n    int a = *reg;\n    int b = *reg;\n    return a + b;\n}\n",
+    "expect": {
+      "asm_differs": true,
+      "a_min_count": {"\\bldr\\b": 2},
+      "b_max_count": {"\\bldr\\b": 1}
+    }
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "arm_ldrsh_vs_ldrh",
+  "title": "On ARM7TDMI GCC, reading signed short emits ldrsh whereas unsigned short emits ldrh",
+  "isa": "arm-gcc",
+  "sections": ["arm/gcc"],
+  "symptoms": ["register-swap"],
+  "patterns": ["width-extend"],
+  "tags": ["arm", "signedness", "short", "gba", "nds"],
+  "fix": "Verify signed short (s16) vs unsigned short (u16) field/parameter types when ldrsh and ldrh disagree.",
+  "body": "ARMv4T/v5TE provides separate halfword load opcodes for signed (ldrsh) and unsigned (ldrh) 16-bit values. Fixing the struct field or pointer signedness swaps the exact opcode.",
+  "probe": {
+    "toolchain": "arm/gcc",
+    "lang": "c",
+    "symbol": "load_half",
+    "flags": "-O2 -mcpu=arm7tdmi -marm",
+    "source_a": "int load_half(const short* p) {\n    return p[2];\n}\n",
+    "source_b": "int load_half(const unsigned short* p) {\n    return p[2];\n}\n",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["\\bldrsh\\b"],
+      "a_absent": ["\\bldrh\\b"],
+      "b_contains": ["\\bldrh\\b"],
+      "b_absent": ["\\bldrsh\\b"]
+    }
+  }
+}

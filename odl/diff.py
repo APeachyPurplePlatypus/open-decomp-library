@@ -62,7 +62,11 @@ def _clean_instr(text: str | None) -> str | None:
     """Normalize a single instruction string to lowercase 'mnemonic operands', stripping address/bytes/comments."""
     if not text:
         return None
-    t = str(text).split(";", 1)[0].split("#", 1)[0].strip()
+    raw = str(text).strip()
+    if not raw or raw.startswith(("#", ";", "//", "@")):
+        return None
+    t = raw.split(";", 1)[0]
+    t = re.sub(r"\s+(?:#\s|//|@\s).*$", "", t).strip()
     if not t:
         return None
     t = _ADDR.sub("", t)
@@ -105,6 +109,9 @@ def canon(row: str | None, pack: isam.IsaPack) -> str | None:
     elif pack.arch == "mips":
         if re.match(r"^jal\s+[^\s]+$", t):
             return "jal"
+    elif pack.arch == "arm":
+        if re.match(r"^bl\s+[^\s]+$", t):
+            return "bl"
     return t
 
 
@@ -114,9 +121,9 @@ def _cmp_key(row: str | None, pack: isam.IsaPack) -> str | None:
         return None
     if pack.arch in ("x64", "x86"):
         return re.sub(r"^(j[a-z]+) [+-]?(?:0x)?[0-9a-f]+$", r"\1 T", c)
-    if pack.arch in ("ppc", "mips"):
+    if pack.arch in ("ppc", "mips", "arm"):
         if pack.asm.branch_cond.match(c) or pack.asm.branch_uncond.match(c):
-            return re.sub(r"\b(?:0x[0-9a-f]+|\.?l_[0-9a-f]+|lbl_[0-9a-f]+|\.?loc_[0-9a-f]+)$", "T", c)
+            return re.sub(r"\b(?:0x[0-9a-f]+|\.?l_[0-9a-f]+|lbl_[0-9a-f]+|\.?loc_[0-9a-f]+|[0-9a-f]+)$", "T", c)
     return c
 
 
@@ -554,8 +561,8 @@ def _det_ebp_frame(ctx: dict[str, Any]) -> None:
 
 def _det_calling_conv_x86(ctx: dict[str, Any]) -> None:
     orig, new, add_sym = ctx["orig"], ctx["new"], ctx["add_sym"]
-    ro = [_RET_N.match(r).group(1) for r in orig if _RET_N.match(r)]
-    rn = [_RET_N.match(r).group(1) for r in new if _RET_N.match(r)]
+    ro = [m.group(1) for r in orig if (m := _RET_N.match(r)) and int(m.group(1), 16) > 0]
+    rn = [m.group(1) for r in new if (m := _RET_N.match(r)) and int(m.group(1), 16) > 0]
     plain_o = any(r in ("ret", "retn", "ret 0") for r in orig)
     plain_n = any(r in ("ret", "retn", "ret 0") for r in new)
     if (ro != rn) or ((bool(ro) and plain_n) or (bool(rn) and plain_o)):
@@ -612,8 +619,16 @@ def _det_x86_common_patterns(ctx: dict[str, Any]) -> None:
     add_pat("return-shape", abs(ro - rn) + pair_rj, "return count or ret versus jump-to-shared-epilogue differs")
     add_pat("lock-prefix", cnt(orig, _LOCKED_X.match) + cnt(new, _LOCKED_X.match) + (1 if re.search(r"interlocked|spinlock", raw) else 0),
             "locked or atomic instructions are among the differing rows")
-    add_pat("width-extend", abs(cnt(orig, _EXT_X.match) - cnt(new, _EXT_X.match)),
-            "movzx / movsx or narrow load/extension differs")
+    _mw = lambda rs: {m.group(1) for r in rs for m in [re.search(r"\b(byte|word|dword|qword)\s+ptr\b", r)] if m}
+    mw_diff = 1 if (_mw(orig) and _mw(new) and _mw(orig) != _mw(new)) else 0
+    add_pat("width-extend", abs(cnt(orig, _EXT_X.match) - cnt(new, _EXT_X.match)) + mw_diff,
+            "movzx / movsx or narrow/wide memory operand width (byte/word/dword ptr) differs")
+    lo_n = cnt(orig, pack.asm.load_ops.match)
+    ln_n = cnt(new, pack.asm.load_ops.match)
+    lc_o = ["L" if pack.asm.load_ops.match(r) else "C" for r in orig if pack.asm.load_ops.match(r) or pack.asm.call_ops.match(r)]
+    lc_n = ["L" if pack.asm.load_ops.match(r) else "C" for r in new if pack.asm.load_ops.match(r) or pack.asm.call_ops.match(r)]
+    if (lo_n != ln_n or lc_o != lc_n) and ("C" in lc_o or "C" in lc_n):
+        ctx["add_sym"]("load-order", "memory load count or load-vs-call placement differs across calls (aliasing/reload)", max(1, abs(lo_n - ln_n)))
     add_pat("cmov-vs-branch", abs(cnt(orig, lambda r: r.startswith("cmov")) - cnt(new, lambda r: r.startswith("cmov"))),
             "cmov is used on one side more than the other")
     zer = sum(1 for l, r in pairs if (_XORZ.match(l) and _MOVZ.match(r)) or (_XORZ.match(r) and _MOVZ.match(l)))
@@ -703,12 +718,72 @@ def _det_mips_ido(ctx: dict[str, Any]) -> None:
         add_pat("call-target", abs(co - cn), "the number of jal calls differs")
 
 
+def _det_arm_gcc(ctx: dict[str, Any]) -> None:
+    orig, new, add_sym, add_pat = ctx["orig"], ctx["new"], ctx["add_sym"], ctx["add_pat"]
+    both = orig + new
+    # Thumb vs ARM mode indicators
+    to = sum(1 for r in orig if re.match(r"^(?:adds|subs|movs|lsls|lsrs|asrs|push|pop)\b", r))
+    tn = sum(1 for r in new if re.match(r"^(?:adds|subs|movs|lsls|lsrs|asrs|push|pop)\b", r))
+    ao = sum(1 for r in orig if re.match(r"^(?:stmfd|ldmfd|stmia|ldmia|mov\s+pc,\s*lr)\b", r))
+    an = sum(1 for r in new if re.match(r"^(?:stmfd|ldmfd|stmia|ldmia|mov\s+pc,\s*lr)\b", r))
+    if (to != tn and (ao != an or (to == 0) != (tn == 0))):
+        add_sym("thumb-mode", "Thumb 16-bit vs ARM 32-bit instruction encoding differs (-mthumb vs -marm)", abs(to - tn) + abs(ao - an))
+    lp = sum(1 for r in both if "[pc," in r or re.match(r"^(?:movw|movt)\b", r))
+    if lp:
+        add_sym("literal-pool", "PC-relative literal pool loads (ldr [pc, #off]) differ", lp)
+    ce = sum(1 for r in both if re.match(r"^(?:mov|add|sub|orr|and|ldr|str)(?:eq|ne|lt|le|gt|ge|hi|ls|cs|cc)\b|^it[te]{0,3}\b", r))
+    if ce:
+        add_sym("arm-cond-exec", "ARM predicated/conditional instructions differ from branches", ce)
+    pp = sum(1 for r in both if re.match(r"^(?:push|pop|stmfd|ldmfd|stm|ldm)\b", r))
+    if pp:
+        add_pat("push-pop-regs", pp, "callee-saved push/pop or stm/ldm register lists differ")
+    sh = sum(1 for r in both if re.search(r"\b(?:lsl|lsr|asr|ror)s?\b", r))
+    if sh:
+        add_pat("barrel-shift", sh, "ARM shift or barrel-shifter operands differ")
+    wx = sum(1 for r in both if re.match(r"^(?:ldrs?[bh]|[us]xt[bh])\b", r))
+    if wx:
+        add_pat("width-extend", wx, "ldrb/ldrsb, ldrh/ldrsh, or uxt/sxt extension differs")
+    co, cn = sum(1 for r in orig if r.startswith("bl")), sum(1 for r in new if r.startswith("bl"))
+    if co != cn:
+        add_pat("call-target", abs(co - cn), "the number of bl/blx calls differs")
+
+
+def _det_mips_gcc(ctx: dict[str, Any]) -> None:
+    orig, new, add_sym, add_pat = ctx["orig"], ctx["new"], ctx["add_sym"], ctx["add_pat"]
+    both = orig + new
+    sd = sum(1 for r in both if "$gp" in r or "%gp_rel" in r)
+    if sd:
+        add_sym("small-data-g", "MIPS small-data (-G threshold) $gp addressing differs", sd)
+    hl = sum(1 for r in both if re.match(r"^(?:multu?|divu?|mflo|mfhi|mul)\b", r))
+    if hl:
+        add_sym("hi-lo-mul", "MIPS HI/LO multiply/divide (mult/mflo/div) differs", hl)
+    wx = sum(1 for r in both if re.match(r"^(?:lbu|lb|lhu|lh|seb|seh)\b", r))
+    if wx:
+        add_pat("width-extend", wx, "MIPS byte/halfword signed vs unsigned load extension differs")
+
+
+def _det_rbp_frame(ctx: dict[str, Any]) -> None:
+    orig, new, add_sym = ctx["orig"], ctx["new"], ctx["add_sym"]
+    has_fp = lambda rs: any(r in ("push rbp", "mov rbp, rsp", "pop rbp", "leave") for r in rs)
+    if has_fp(orig) != has_fp(new):
+        add_sym("rbp-frame", "an rbp frame pointer is emitted on one side only (-fno-omit-frame-pointer)", 2)
+
+
+def _det_red_zone(ctx: dict[str, Any]) -> None:
+    orig, new, add_sym = ctx["orig"], ctx["new"], ctx["add_sym"]
+    has_rz = lambda rs: any(re.search(r"\[rsp\s*-", r) for r in rs)
+    if has_rz(orig) != has_rz(new):
+        add_sym("red-zone", "SysV negative [rsp-N] red-zone access appears on one side only (-mno-red-zone)", 2)
+
+
 EXTRA_DETECTORS = {
     "home-slot": _det_home_slot,
     "eh-frame-x64": _det_eh_x64,
     "eh-frame-x86": _det_eh_x86,
     "x87-fpu-stack": _det_x87_fpu,
     "ebp-frame": _det_ebp_frame,
+    "rbp-frame": _det_rbp_frame,
+    "red-zone": _det_red_zone,
     "calling-conv-x86": _det_calling_conv_x86,
     "push-arg-order": _det_push_arg_order,
     "x86-common-patterns": _det_x86_common_patterns,
@@ -716,6 +791,8 @@ EXTRA_DETECTORS = {
     "vtable-store-x86": _det_vtable_x86,
     "ppc-mwcc-patterns": _det_ppc_mwcc,
     "mips-ido-patterns": _det_mips_ido,
+    "mips-gcc-patterns": _det_mips_gcc,
+    "arm-gcc-patterns": _det_arm_gcc,
 }
 
 

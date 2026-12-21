@@ -37,7 +37,9 @@ _MSVC_DATA = re.compile(r"^(?:DB|DW|DD|DQ|REAL4|REAL8|BYTE|WORD|DWORD|QWORD)\b",
 _GNU_LABEL = re.compile(r"^([A-Za-z_.$][A-Za-z0-9_.$@]*):\s*$")
 # GNU objdump / llvm-objdump `-d -r` parser
 _OBJDUMP_FUNC = re.compile(r"^[0-9a-fA-F]+\s+<([^>]+)>:\s*$")
-_OBJDUMP_INSN = re.compile(r"^\s*[0-9a-fA-F]+:\s+(?:[0-9a-fA-F]{2}(?:\s+[0-9a-fA-F]{2})*|[0-9a-fA-F]{8})\s+(.+?)\s*$")
+_OBJDUMP_INSN = re.compile(
+    r"^\s*[0-9a-fA-F]+:\s+(?:[0-9a-fA-F]{2}(?:\s+[0-9a-fA-F]{2})*|[0-9a-fA-F]{4}(?:\s+[0-9a-fA-F]{4})*|[0-9a-fA-F]{8})\s+([a-zA-Z_.].+?)\s*$"
+)
 _OBJDUMP_RELOC = re.compile(r"^\s*[0-9a-fA-F]+:\s+(R_[A-Z0-9_]+)\s+(.+?)\s*$")
 # CodeWarrior PowerPC (`mwcceppc -S` / `-dis`) parser
 _MWCC_FUNC = re.compile(r"^(?:Hunk:\s+Kind=HUNK_GLOBAL_CODE\s+Name=\"([^\"]+)\"|([A-Za-z_.$][A-Za-z0-9_.$@]*):)\s*$")
@@ -288,7 +290,8 @@ def extract_objdump_proc(asm_text: str, symbol: str) -> CompiledAsm:
             continue
         im = _OBJDUMP_INSN.match(raw)
         if im:
-            body = im.group(1).split("#", 1)[0].split(";", 1)[0].strip()
+            body = im.group(1).split(";", 1)[0]
+            body = re.sub(r"\s+(?://|@\s|#\s).*$", "", body).strip()
             body = re.sub(r"\s+<[^>]+>$", "", body).strip()
             if not body:
                 continue
@@ -359,11 +362,14 @@ def _extract_by_parser(parser_name: str, asm_text: str, symbol: str) -> Compiled
 def _find_disassembler(tc: tcm.Toolchain) -> list[str]:
     if tc.disassembler:
         return shlex.split(tc.disassembler, posix=(os.name != "nt"))
-    cands = (
-        ("mips-linux-gnu-objdump", "llvm-objdump", "objdump")
-        if tc.arch == "mips"
-        else ("powerpc-eabi-objdump", "powerpc-linux-gnu-objdump", "llvm-objdump", "objdump")
-    )
+    if tc.arch == "mips":
+        cands = ("llvm-objdump", "mipsel-linux-gnu-objdump", "mips-linux-gnu-objdump", "objdump")
+    elif tc.arch == "arm":
+        cands = ("llvm-objdump", "arm-none-eabi-objdump", "objdump")
+    elif tc.arch == "ppc":
+        cands = ("powerpc-eabi-objdump", "powerpc-linux-gnu-objdump", "llvm-objdump", "objdump")
+    else:
+        cands = ("llvm-objdump", "x86_64-linux-gnu-objdump", "objdump")
     for exe in cands:
         found = tcm.shutil.which(exe)
         if found:
@@ -371,14 +377,40 @@ def _find_disassembler(tc: tcm.Toolchain) -> list[str]:
     return []
 
 
-def _compile_side(tc: tcm.Toolchain, source: str, flags: str, symbol: str, tag: str, work: pathlib.Path) -> CompiledAsm:
-    ext = ".c" if tc.driver == "ido" else ".cpp"
+def _objdump_extra_args(dis_cmd: list[str], tc: tcm.Toolchain) -> list[str]:
+    if tc.arch not in ("x64", "x86"):
+        return []
+    exe_name = pathlib.Path(dis_cmd[-1]).name.lower() if dis_cmd else ""
+    if "llvm-objdump" in exe_name:
+        return ["--x86-asm-syntax=intel"]
+    return ["-M", "intel"]
+
+
+def _compile_side(
+    tc: tcm.Toolchain,
+    source: str,
+    flags: str,
+    symbol: str,
+    tag: str,
+    work: pathlib.Path,
+    lang: str = "",
+) -> CompiledAsm:
+    if lang == "c":
+        ext = ".c"
+    elif lang == "cpp":
+        ext = ".cpp"
+    elif tc.driver == "ido":
+        ext = ".c"
+    elif tc.driver in ("gcc", "clang") and not tc.compiler.lower().endswith(("++", "++.exe")):
+        ext = ".c"
+    else:
+        ext = ".cpp"
     src_path = work / f"{tag}{ext}"
     asm_path = work / f"{tag}.asm"
     obj_path = work / f"{tag}.o" if tc.driver != "msvc" else work / f"{tag}.obj"
     src_path.write_text(source, encoding="utf-8", newline="\n")
 
-    flag_tokens = shlex.split(flags, posix=(tc.driver != "msvc"))
+    flag_tokens = list(tc.extra_flags) + shlex.split(flags, posix=(tc.driver != "msvc"))
     env = os.environ.copy()
     env.update(tc.env)
     wrap = list(tc.wrapper)
@@ -400,6 +432,19 @@ def _compile_side(tc: tcm.Toolchain, source: str, flags: str, symbol: str, tag: 
         return extract_msvc_proc(asm_path.read_text(encoding="utf-8", errors="replace"), symbol)
 
     if tc.driver in ("gcc", "clang"):
+        if tc.parser == "objdump":
+            dis = _find_disassembler(tc)
+            if dis:
+                cmd = [*wrap, tc.compiler, "-c", *flag_tokens, "-o", obj_path.name, src_path.name]
+                p = subprocess.run(cmd, cwd=str(work), env=env, capture_output=True, text=True, timeout=COMPILE_TIMEOUT)
+                if p.returncode != 0 or not obj_path.is_file():
+                    msg = ((p.stdout or "") + "\n" + (p.stderr or "")).strip()
+                    raise ProbeError(f"{tc.driver} compile failed for {tag} (exit {p.returncode}): {msg[:600]}")
+                dargs = _objdump_extra_args(dis, tc)
+                dp = subprocess.run([*dis, "-d", "-r", *dargs, obj_path.name], cwd=str(work), env=env, capture_output=True, text=True, timeout=COMPILE_TIMEOUT)
+                if dp.returncode != 0 or not dp.stdout.strip():
+                    raise ProbeError(f"{tc.driver} disassemble failed for {tag}: {(dp.stderr or dp.stdout)[:400]}")
+                return extract_objdump_proc(dp.stdout, symbol)
         cmd = [*wrap, tc.compiler, "-S", "-o", str(asm_path), *flag_tokens, str(src_path)]
         p = subprocess.run(cmd, cwd=str(work), env=env, capture_output=True, text=True, timeout=COMPILE_TIMEOUT)
         if p.returncode != 0 or not asm_path.is_file():
@@ -560,12 +605,13 @@ def verify_probe(doc: dict[str, Any], registry: dict[str, tcm.Toolchain]) -> Pro
     flags_a = str(pr["flags"]).strip()
     flags_b = str(pr.get("flags_b") or flags_a).strip()
     symbol = str(pr["symbol"]).strip()
+    lang = str(pr.get("lang") or "").strip().lower()
 
     try:
         with tempfile.TemporaryDirectory(prefix="odl_probe_", ignore_cleanup_errors=True) as td:
             work = pathlib.Path(td)
-            a_asm = _compile_side(tc, src_a, flags_a, symbol, "side_a", work)
-            b_asm = _compile_side(tc, src_b, flags_b, symbol, "side_b", work)
+            a_asm = _compile_side(tc, src_a, flags_a, symbol, "side_a", work, lang=lang)
+            b_asm = _compile_side(tc, src_b, flags_b, symbol, "side_b", work, lang=lang)
     except ProbeError as e:
         return ProbeRun(
             ok=False,

@@ -1,0 +1,28 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "mips_gcc_sra_vs_srl",
+  "title": "On MIPS32 LE GCC (PS1/PS2), signed right shift emits sra while unsigned right shift emits srl",
+  "isa": "mips-gcc",
+  "sections": ["mips/gcc"],
+  "symptoms": ["register-swap"],
+  "patterns": [],
+  "tags": ["mips", "ps1", "ps2", "shift", "signedness"],
+  "fix": "Check signed vs unsigned integer types on shift inputs when arithmetic shift sra disagrees with logical shift srl.",
+  "body": "MIPS32 GCC lowers signed int >> k to sra (sign-preserving shift) and unsigned int >> k to srl (zero-filling shift).",
+  "probe": {
+    "toolchain": "mips/gcc",
+    "lang": "c",
+    "symbol": "rshift",
+    "flags": "-O2 -mno-abicalls -fno-pic",
+    "source_a": "int rshift(int x) {\n    return x >> 3;\n}\n",
+    "source_b": "unsigned int rshift(unsigned int x) {\n    return x >> 3;\n}\n",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["\\bsra\\b"],
+      "a_absent": ["\\bsrl\\b"],
+      "b_contains": ["\\bsrl\\b"],
+      "b_absent": ["\\bsra\\b"]
+    }
+  }
+}

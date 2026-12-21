@@ -1,0 +1,27 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "arm_literal_pool_const",
+  "title": "On ARM7TDMI GCC, a non-rotatable 32-bit constant emits a PC-relative literal pool load (ldr [pc, #off]) while an 8-bit rotated immediate uses mov",
+  "isa": "arm-gcc",
+  "sections": ["arm/gcc"],
+  "symptoms": ["literal-pool", "constant-load"],
+  "patterns": [],
+  "tags": ["arm", "literal-pool", "constants", "gba", "nds"],
+  "fix": "Check constant encoding when a literal pool load ldr rN, [pc, #off] appears on one side only: ARM32 can only encode 8-bit constants rotated by an even shift directly in mov.",
+  "body": "ARM32 (ARMv4T/ARMv5TE) cannot encode arbitrary 32-bit immediates inside a single mov instruction. Constants like 0x12345678 are placed in a nearby literal pool and loaded via ldr r0, [pc, #off], while rotatable immediates like 0x1200 assemble directly as mov.",
+  "probe": {
+    "toolchain": "arm/gcc",
+    "lang": "c",
+    "symbol": "get_magic",
+    "flags": "-O2 -mcpu=arm7tdmi -marm",
+    "source_a": "unsigned int get_magic(void) {\n    return 0x12345678u;\n}\n",
+    "source_b": "unsigned int get_magic(void) {\n    return 0x00001200u;\n}\n",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["\\bldr\\b.*\\[pc"],
+      "b_contains": ["\\bmov\\b"],
+      "b_absent": ["\\[pc"]
+    }
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "msvc17_word_high_byte_shift",
+  "title": "On MSVC 2012 x64, shifting a 16-bit unsigned short emits movzx eax, cx then shr eax, 8 whereas 32-bit (w >> 8) & 0xFF emits shr ecx, 8 then movzx eax, cl",
+  "isa": "x64-msvc",
+  "sections": ["x64/msvc-17.00", "x64/msvc", "mw/havok", "mw/gamebryo"],
+  "symptoms": ["register-swap"],
+  "patterns": ["width-extend"],
+  "tags": ["msvc", "x64", "bitfield", "movzx", "shift"],
+  "fix": "Match the exact 16-bit (`unsigned short`) vs 32-bit (`unsigned int`) input width when `movzx eax, cx; shr eax, 8` disagrees with `shr ecx, 8; movzx eax, cl`.",
+  "body": "Shifting a 16-bit `unsigned short` parameter right by 8 zero-extends the word first (`movzx eax, cx`) and then shifts (`shr eax, 8`), whereas shifting a 32-bit `unsigned int` and masking `& 0xFF` shifts first (`shr ecx, 8`) and then widens the low byte (`movzx eax, cl`).",
+  "probe": {
+    "toolchain": "x64/msvc-17.00",
+    "symbol": "high_byte",
+    "flags": "/O2 /GS- /GR /fp:fast",
+    "source_a": "unsigned int high_byte(unsigned short w) {\n    return (unsigned int)(w >> 8);\n}\n",
+    "source_b": "unsigned int high_byte(unsigned int w) {\n    return (w >> 8) & 0xFFu;\n}\n",
+    "expect": {
+      "asm_differs": true,
+      "a_order": ["movzx\\s+eax,\\s*cx", "shr\\s+eax,\\s*8"],
+      "b_order": ["shr\\s+ecx,\\s*8", "movzx\\s+eax,\\s*cl"]
+    }
+  }
+}

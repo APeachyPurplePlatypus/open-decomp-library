@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "mips_gcc_volatile_reload",
+  "title": "On MIPS32 LE GCC (PS1/PS2), volatile pointers emit repeated lw loads while plain pointers cache once",
+  "isa": "mips-gcc",
+  "sections": ["mips/gcc"],
+  "symptoms": ["load-order"],
+  "patterns": [],
+  "tags": ["mips", "ps1", "ps2", "volatile", "mmio"],
+  "fix": "Mark hardware-register or DMA-shared pointers volatile when MIPS GCC emits multiple lw reloads instead of reusing a cached register.",
+  "body": "PS1/PS2 hardware register polling and DMA flags require volatile pointers so GCC emits each lw explicitly instead of collapsing duplicate loads into a single lw + sll.",
+  "probe": {
+    "toolchain": "mips/gcc",
+    "lang": "c",
+    "symbol": "poll_word",
+    "flags": "-O2 -mno-abicalls -fno-pic",
+    "source_a": "int poll_word(volatile const int* p) {\n    int a = *p;\n    int b = *p;\n    return a + b;\n}\n",
+    "source_b": "int poll_word(const int* p) {\n    int a = *p;\n    int b = *p;\n    return a + b;\n}\n",
+    "expect": {
+      "asm_differs": true,
+      "a_min_count": {"\\blw\\b": 2},
+      "b_max_count": {"\\blw\\b": 1}
+    }
+  }
+}

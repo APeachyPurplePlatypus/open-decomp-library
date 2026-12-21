@@ -1,0 +1,25 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "msvc17_indirect_call_mem_vs_reg",
+  "title": "On MSVC 2012 x64, invoking a struct function pointer directly emits memory-indirect call [reg+off] while hoisting into a local across a call emits call reg",
+  "isa": "x64-msvc",
+  "sections": ["x64/msvc-17.00", "x64/msvc", "mw/scaleform", "mw/umbra"],
+  "symptoms": ["load-order", "register-swap"],
+  "patterns": ["call-target"],
+  "tags": ["msvc", "x64", "indirect-call", "vtable", "aliasing"],
+  "fix": "Do not hoist a function pointer or vtable target into a local across an intervening call when the target emits a memory-indirect `call qword ptr [reg+off]`.",
+  "body": "When `prep()` runs before `obj->fn(x)`, reading `obj->fn` after `prep()` emits a memory-indirect `call qword ptr [rbx+8]` because `prep()` might mutate `obj`, whereas hoisting `auto fp = obj->fn;` before `prep()` saves `fp` in a callee-saved register and emits `call rdi/rsi`.",
+  "probe": {
+    "toolchain": "x64/msvc-17.00",
+    "symbol": "dispatch_fn",
+    "flags": "/O2 /GS- /GR /fp:fast",
+    "source_a": "typedef int (*Fn)(int);\nstruct Sink { int id; Fn fn; };\nextern void prep(Sink* s);\nint dispatch_fn(Sink* s, int x) {\n    prep(s);\n    return s->fn(x) + 1;\n}\n",
+    "source_b": "typedef int (*Fn)(int);\nstruct Sink { int id; Fn fn; };\nextern void prep(Sink* s);\nint dispatch_fn(Sink* s, int x) {\n    Fn fp = s->fn;\n    prep(s);\n    return fp(x) + 1;\n}\n",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["\\bcall\\s+qword\\s+ptr\\s+\\["],
+      "b_absent": ["\\bcall\\s+qword\\s+ptr\\s+\\["]
+    }
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x64_gcc_rbp_frame",
+  "title": "On SysV AMD64 GCC, -fno-omit-frame-pointer emits push rbp / mov rbp, rsp while -fomit-frame-pointer omits it",
+  "isa": "x64-gcc",
+  "sections": ["x64/gcc"],
+  "symptoms": ["rbp-frame", "flags"],
+  "patterns": [],
+  "tags": ["x64", "gcc", "frame-pointer", "sysv"],
+  "fix": "Toggle -fno-omit-frame-pointer vs -fomit-frame-pointer when push rbp / mov rbp, rsp appears on one side only.",
+  "body": "GCC's default frame-pointer behavior varies across optimization levels, distros, and SDKs. Compiling with -fno-omit-frame-pointer forces a standard push rbp; mov rbp, rsp prologue omitted under -fomit-frame-pointer.",
+  "probe": {
+    "toolchain": "x64/gcc",
+    "lang": "c",
+    "symbol": "call_helper",
+    "flags": "-O2 -fno-omit-frame-pointer",
+    "flags_b": "-O2 -fomit-frame-pointer",
+    "source_a": "extern int ext_fn(int x);\nint call_helper(int x) {\n    return ext_fn(x + 1) + 2;\n}\n",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["push\\s+rbp", "mov\\s+rbp,\\s*rsp"],
+      "b_absent": ["push\\s+rbp", "mov\\s+rbp,\\s*rsp"]
+    }
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "arm_thumb_vs_arm_mode",
+  "title": "On ARM7TDMI GCC (GBA/NDS), -mthumb emits flag-setting 16-bit adds/lsls while -marm emits 32-bit add with barrel shift",
+  "isa": "arm-gcc",
+  "sections": ["arm/gcc"],
+  "symptoms": ["thumb-mode"],
+  "patterns": ["barrel-shift"],
+  "tags": ["arm", "thumb", "gba", "nds", "flags"],
+  "fix": "Verify whether the target unit was compiled in Thumb (-mthumb) or ARM (-marm) mode when flag-setting 16-bit instructions (adds/lsls) disagree with 32-bit ARM barrel-shifted add.",
+  "body": "ARM7TDMI targets (Game Boy Advance and Nintendo DS) mix 16-bit Thumb and 32-bit ARM translation units. Under -mthumb, arithmetic uses flag-setting 16-bit ops (lsls/adds) whereas -marm folds shifts into a single 32-bit add r0, r1, r0, lsl #2.",
+  "probe": {
+    "toolchain": "arm/gcc",
+    "lang": "c",
+    "symbol": "scale_add",
+    "flags": "-O2 -mcpu=arm7tdmi -mthumb",
+    "flags_b": "-O2 -mcpu=arm7tdmi -marm",
+    "source_a": "int scale_add(int x, int y) {\n    return (x << 2) + y;\n}\n",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["\\blsls\\b", "\\badds\\b"],
+      "b_contains": ["\\badd\\b.*lsl\\s+#2"],
+      "b_absent": ["\\badds\\b"]
+    }
+  }
+}

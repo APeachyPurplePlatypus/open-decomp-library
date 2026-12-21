@@ -808,10 +808,18 @@ def distill_f4board_db(
 
             applied_counts = {"matched": 0, "missed": 0, "partial": 0}
             if has_applied:
-                for ar in conn.execute("SELECT outcome, COUNT(*) AS n FROM applied_records WHERE claim_id = ? GROUP BY outcome", (cid,)).fetchall():
-                    oc = str(ar["outcome"] or "").lower()
-                    if oc in applied_counts:
-                        applied_counts[oc] = int(ar["n"] or 0)
+                ar_cols = {c[1] for c in conn.execute("PRAGMA table_info(applied_records)").fetchall()}
+                col = "verdict" if "verdict" in ar_cols else ("outcome" if "outcome" in ar_cols else "")
+                if col:
+                    vmap = {
+                        "match": "matched", "matched": "matched",
+                        "closer": "partial", "partial": "partial",
+                        "no effect": "missed", "missed": "missed",
+                    }
+                    for ar in conn.execute(f"SELECT {col} AS v, COUNT(*) AS n FROM applied_records WHERE claim_id = ? GROUP BY {col}", (cid,)).fetchall():
+                        key = vmap.get(str(ar["v"] or "").strip().lower())
+                        if key:
+                            applied_counts[key] += int(ar["n"] or 0)
 
             raw_kind = str(r["kind"] or "inferred")
             # Distilled legacy claims drop game-address-bound probes, so measured claims downgrade cleanly to inferred
@@ -859,4 +867,198 @@ def distill_f4board_db(
         "skipped_guard": skipped_guard,
         "skipped_duplicates": skipped_dupe,
     }
+
+
+def _msvc_clean_name(sym: str) -> tuple[str, str]:
+    """Extract a readable (name, class_name) from an MSVC decorated symbol without external tools."""
+    s = (sym or "").strip()
+    if not s.startswith("?"):
+        return s, ""
+    if s.startswith("??_7"):
+        # vftable: ??_7Class@NS@@6B@
+        head = s[4:].split("@@", 1)[0]
+        parts = [p for p in head.split("@") if p and not p.startswith("?")]
+        cls = "::".join(reversed(parts)) if parts else s
+        return f"{cls}::`vftable'", cls
+    if s.startswith("??0") or s.startswith("??1"):
+        is_dtor = s.startswith("??1")
+        head = s[3:].split("@@", 1)[0]
+        parts = [p for p in head.split("@") if p and not p.startswith("?")]
+        if parts:
+            cls = "::".join(reversed(parts))
+            leaf = parts[0]
+            return (f"{cls}::~{leaf}" if is_dtor else f"{cls}::{leaf}"), cls
+        return s, ""
+    head = s[1:].split("@@", 1)[0]
+    raw_parts = head.split("@")
+    clean: list[str] = []
+    for p in raw_parts:
+        if not p:
+            continue
+        if p.startswith("?$"):
+            p = p[2:]
+        elif p.startswith("?A0x"):
+            p = "(anon)"
+        elif p.startswith("?"):
+            continue
+        clean.append(p)
+    if len(clean) >= 2:
+        fn = clean[0]
+        cls = "::".join(reversed(clean[1:]))
+        return f"{cls}::{fn}", cls
+    if clean:
+        return clean[0], ""
+    return s, ""
+
+
+def import_f4_index(
+    index_path: str | pathlib.Path,
+    dest_facts_db: str | pathlib.Path,
+    *,
+    symbols_path: str | pathlib.Path = "",
+    unit_sets_path: str | pathlib.Path = "",
+    project_name: str = "f4decomp",
+    toolchain: str = "x64/msvc-17.00",
+    credit: str = "",
+) -> dict[str, Any]:
+    """Import Fallout 4's clean-room `function_index.json` + optional `f4decomp_symbols.json` + `pdb_unit_sets.json`."""
+    import bisect
+
+    idx_p = pathlib.Path(index_path)
+    idx_doc = json.loads(idx_p.read_text(encoding="utf-8"))
+    raw_fns = idx_doc.get("functions") if isinstance(idx_doc, dict) else idx_doc
+    if not isinstance(raw_fns, list):
+        raise ValueError("function_index.json must contain a 'functions' list")
+
+    # Optional address -> decorated symbol map (names and addresses only)
+    addr_to_sym: dict[int, str] = {}
+    all_syms: dict[int, list[str]] = {}
+    if symbols_path and pathlib.Path(symbols_path).is_file():
+        sym_doc = json.loads(pathlib.Path(symbols_path).read_text(encoding="utf-8"))
+        sym_map = sym_doc.get("symbols") if isinstance(sym_doc, dict) else sym_doc
+        if isinstance(sym_map, dict):
+            for name, addr_s in sym_map.items():
+                try:
+                    ai = int(str(addr_s), 16)
+                except ValueError:
+                    continue
+                all_syms.setdefault(ai, []).append(str(name))
+                # Prefer non-vftable, non-import names as primary function symbol
+                if ai not in addr_to_sym or (
+                    addr_to_sym[ai].startswith(("??_7", "__imp_", "??_R"))
+                    and not str(name).startswith(("??_7", "__imp_", "??_R"))
+                ):
+                    addr_to_sym[ai] = str(name)
+
+    # Optional proven per-unit MSVC flag runs: [[first_hex, last_hex, set_idx], ...]
+    flag_sets: list[list[str]] = []
+    run_starts: list[int] = []
+    run_meta: list[tuple[int, int]] = []  # (last_int, set_idx)
+    if unit_sets_path and pathlib.Path(unit_sets_path).is_file():
+        us_doc = json.loads(pathlib.Path(unit_sets_path).read_text(encoding="utf-8"))
+        flag_sets = [list(fs) for fs in (us_doc.get("sets") or [])]
+        runs_parsed = []
+        for item in (us_doc.get("runs") or []):
+            if isinstance(item, list) and len(item) >= 3:
+                try:
+                    runs_parsed.append((int(str(item[0]), 16), int(str(item[1]), 16), int(item[2])))
+                except ValueError:
+                    continue
+        runs_parsed.sort(key=lambda t: t[0])
+        run_starts = [t[0] for t in runs_parsed]
+        run_meta = [(t[1], t[2]) for t in runs_parsed]
+
+    def flag_set_for(ai: int) -> int:
+        if not run_starts:
+            return -1
+        pos = bisect.bisect_right(run_starts, ai) - 1
+        if pos >= 0 and ai <= run_meta[pos][0]:
+            return run_meta[pos][1]
+        return -1
+
+    fns_out: list[dict[str, Any]] = []
+    fn_addrs: set[int] = set()
+    unit_counts: dict[str, int] = {}
+    unit_flags: dict[str, list[str]] = {}
+
+    for entry in raw_fns:
+        if not isinstance(entry, dict) or not entry.get("address"):
+            continue
+        try:
+            ai = int(str(entry["address"]), 16)
+        except ValueError:
+            continue
+        if ai in fn_addrs:
+            continue
+        fn_addrs.add(ai)
+        tref = f"0x{ai:09x}" if ai > 0xFFFFFFFF else f"0x{ai:08x}"
+        sz = int(entry.get("size") or 0)
+        dec = addr_to_sym.get(ai, "")
+        clean_name, cls = _msvc_clean_name(dec) if dec else (f"FUN_{ai:x}", "")
+        fs_idx = flag_set_for(ai)
+        if 0 <= fs_idx < len(flag_sets):
+            unit = f"flagset_{fs_idx:02d}"
+            unit_flags[unit] = flag_sets[fs_idx]
+        else:
+            unit = f"kind_{entry.get('kind') or 'pdata'}"
+            unit_flags.setdefault(unit, ["/O2", "/GF", "/MD", "/GS-", "/fp:fast", "/GR"])
+        unit_counts[unit] = unit_counts.get(unit, 0) + 1
+        fns_out.append({
+            "target_ref": tref,
+            "address": tref,
+            "size": max(0, sz),
+            "name": clean_name,
+            "decorated": dec,
+            "unit": unit,
+            "module": "Fallout4.exe",
+            "toolchain": toolchain,
+            "class_name": cls,
+            "tier": "high" if dec else "medium",
+            "source": "f4check/function_index.json",
+            "cite": f"// src: PC_PDB_2019 {tref}",
+        })
+
+    # Non-function globals/vtables/imports from f4decomp_symbols.json
+    globals_out: list[dict[str, Any]] = []
+    for ai, names in all_syms.items():
+        if ai in fn_addrs:
+            continue
+        tref = f"0x{ai:09x}" if ai > 0xFFFFFFFF else f"0x{ai:08x}"
+        raw_name = names[0]
+        clean_name, _cls = _msvc_clean_name(raw_name)
+        sec = ".rdata" if raw_name.startswith(("??_7", "??_R", "__imp_")) else ".data"
+        globals_out.append({
+            "target_ref": tref,
+            "name": clean_name,
+            "type": "vftable" if raw_name.startswith("??_7") else ("import" if raw_name.startswith("__imp_") else "symbol"),
+            "section": sec,
+            "unit": "Fallout4.exe",
+            "tier": "high",
+            "source": "f4check/f4decomp_symbols.json",
+        })
+
+    units_out = [
+        {
+            "unit": u,
+            "module": "Fallout4.exe",
+            "source_file": "",
+            "toolchain": toolchain,
+            "flags": unit_flags.get(u, []),
+            "defines": [],
+            "function_count": cnt,
+        }
+        for u, cnt in sorted(unit_counts.items())
+    ]
+
+    return factsm.build_facts_db(
+        dest_facts_db,
+        meta={
+            "source": "f4check/function_index.json + f4decomp_symbols.json",
+            "credit": credit or "f4decomp public function index & shared symbols (names, addresses, and proven unit flag sets only)",
+            "profile": project_name,
+        },
+        functions=fns_out,
+        units=units_out,
+        globals_=globals_out,
+    )
 

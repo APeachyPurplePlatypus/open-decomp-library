@@ -131,6 +131,63 @@ class DiffAnalyzerTests(unittest.TestCase):
         self.assertIn("sdata2-reloc", res["symptoms"])
         self.assertIn("rlwinm-mask", res["symptoms"])
 
+    def test_arm_mips_gcc_and_x64_gcc_packs_and_x86_width_load_detectors(self):
+        arm_pack = isa.load_pack("arm-gcc")
+        arm_diff = json.dumps({
+            "instructions": [
+                {"left": "push {r4, lr}", "right": "stmfd sp!, {r4, lr}", "diff_kind": "replace"},
+                {"left": "ldr r0, [pc, #0x10]", "right": "mov r0, #0x1200", "diff_kind": "replace"},
+                {"left": "adds r0, r0, #1", "right": "addgt r0, r0, #1", "diff_kind": "replace"},
+                {"left": "ldrsb r0, [r1, #3]", "right": "ldrb r0, [r1, #3]", "diff_kind": "replace"},
+            ]
+        })
+        ra = diff.analyse_diff(arm_diff, arm_pack)
+        self.assertIn("thumb-mode", ra["symptoms"])
+        self.assertIn("literal-pool", ra["symptoms"])
+        self.assertIn("arm-cond-exec", ra["symptoms"])
+        self.assertIn("width-extend", ra["patterns"])
+
+        mg_pack = isa.load_pack("mips-gcc")
+        mg_diff = json.dumps({
+            "instructions": [
+                {"left": "sll $v0, $a0, 3", "right": "mult $a0, $a1", "diff_kind": "replace"},
+                {"left": "jr $ra", "right": "mflo $v0", "diff_kind": "replace"},
+            ]
+        })
+        rm = diff.analyse_diff(mg_diff, mg_pack)
+        self.assertIn("hi-lo-mul", rm["symptoms"])
+
+        xg_pack = isa.load_pack("x64-gcc")
+        xg_diff = json.dumps({
+            "instructions": [
+                {"left": "push rbp", "right": "sub rsp, 0x10", "diff_kind": "replace"},
+                {"left": "mov dword ptr [rsp-4], edi", "right": "mov dword ptr [rsp+4], edi", "diff_kind": "replace"},
+            ]
+        })
+        rx = diff.analyse_diff(xg_diff, xg_pack)
+        self.assertIn("rbp-frame", rx["symptoms"])
+        self.assertIn("red-zone", rx["symptoms"])
+
+        # Regression: matching `ret 0` on both sides must NOT false-positive calling-conv,
+        # while word ptr vs dword ptr + load moved across call must fire width-extend & load-order.
+        x86_pack = isa.load_pack("x86-msvc")
+        x86_txt = "\n".join([
+            "--- target",
+            "+++ candidate",
+            "-cmp word ptr [esi+240], 0",
+            "-mov esi, dword ptr [esi]",
+            "-call Release",
+            "-ret 0",
+            "+cmp dword ptr [esi+240], 0",
+            "+call Release",
+            "+mov esi, dword ptr [esi]",
+            "+ret 0",
+        ])
+        r86 = diff.analyse_diff(x86_txt, x86_pack)
+        self.assertNotIn("calling-conv", r86["symptoms"])
+        self.assertIn("load-order", r86["symptoms"])
+        self.assertIn("width-extend", r86["patterns"])
+
 
 if __name__ == "__main__":
     unittest.main()

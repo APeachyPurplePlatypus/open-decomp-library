@@ -1,0 +1,88 @@
+{
+  "id": "x64-gcc",
+  "extends": "base",
+  "arch": "x64",
+  "description": "SysV AMD64 GCC & Clang (Linux / macOS / PS4 / PS5: rdi/rsi/rdx/rcx/r8/r9, rbp frame pointer, red-zone, cmov, SSE/AVX).",
+  "symptoms": [
+    {
+      "id": "sysv-abi",
+      "help": "SysV AMD64 argument/return registers (rdi/rsi/rdx/rcx/r8/r9, rax:rdx, xmm0-xmm7) or sret differ",
+      "title_keywords": ["sysv", "system[\\s_.-]*v", "\\brdi\\b|\\brsi\\b", "sret", "rax:?rdx"],
+      "body_keywords": ["sysv", "rdi.*rsi", "hidden.*pointer", "rax.*rdx"]
+    },
+    {
+      "id": "rbp-frame",
+      "help": "rbp frame pointer emitted on one side only (-fno-omit-frame-pointer vs -fomit-frame-pointer)",
+      "title_keywords": ["rbp[\\s_.-]*frame", "omit[\\s_.-]*frame[\\s_.-]*pointer", "push\\s+rbp", "frame[\\s_.-]*pointer"],
+      "body_keywords": ["omit-frame-pointer", "push\\s+rbp", "mov\\s+rbp,\\s*rsp"]
+    },
+    {
+      "id": "red-zone",
+      "help": "SysV 128-byte red-zone negative [rsp-N] stack access vs sub rsp allocation differs",
+      "title_keywords": ["red[\\s_.-]*zone", "-mno-red-zone", "\\[rsp\\s*-"],
+      "body_keywords": ["red[\\s_.-]*zone", "no-red-zone"]
+    }
+  ],
+  "patterns": [
+    {
+      "id": "byte-store",
+      "help": "byte-sized stores through a pointer, in another order or width",
+      "title_keywords": ["byte[\\s_.-]*(?:store|write)s?", "byte ptr"],
+      "body_keywords": ["byte[\\s_.-]*(?:store|write)s?", "byte ptr"]
+    },
+    {
+      "id": "width-extend",
+      "help": "movzx / movsx / movsxd or narrow vs wide load/extension differs",
+      "title_keywords": ["\\bmovzx\\b", "\\bmovsxd?\\b", "(?:zero|sign)[\\s_.-]*extend\\w*"],
+      "body_keywords": ["\\bmovzx\\b", "\\bmovsxd?\\b", "\\bcdqe\\b"]
+    },
+    {
+      "id": "cmov-vs-branch",
+      "help": "cmov on one side, conditional branch on the other",
+      "title_keywords": ["\\bcmov\\w*", "conditional[\\s_.-]*move", "branchless"],
+      "body_keywords": ["\\bcmov\\w*", "conditional[\\s_.-]*move"]
+    },
+    {
+      "id": "zero-idiom",
+      "help": "xor reg, reg versus mov reg, 0",
+      "title_keywords": ["xor[\\s_.-]*(?:zero|reg\\w*|idiom)", "zero[\\s_.-]*idiom"],
+      "body_keywords": ["xor[\\s_.-]*(?:zero|idiom)"]
+    },
+    {
+      "id": "compare-form",
+      "help": "test versus cmp, or compare operands swapped",
+      "title_keywords": ["test[\\s_.-]*(?:vs\\.?|versus)[\\s_.-]*cmp", "compare[\\s_.-]*(?:form|order)"],
+      "body_keywords": ["test[\\s_.-]*(?:vs\\.?|versus)[\\s_.-]*cmp"]
+    },
+    {
+      "id": "simd-move",
+      "help": "SSE/AVX scalar/packed move or float/double precision instruction differs",
+      "title_keywords": ["\\bmovaps\\b", "\\bmovups\\b", "\\bmovss\\b", "\\bmovsd\\b", "\\bsimd\\b", "\\bsse2?\\b"],
+      "body_keywords": ["\\bmovss\\b|\\bmovsd\\b", "\\bmulss\\b|\\bmulsd\\b"]
+    },
+    {
+      "id": "lea-arith",
+      "help": "lea versus add / sub / shl / imul",
+      "title_keywords": ["\\blea\\b", "address[\\s_.-]*arith\\w*"],
+      "body_keywords": ["\\blea\\b"]
+    }
+  ],
+  "asm": {
+    "registers": "\\b(?:r(?:[89]|1[0-5])[dwb]?|[re]?[abcd]x|[abcd][lh]|[re]?(?:si|di|bp|sp)|sil|dil|bpl|spl|[xyz]mm\\d+)\\b",
+    "frame_ops": "^(?:sub|add)\\s+rsp\\s*,",
+    "fp_setup": "^(?:mov\\s+rbp,\\s*rsp|pop\\s+rbp|leave)\\b",
+    "store_ops": "^mov[a-z]*\\s+(?:[a-z]+\\s+ptr\\s+)?\\[[^\\]]+\\]\\s*,",
+    "load_ops": "^mov[a-z]*\\s+[^\\[,]+,\\s*(?:[a-z]+\\s+ptr\\s+)?\\[",
+    "branch_cond": "^j(?!mp\\b)[a-z]{1,4}\\b",
+    "branch_uncond": "^jmp\\b",
+    "call_ops": "^call\\b",
+    "ret_ops": "^ret(?:q)?\\b",
+    "const_load": "(?:\\[rip|\\b\\.lc\\d+|xmm)",
+    "stack_slot": "\\[(rsp|rbp)\\s*([+-])\\s*(0x[0-9a-f]+|\\d+)\\]",
+    "extra_detectors": [
+      "rbp-frame",
+      "red-zone",
+      "x86-common-patterns"
+    ]
+  }
+}

@@ -299,9 +299,9 @@
         var ver = tp.getAttribute("data-verified") === "1";
         var hay = (tp.getAttribute("data-search") || "").toLowerCase();
         var ok = true;
-        if (activeFilter === "x64") ok = (isa === "x64-msvc");
-        else if (activeFilter === "x86") ok = (isa === "x86-msvc");
-        else if (activeFilter === "console") ok = (isa !== "x64-msvc" && isa !== "x86-msvc");
+        if (activeFilter === "x64") ok = (isa.indexOf("x64-") === 0);
+        else if (activeFilter === "x86") ok = (isa.indexOf("x86-") === 0);
+        else if (activeFilter === "console") ok = (isa.indexOf("x64-") !== 0 && isa.indexOf("x86-") !== 0);
         else if (activeFilter === "verified") ok = ver;
         if (ok && q && hay.indexOf(q) === -1) ok = false;
         tp.setAttribute("data-hidden", ok ? "false" : "true");
@@ -429,9 +429,9 @@
           var ver = tp.getAttribute("data-verified") === "1";
           var hay = (tp.getAttribute("data-search") || "").toLowerCase();
           var ok = true;
-          if (flt === "x64") ok = (isa === "x64-msvc");
-          else if (flt === "x86") ok = (isa === "x86-msvc");
-          else if (flt === "console") ok = (isa !== "x64-msvc" && isa !== "x86-msvc");
+          if (flt === "x64") ok = (isa.indexOf("x64-") === 0);
+          else if (flt === "x86") ok = (isa.indexOf("x86-") === 0);
+          else if (flt === "console") ok = (isa.indexOf("x64-") !== 0 && isa.indexOf("x86-") !== 0);
           else if (flt === "verified") ok = ver;
           if (ok && q && hay.indexOf(q) === -1) ok = false;
           tp.setAttribute("data-hidden", ok ? "false" : "true");

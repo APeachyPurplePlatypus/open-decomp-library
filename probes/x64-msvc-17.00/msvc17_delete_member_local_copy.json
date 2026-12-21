@@ -1,0 +1,25 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "msvc17_delete_member_local_copy",
+  "title": "On MSVC 2012 x64, copying a member pointer to a local before delete avoids reloading the member after operator delete",
+  "isa": "x64-msvc",
+  "sections": ["x64/msvc-17.00", "x64/msvc", "mw/gamebryo", "mw/havok"],
+  "symptoms": ["load-order", "register-swap"],
+  "patterns": ["call-target"],
+  "tags": ["msvc", "x64", "delete", "aliasing", "pointer"],
+  "fix": "Copy the member pointer into a local (`T* p = m_ptr; if (p) { delete p; m_ptr = 0; }` or `delete p;`) when MSVC 2012 reloads the member field across the destructor/operator delete call.",
+  "body": "MSVC 2012 assumes an out-of-line destructor or operator delete can alias fields of `this`, so `delete m_ptr; m_ptr = 0;` reloads `this->m_ptr` from memory whereas copying `T* p = m_ptr;` first lets the compiler keep the pointer in a callee-saved register.",
+  "probe": {
+    "toolchain": "x64/msvc-17.00",
+    "symbol": "reset_ptr",
+    "flags": "/O2 /GS- /GR /fp:fast",
+    "source_a": "struct Item { void close(); ~Item(); int tag; };\nstruct Holder { Item* ptr; int flags; };\nvoid reset_ptr(Holder* h) {\n    if (h->ptr) {\n        h->ptr->close();\n        delete h->ptr;\n        h->ptr = 0;\n    }\n}\n",
+    "source_b": "struct Item { void close(); ~Item(); int tag; };\nstruct Holder { Item* ptr; int flags; };\nvoid reset_ptr(Holder* h) {\n    Item* p = h->ptr;\n    if (p) {\n        p->close();\n        delete p;\n        h->ptr = 0;\n    }\n}\n",
+    "expect": {
+      "asm_differs": true,
+      "a_min_count": {"\\btest\\s+r[a-z0-9]+,\\s*r[a-z0-9]+": 2},
+      "b_max_count": {"\\btest\\s+r[a-z0-9]+,\\s*r[a-z0-9]+": 1}
+    }
+  }
+}

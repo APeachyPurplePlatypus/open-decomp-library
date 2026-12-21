@@ -1,0 +1,28 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x64_clang_red_zone",
+  "title": "On SysV AMD64 Clang, leaf stack locals use negative [rsp - N] red-zone slots by default while -mno-red-zone emits sub rsp",
+  "isa": "x64-gcc",
+  "sections": ["x64/clang"],
+  "symptoms": ["red-zone", "frame-size", "flags"],
+  "patterns": [],
+  "tags": ["x64", "clang", "red-zone", "sysv"],
+  "fix": "Toggle -mno-red-zone when a leaf function allocates a stack frame with sub rsp instead of addressing negative [rsp - N] offsets.",
+  "body": "The System V AMD64 ABI reserves a 128-byte red zone below rsp for leaf functions. Clang uses [rsp - N] directly by default, whereas kernel or interrupt builds pass -mno-red-zone and emit sub rsp / add rsp.",
+  "probe": {
+    "toolchain": "x64/clang",
+    "lang": "c",
+    "symbol": "leaf_buf",
+    "flags": "-O2",
+    "flags_b": "-O2 -mno-red-zone",
+    "source_a": "int leaf_buf(int i, int v) {\n    volatile int buf[4];\n    buf[0] = v;\n    buf[1] = v + 1;\n    buf[2] = v + 2;\n    buf[3] = v + 3;\n    return buf[i & 3];\n}\n",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["\\[rsp\\s*-"],
+      "a_absent": ["sub\\s+rsp"],
+      "b_contains": ["sub\\s+rsp"],
+      "b_absent": ["\\[rsp\\s*-"]
+    }
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "mips_gcc_mul_shift_vs_mult",
+  "title": "On MIPS2 LE GCC (PS1/PS2), multiplying by a power-of-two constant emits sll while runtime multiplication emits mult + mflo",
+  "isa": "mips-gcc",
+  "sections": ["mips/gcc"],
+  "symptoms": ["hi-lo-mul"],
+  "patterns": [],
+  "tags": ["mips", "ps1", "ps2", "multiply", "strength-reduction"],
+  "fix": "Check whether the multiplier is a compile-time constant (or enum/sizeof power of two) when sll/addu disagrees with mult + mflo.",
+  "body": "Under MIPS-I/II (-march=mips2, matching PS1 R3000A / classic MIPS), GCC strength-reduces x * 8 to sll while non-constant x * y uses the HI/LO multiplier unit (mult + mflo).",
+  "probe": {
+    "toolchain": "mips/gcc",
+    "lang": "c",
+    "symbol": "scale_int",
+    "flags": "-O2 -mno-abicalls -fno-pic -march=mips2",
+    "source_a": "int scale_int(int x, int y) {\n    (void)y;\n    return x * 8;\n}\n",
+    "source_b": "int scale_int(int x, int y) {\n    return x * y;\n}\n",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["\\bsll\\b"],
+      "a_absent": ["\\bmult\\b", "\\bmflo\\b"],
+      "b_contains": ["\\bmult\\b", "\\bmflo\\b"]
+    }
+  }
+}

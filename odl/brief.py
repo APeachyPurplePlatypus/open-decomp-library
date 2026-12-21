@@ -24,12 +24,18 @@ def _isa_from_toolchain(toolchain: str, fallback: str) -> str:
     tc = (toolchain or "").lower()
     if tc.startswith("x86/"):
         return "x86-msvc"
+    if tc.startswith("x64/gcc") or tc.startswith("x64/clang") or tc.startswith("x64/linux"):
+        return "x64-gcc"
     if tc.startswith("x64/"):
         return "x64-msvc"
     if tc.startswith("ppc/"):
         return "ppc-mwcc"
+    if tc.startswith("mips/gcc") or tc.startswith("mips/ee") or tc.startswith("mips/psyq"):
+        return "mips-gcc"
     if tc.startswith("mips/"):
         return "mips-ido"
+    if tc.startswith("arm/"):
+        return "arm-gcc"
     if tc.startswith("arm64/"):
         return "arm64-clang"
     return fallback
@@ -49,13 +55,26 @@ def brief_one(
     type_info: dict[str, Any] | None = None
     unit_name = ""
     facts_project = (project or "").strip().lower()
-    toolchain = profile.suggest_toolchain("")
+    proj_prof = profile
+    if facts_project and facts_project != profile.id:
+        try:
+            proj_prof = profm.load_profile(facts_project)
+        except Exception:
+            proj_prof = profile
+    toolchain = proj_prof.suggest_toolchain("")
+    found_in_facts = False
 
     if facts_path:
         try:
             fres = factsm.lookup_function(facts_path, tref, project=project)
             fn = fres["function"]
+            found_in_facts = True
             facts_project = str(fres.get("project") or facts_project)
+            if facts_project and facts_project != proj_prof.id:
+                try:
+                    proj_prof = profm.load_profile(facts_project)
+                except Exception:
+                    pass
             identity = {
                 "name": fn["name"],
                 "decorated": fn["decorated"],
@@ -69,13 +88,13 @@ def brief_one(
             }
             unit_name = fn.get("unit") or ""
             unit_obj = fres.get("unit") or {}
-            toolchain = fn.get("toolchain") or unit_obj.get("toolchain") or profile.suggest_toolchain(unit_name)
+            toolchain = fn.get("toolchain") or unit_obj.get("toolchain") or proj_prof.suggest_toolchain(unit_name)
             build = {
                 "unit": unit_name,
                 "source_file": unit_obj.get("source_file", ""),
                 "toolchain": toolchain,
-                "flags": unit_obj.get("flags") or ([profile.flag_variants.get("default")] if profile.flag_variants.get("default") else []),
-                "accepted_variants": profile.flag_variants.get("accepted") or [],
+                "flags": unit_obj.get("flags") or ([proj_prof.flag_variants.get("default")] if proj_prof.flag_variants.get("default") else []),
+                "accepted_variants": proj_prof.flag_variants.get("accepted") or [],
             }
             ty = fres.get("type")
             if ty:
@@ -91,14 +110,6 @@ def brief_one(
                 }
         except store.StoreError as e:
             identity = {"note": e.message}
-
-    if not build:
-        build = {
-            "unit": unit_name,
-            "toolchain": toolchain,
-            "flags": [profile.flag_variants.get("default")] if profile.flag_variants.get("default") else [],
-            "accepted_variants": profile.flag_variants.get("accepted") or [],
-        }
 
     # Roadmaps covering this target
     rm_rows = conn.execute(
@@ -120,8 +131,22 @@ def brief_one(
         for r in rm_rows
     ]
 
+    # If the target wasn't in facts, honor a covering roadmap's toolchain section (e.g. x86/msvc-2003 for RM003)
+    if not found_in_facts:
+        for r in rm_rows:
+            sec_s = str(r["section_slug"] or "").strip().lower()
+            if sec_s and not sec_s.startswith("mw/"):
+                toolchain = sec_s
+                break
+        build = {
+            "unit": unit_name,
+            "toolchain": toolchain,
+            "flags": [proj_prof.flag_variants.get("default")] if proj_prof.flag_variants.get("default") else [],
+            "accepted_variants": proj_prof.flag_variants.get("accepted") or [],
+        }
+
     # Top proven claims for this target's toolchain / ISA pack
-    eff_isa = _isa_from_toolchain(toolchain, profile.default_isa)
+    eff_isa = _isa_from_toolchain(toolchain, proj_prof.default_isa)
     likely = store.find_fix(conn, {
         "section": toolchain,
         "isa": eff_isa,

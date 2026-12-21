@@ -1,0 +1,27 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x64_gcc_cmov_vs_branch",
+  "title": "On SysV AMD64 GCC, -O2 lowers pure ternary selects to cmov while -fno-if-conversion emits a conditional branch",
+  "isa": "x64-gcc",
+  "sections": ["x64/gcc"],
+  "symptoms": ["branch-layout", "flags"],
+  "patterns": ["cmov-vs-branch"],
+  "tags": ["x64", "gcc", "cmov", "branchless"],
+  "fix": "Check -fno-if-conversion / -O1 vs -O2 (or side-effecting expressions in ternary arms) when cmov disagrees with a conditional jump.",
+  "body": "At -O2, GCC converts simple conditional value selects into branchless cmov instructions; disabling if-conversion (-fno-if-conversion) or introducing memory writes forces a conditional jump.",
+  "probe": {
+    "toolchain": "x64/gcc",
+    "lang": "c",
+    "symbol": "pick_max",
+    "flags": "-O2",
+    "flags_b": "-O2 -fno-if-conversion -fno-if-conversion2",
+    "source_a": "int pick_max(int a, int b) {\n    return a > b ? a : b;\n}\n",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["\\bcmov"],
+      "b_absent": ["\\bcmov"],
+      "b_contains": ["\\bj(?:l|le|g|ge)\\b"]
+    }
+  }
+}

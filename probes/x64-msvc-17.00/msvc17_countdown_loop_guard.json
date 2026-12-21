@@ -1,0 +1,25 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "msvc17_countdown_loop_guard",
+  "title": "On MSVC 2012 x64, keeping an explicit if (count != 0) guard before a do-while countdown preserves the top-tested entry check",
+  "isa": "x64-msvc",
+  "sections": ["x64/msvc-17.00", "x64/msvc", "mw/havok", "mw/scaleform"],
+  "symptoms": ["branch-layout", "loop-rotation"],
+  "patterns": ["compare-form"],
+  "tags": ["msvc", "x64", "loop", "countdown", "branch"],
+  "fix": "Add or remove the explicit `if (count != 0)` pre-check around a `do { ... } while (--count)` loop when the target has a top guard branch missing from a bare do-while.",
+  "body": "A bare `do { ... } while (--n)` omits the zero-count guard at loop entry, whereas `if (n != 0) { do { ... } while (--n); }` emits a top `test/je` entry guard plus a bottom `jne` back-edge.",
+  "probe": {
+    "toolchain": "x64/msvc-17.00",
+    "symbol": "release_all",
+    "flags": "/O2 /GS- /GR /fp:fast",
+    "source_a": "extern void drop_one(void* p);\nvoid release_all(void** items, unsigned int count) {\n    if (count != 0) {\n        do {\n            drop_one(*items++);\n        } while (--count != 0);\n    }\n}\n",
+    "source_b": "extern void drop_one(void* p);\nvoid release_all(void** items, unsigned int count) {\n    do {\n        drop_one(*items++);\n    } while (--count != 0);\n}\n",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["\\b(?:je|jz)\\b"],
+      "b_absent": ["\\b(?:je|jz)\\b"]
+    }
+  }
+}

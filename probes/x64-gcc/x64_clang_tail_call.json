@@ -1,0 +1,27 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x64_clang_tail_call",
+  "title": "On SysV AMD64 Clang, -O2 emits a sibling tail jump (jmp) while -fno-optimize-sibling-calls emits call + ret",
+  "isa": "x64-gcc",
+  "sections": ["x64/clang"],
+  "symptoms": ["tail-call", "flags"],
+  "patterns": ["return-shape"],
+  "tags": ["x64", "clang", "tail-call", "sysv"],
+  "fix": "Check -fno-optimize-sibling-calls (or local stack-address escapes preventing tail-call optimization) when jmp disagrees with call + ret.",
+  "body": "At -O2, Clang optimizes tail calls to matching external callees into a direct jmp. Disabling sibling-call optimization forces a stack-aligned call followed by ret.",
+  "probe": {
+    "toolchain": "x64/clang",
+    "lang": "c",
+    "symbol": "forward_inc",
+    "flags": "-O2",
+    "flags_b": "-O2 -fno-optimize-sibling-calls",
+    "source_a": "extern int ext_target(int x);\nint forward_inc(int x) {\n    return ext_target(x + 1);\n}\n",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["\\bjmp\\b"],
+      "a_absent": ["\\bcall\\b"],
+      "b_contains": ["\\bcall\\b", "\\bret\\b"]
+    }
+  }
+}

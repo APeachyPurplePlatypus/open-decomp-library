@@ -1,0 +1,28 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x64_clang_ffast_math",
+  "title": "On SysV AMD64 Clang, -ffast-math replaces float division by a constant with reciprocal mulss while default math emits divss",
+  "isa": "x64-gcc",
+  "sections": ["x64/clang"],
+  "symptoms": ["flags", "constant-load"],
+  "patterns": ["simd-move"],
+  "tags": ["x64", "clang", "float", "fast-math"],
+  "fix": "Toggle -ffast-math (or -freciprocal-math) when Clang emits mulss by a reciprocal constant instead of divss.",
+  "body": "Under strict IEEE-754 rules Clang preserves divss for x / 3.0f. Passing -ffast-math permits reciprocal multiplication, emitting mulss with a read-only reciprocal float constant.",
+  "probe": {
+    "toolchain": "x64/clang",
+    "lang": "c",
+    "symbol": "div_third",
+    "flags": "-O2 -ffast-math",
+    "flags_b": "-O2 -fno-fast-math",
+    "source_a": "float div_third(float x) {\n    return x / 3.0f;\n}\n",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["\\bmulss\\b"],
+      "a_absent": ["\\bdivss\\b"],
+      "b_contains": ["\\bdivss\\b"],
+      "b_absent": ["\\bmulss\\b"]
+    }
+  }
+}

@@ -1,0 +1,62 @@
+{
+  "id": "arm-gcc",
+  "extends": "base",
+  "arch": "arm",
+  "description": "ARM32 & Thumb (GBA agbcc, NDS mwccarm, arm-none-eabi-gcc: r0-r12/sp/lr/pc, literal pools, Thumb vs ARM, push/pop).",
+  "symptoms": [
+    {
+      "id": "thumb-mode",
+      "help": "Thumb 16-bit vs ARM 32-bit encoding or interworking (bx / blx / adds vs add) differs",
+      "title_keywords": ["\\bthumb\\b", "arm[\\s_.-]*mode", "interwork\\w*", "\\bbx\\b", "\\bblx\\b", "-mthumb", "-marm"],
+      "body_keywords": ["\\bthumb\\b", "-mthumb", "-marm", "bx\\s+lr", "interworking"]
+    },
+    {
+      "id": "literal-pool",
+      "help": "PC-relative literal pool load (ldr rN, [pc, #off]) vs mov/orr immediate materialization differs",
+      "title_keywords": ["literal[\\s_.-]*pool", "pc[\\s_.-]*relative", "ldr.*\\[pc", "constant[\\s_.-]*pool"],
+      "body_keywords": ["literal[\\s_.-]*pool", "\\[pc,\\s*#", "\\.word\\b"]
+    },
+    {
+      "id": "arm-cond-exec",
+      "help": "ARM predicated/conditional execution (movgt/addne/it) vs branch differs",
+      "title_keywords": ["cond(?:itional)?[\\s_.-]*exec\\w*", "predicat\\w*", "\\bmov(?:eq|ne|lt|le|gt|ge)\\b", "\\bit[te]{0,3}\\b"],
+      "body_keywords": ["predicated", "conditional execution", "\\bmov(?:eq|ne|lt|le|gt|ge)\\b"]
+    }
+  ],
+  "patterns": [
+    {
+      "id": "push-pop-regs",
+      "help": "callee-saved register save/restore list (push/pop / stmfd/ldmfd) differs",
+      "title_keywords": ["\\bpush\\b.*\\{", "\\bpop\\b.*\\{", "\\bstm(?:fd|db)\\b", "\\bldm(?:fd|ia)\\b"],
+      "body_keywords": ["push\\s*\\{", "pop\\s*\\{", "stmfd|ldmfd"]
+    },
+    {
+      "id": "barrel-shift",
+      "help": "inline shifted operand (lsl/lsr/asr) vs standalone shift or multiply differs",
+      "title_keywords": ["barrel[\\s_.-]*shift", "\\blsl\\b", "\\blsr\\b", "\\basr\\b", "shift[\\s_.-]*amount"],
+      "body_keywords": ["\\blsl\\b|\\blsr\\b|\\basr\\b", "barrel shifter"]
+    },
+    {
+      "id": "width-extend",
+      "help": "ldrb/ldrsb, ldrh/ldrsh, uxtb/sxtb, or sign/zero extension differs",
+      "title_keywords": ["\\bldrs?[bh]\\b", "\\b[us]xt[bh]\\b", "(?:zero|sign)[\\s_.-]*extend\\w*"],
+      "body_keywords": ["\\bldrs?[bh]\\b", "\\b[us]xt[bh]\\b"]
+    }
+  ],
+  "asm": {
+    "registers": "\\b(?:r(?:1[0-5]|[0-9])|sp|lr|pc|fp|ip|sl|sb|s(?:[12]?\\d|3[01])|d(?:[12]?\\d|3[01]))\\b",
+    "frame_ops": "^(?:sub|add)s?\\s+sp,\\s*(?:sp,\\s*)?#",
+    "fp_setup": "^(?:mov\\s+(?:r7|r11|fp),\\s*sp|add\\s+(?:r7|r11|fp),\\s*sp)",
+    "store_ops": "^(?:str[bh]?|strd|stm(?:ia|ib|da|db|fd)?|push|vstr)\\b",
+    "load_ops": "^(?:ldr(?:s?[bh])?|ldrd|ldm(?:ia|ib|da|db|fd)?|pop|vldr)\\b",
+    "branch_cond": "^b(?:eq|ne|cs|hs|cc|lo|mi|pl|vs|vc|hi|ls|ge|lt|gt|le)(?:\\.n|\\.w)?\\b",
+    "branch_uncond": "^b(?:\\.n|\\.w)?\\s+",
+    "call_ops": "^(?:bl|blx)\\b",
+    "ret_ops": "^(?:bx\\s+lr|pop\\s+\\{[^}]*pc\\}|ldm[a-z]*\\s+sp!,\\s*\\{[^}]*pc\\})",
+    "const_load": "(?:\\[pc,\\s*#|\\bmovw\\b|\\bmovt\\b)",
+    "stack_slot": "\\[(sp|r7|r11|fp),\\s*#(-?(?:0x[0-9a-f]+|\\d+))\\]",
+    "extra_detectors": [
+      "arm-gcc-patterns"
+    ]
+  }
+}

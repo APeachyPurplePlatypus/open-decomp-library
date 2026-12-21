@@ -12,6 +12,7 @@ $ErrorActionPreference = 'Stop'
 $ENVID = if ($env:ODL_PORTAINER_ENV) { [int]$env:ODL_PORTAINER_ENV } else { 12 }
 $STACK_NAME = 'open-decomp-library'
 $IMAGE = "open-decomp-library:$Tag"
+$CHECKER_IMAGE = "open-decomp-library-checker:$Tag"
 if (-not $BaseUrl) { $BaseUrl = "http://127.0.0.1:${Port}" }
 
 $repo = $PSScriptRoot
@@ -29,7 +30,7 @@ if (-not $ContextTar) {
 }
 if (-not (Test-Path $ContextTar)) { throw "Context tar missing: $ContextTar" }
 
-# 2. Build linux/arm64 image on Portainer Docker endpoint via API
+# 2. Build linux/arm64 web + sidecar checker images on Portainer Docker endpoint via API
 $dk = "$PB/endpoints/$ENVID/docker"
 "building $IMAGE (linux/arm64) on env $ENVID..."
 $out = Invoke-WebRequest -SkipCertificateCheck -Method Post `
@@ -39,6 +40,15 @@ $lines = @($out.Content -split "`n" | Where-Object { $_.Trim() })
 $last = $lines | Select-Object -Last 1
 "build last line: $last"
 if ($out.Content -match '"errorDetail"') { throw "Docker build failed: $last" }
+
+"building $CHECKER_IMAGE (linux/arm64, Dockerfile.checker) on env $ENVID..."
+$chkOut = Invoke-WebRequest -SkipCertificateCheck -Method Post `
+    -Uri "$dk/build?t=${CHECKER_IMAGE}&dockerfile=Dockerfile.checker&rm=1&forcerm=1&platform=linux/arm64" `
+    -Headers $PH -ContentType 'application/x-tar' -InFile $ContextTar -TimeoutSec 900
+$chkLines = @($chkOut.Content -split "`n" | Where-Object { $_.Trim() })
+$chkLast = $chkLines | Select-Object -Last 1
+"checker build last line: $chkLast"
+if ($chkOut.Content -match '"errorDetail"') { throw "Checker Docker build failed: $chkLast" }
 if ($BuildOnly) { return }
 
 # 3. Compose definition (completely separate container, volume, port, and Watchtower opt-out)
@@ -82,6 +92,32 @@ services:
         max-size: "10m"
         max-file: "3"
 
+  odl-checker:
+    platform: linux/arm64
+    image: $CHECKER_IMAGE
+    container_name: open-decomp-library-checker
+    restart: unless-stopped
+    depends_on:
+      - odl
+    environment:
+      ODL_URL: http://odl:8080
+      ODL_CHECKER_INTERVAL: "30"
+      ODL_CHECKER_KEY: `${ODL_CHECKER_KEY:-}
+    read_only: true
+    tmpfs:
+      - /tmp:rw,exec,size=256m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    labels:
+      com.centurylinklabs.watchtower.enable: "false"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
 volumes:
   odl-data:
 "@
@@ -111,6 +147,21 @@ if ($existing) {
     $st = PGet "/stacks/$sid"
     $stackEnv = @()
     if ($null -ne $st.Env) { $stackEnv = @($st.Env) }
+    $hasChkKey = $false
+    foreach ($ev in $stackEnv) {
+        if ([string]$ev.name -eq 'ODL_CHECKER_KEY' -and [string]$ev.value) { $hasChkKey = $true; break }
+    }
+    if (-not $hasChkKey -and $c -and $c.State -eq 'running') {
+        $mintPy = "import json, odl.store as s; c=s.connect('/data/odl.sqlite3'); raw,row=s.create_api_key(c,'chaosen3',label='pi5-sidecar-checker',is_checker=True); c.commit(); c.close(); print(json.dumps({'key_id':row['key_id'],'raw':raw}))"
+        $mintOut = PExec $ENVID $c.Id @('python', '-c', $mintPy)
+        $jsonLine = ($mintOut -split "`n" | Where-Object { $_.Trim().StartsWith('{') } | Select-Object -Last 1).Trim()
+        if ($jsonLine) {
+            $parsed = $jsonLine | ConvertFrom-Json
+            $stackEnv = @($stackEnv | Where-Object { [string]$_.name -ne 'ODL_CHECKER_KEY' })
+            $stackEnv += @{ name = 'ODL_CHECKER_KEY'; value = [string]$parsed.raw }
+            "provisioned sidecar ODL_CHECKER_KEY id=$($parsed.key_id) into stack env (value suppressed)"
+        }
+    }
     $body = @{ stackFileContent = $compose; env = $stackEnv; prune = $false; pullImage = $false } | ConvertTo-Json -Depth 6
     $u = Invoke-RestMethod -SkipCertificateCheck -Method Put `
         -Uri "$PB/stacks/${sid}?endpointId=$ENVID" -Headers $PH -ContentType 'application/json' -Body $body -TimeoutSec 300
@@ -137,6 +188,9 @@ foreach ($i in 1..20) {
 }
 "container: image=$($c.Image) state=$($c.State) status=$($c.Status)"
 if (-not $ok) { throw "container did not become healthy within 60s" }
+$fc = [uri]::EscapeDataString('{"name":["open-decomp-library-checker"]}')
+$cc = @(PGet "/endpoints/$ENVID/docker/containers/json?filters=$fc") | Select-Object -First 1
+if ($cc) { "checker container: image=$($cc.Image) state=$($cc.State) status=$($cc.Status)" }
 
 # 6. Verify live HTTP endpoints & MCP
 $hz = Invoke-RestMethod -Uri "$BaseUrl/healthz" -TimeoutSec 15

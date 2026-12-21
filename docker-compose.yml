@@ -37,5 +37,33 @@ services:
         max-size: "10m"
         max-file: "3"
 
+  odl-checker:
+    build:
+      context: .
+      dockerfile: Dockerfile.checker
+    image: open-decomp-library-checker:latest
+    container_name: open-decomp-library-checker
+    restart: unless-stopped
+    depends_on:
+      - odl
+    environment:
+      ODL_URL: http://odl:8080
+      ODL_CHECKER_INTERVAL: "30"
+      ODL_CHECKER_KEY: ${ODL_CHECKER_KEY:-}
+    read_only: true
+    tmpfs:
+      - /tmp:rw,exec,size=256m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    labels:
+      com.centurylinklabs.watchtower.enable: "false"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
 volumes:
   odl-data:

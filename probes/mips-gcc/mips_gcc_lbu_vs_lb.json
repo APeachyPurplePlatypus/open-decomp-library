@@ -1,0 +1,28 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "mips_gcc_lbu_vs_lb",
+  "title": "On MIPS32 LE GCC (PS1/PS2), reading unsigned char emits lbu while signed char emits lb",
+  "isa": "mips-gcc",
+  "sections": ["mips/gcc"],
+  "symptoms": ["register-swap"],
+  "patterns": ["width-extend"],
+  "tags": ["mips", "ps1", "ps2", "signedness", "char"],
+  "fix": "Match unsigned char (u8) vs signed char (s8) on struct members and pointers when lbu disagrees with lb.",
+  "body": "MIPS32 GCC selects lbu (zero-extending byte load) for unsigned char and lb (sign-extending byte load) for signed char. Wrong signedness produces a direct one-opcode mismatch.",
+  "probe": {
+    "toolchain": "mips/gcc",
+    "lang": "c",
+    "symbol": "read_byte",
+    "flags": "-O2 -mno-abicalls -fno-pic",
+    "source_a": "int read_byte(const unsigned char* p) {\n    return p[3];\n}\n",
+    "source_b": "int read_byte(const signed char* p) {\n    return p[3];\n}\n",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["\\blbu\\b"],
+      "a_absent": ["\\blb\\b"],
+      "b_contains": ["\\blb\\b"],
+      "b_absent": ["\\blbu\\b"]
+    }
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "msvc17_out_of_line_member_dtor",
+  "title": "On MSVC 2012 x64, a member object with an out-of-line destructor preserves this in a callee-saved register and emits a destructor tail/epilogue call",
+  "isa": "x64-msvc",
+  "sections": ["x64/msvc-17.00", "x64/msvc", "mw/gamebryo", "mw/havok"],
+  "symptoms": ["register-swap", "tail-call"],
+  "patterns": ["call-target"],
+  "tags": ["msvc", "x64", "destructor", "subobject", "callee-saved"],
+  "fix": "Check whether a subobject or base class has a non-trivial out-of-line destructor when a destructor saves `this` in `rbx` and calls a subobject destructor before returning.",
+  "body": "When a class contains a member with an out-of-line destructor, MSVC 2012 saves `this` across the user cleanup call and chains into the member destructor (or tail-jumps to it), whereas a POD member emits no subobject teardown.",
+  "probe": {
+    "toolchain": "x64/msvc-17.00",
+    "symbol": "teardown",
+    "flags": "/O2 /GS- /GR /fp:fast",
+    "source_a": "struct Sub { int h; ~Sub(); };\nextern void log_close(int);\nstruct Owner { int id; Sub sub; ~Owner() { log_close(id); } };\nvoid teardown(Owner* o) { o->~Owner(); }\n",
+    "source_b": "struct Sub { int h; };\nextern void log_close(int);\nstruct Owner { int id; Sub sub; ~Owner() { log_close(id); } };\nvoid teardown(Owner* o) { o->~Owner(); }\n",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["\\bpush\\s+rbx\\b", "\\bcall\\b"],
+      "b_absent": ["\\bpush\\s+rbx\\b"]
+    }
+  }
+}

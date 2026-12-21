@@ -162,6 +162,54 @@ class PipelineImportersTests(unittest.TestCase):
             finally:
                 oc.close()
 
+    def test_import_f4_index_and_distill_verdict_schema(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            idx = root / "function_index.json"
+            idx.write_text(json.dumps({
+                "functions": [
+                    {"address": "0x140001060", "size": 32, "kind": "pdata"},
+                    {"address": "0x140002000", "size": 16, "kind": "leaf"},
+                ]
+            }), encoding="utf-8")
+            syms = root / "f4decomp_symbols.json"
+            syms.write_text(json.dumps({
+                "symbols": {
+                    "?Update@Actor@@UEAAXM@Z": "0x140001060",
+                    "??_7Actor@@6B@": "0x142c00000",
+                }
+            }), encoding="utf-8")
+            usets = root / "pdb_unit_sets.json"
+            usets.write_text(json.dumps({
+                "sets": [["/O2", "/GS-", "/fp:fast"]],
+                "runs": [["0x140001060", "0x140001fff", 0]],
+            }), encoding="utf-8")
+            out_db = root / "f4decomp.sqlite3"
+            res = importers.import_f4_index(idx, out_db, symbols_path=syms, unit_sets_path=usets)
+            self.assertEqual(res["functions"], 2)
+            self.assertEqual(res["globals"], 1)
+            fn = facts.lookup_function(out_db, "0x140001060")
+            self.assertEqual(fn["function"]["name"], "Actor::Update")
+            self.assertEqual(fn["unit"]["flags"], ["/O2", "/GS-", "/fp:fast"])
+
+            # Verify distill_f4board_db reads real `verdict` column cleanly
+            bdb = root / "board_verdict.sqlite3"
+            c = sqlite3.connect(bdb)
+            c.executescript("""
+                CREATE TABLE claims(seq INTEGER PRIMARY KEY, id TEXT, title TEXT, body TEXT, kind TEXT, status TEXT, fix TEXT, size_band TEXT, symptoms TEXT);
+                CREATE TABLE applied_records(claim_id TEXT, verdict TEXT);
+                INSERT INTO claims VALUES(1,'L0001','Clean MSVC x64 quirk','Clean prose explaining /O2 behavior.','inferred','confirmed','Use local copy','','["load-order"]');
+                INSERT INTO applied_records VALUES('L0001','MATCH'),('L0001','closer');
+            """)
+            c.commit()
+            c.close()
+            bout = root / "b.json"
+            dr = importers.distill_f4board_db(bdb, bout)
+            self.assertEqual(dr["distilled"], 1)
+            doc = json.loads(bout.read_text(encoding="utf-8"))
+            self.assertEqual(doc["claims"][0]["provenance"]["applied_counts"]["matched"], 1)
+            self.assertEqual(doc["claims"][0]["provenance"]["applied_counts"]["partial"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

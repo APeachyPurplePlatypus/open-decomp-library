@@ -1,0 +1,28 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "arm_ldrsb_vs_ldrb",
+  "title": "On ARM7TDMI GCC, reading signed char emits ldrsb whereas unsigned char emits ldrb",
+  "isa": "arm-gcc",
+  "sections": ["arm/gcc"],
+  "symptoms": ["register-swap"],
+  "patterns": ["width-extend"],
+  "tags": ["arm", "signedness", "char", "gba", "nds"],
+  "fix": "Check signed char vs unsigned char (or -fsigned-char vs -funsigned-char, since ARM defaults to unsigned char!) when ldrsb disagrees with ldrb.",
+  "body": "ARM ABI defaults plain char to unsigned (emitting ldrb), whereas explicitly signed char emits sign-extending ldrsb. Mismatched signedness or -fsigned-char flags show up immediately as ldrb vs ldrsb.",
+  "probe": {
+    "toolchain": "arm/gcc",
+    "lang": "c",
+    "symbol": "load_byte",
+    "flags": "-O2 -mcpu=arm7tdmi -marm",
+    "source_a": "int load_byte(const signed char* p) {\n    return p[3];\n}\n",
+    "source_b": "int load_byte(const unsigned char* p) {\n    return p[3];\n}\n",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["\\bldrsb\\b"],
+      "a_absent": ["\\bldrb\\b"],
+      "b_contains": ["\\bldrb\\b"],
+      "b_absent": ["\\bldrsb\\b"]
+    }
+  }
+}

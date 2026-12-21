@@ -1,0 +1,28 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "arm_asr_vs_lsr",
+  "title": "On ARM7TDMI GCC, right-shifting a signed int emits asr while unsigned int emits lsr",
+  "isa": "arm-gcc",
+  "sections": ["arm/gcc"],
+  "symptoms": ["register-swap"],
+  "patterns": ["barrel-shift"],
+  "tags": ["arm", "shift", "signedness", "gba", "nds"],
+  "fix": "Check signed vs unsigned integer types on shift operands when arithmetic shift right (asr) disagrees with logical shift right (lsr).",
+  "body": "On ARM GCC, signed right shifts emit arithmetic shift right (asr) preserving the sign bit, while unsigned right shifts emit logical shift right (lsr) zero-filling upper bits.",
+  "probe": {
+    "toolchain": "arm/gcc",
+    "lang": "c",
+    "symbol": "shift_val",
+    "flags": "-O2 -mcpu=arm7tdmi -marm",
+    "source_a": "int shift_val(int x) {\n    return x >> 3;\n}\n",
+    "source_b": "unsigned int shift_val(unsigned int x) {\n    return x >> 3;\n}\n",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["\\basr\\b"],
+      "a_absent": ["\\blsr\\b"],
+      "b_contains": ["\\blsr\\b"],
+      "b_absent": ["\\basr\\b"]
+    }
+  }
+}

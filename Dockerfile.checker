@@ -1,0 +1,32 @@
+# The Open Decompilation Library — Sidecar Live Compiler Verification Worker
+# Runs alongside the ODL web/MCP container in the same Docker stack (no DB mount, non-root, cap_drop ALL).
+# Houses real cross-compilers (ARM GBA/NDS GCC, MIPS LE PS1/PS2 GCC, x86-64 GCC, Clang + llvm-objdump)
+# and continuously certifies clean-room synthetic probes via http://odl:8080/api/v1/pending_checks.
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    ODL_URL=http://odl:8080 \
+    ODL_CHECKER_INTERVAL=30
+
+RUN apt-get update \
+ && ARCH="$(dpkg --print-architecture)" \
+ && X64_PKGS="gcc-x86-64-linux-gnu g++-x86-64-linux-gnu" \
+ && if [ "$ARCH" = "amd64" ]; then X64_PKGS="gcc g++"; fi \
+ && apt-get install -y --no-install-recommends \
+      gcc-arm-none-eabi \
+      gcc-mipsel-linux-gnu \
+      $X64_PKGS \
+      clang \
+      llvm \
+ && rm -rf /var/lib/apt/lists/* \
+ && useradd --system --uid 10002 --user-group --home-dir /app --shell /usr/sbin/nologin checker
+
+WORKDIR /app
+COPY odl/ /app/odl/
+COPY profiles/ /app/profiles/
+COPY pyproject.toml /app/
+
+USER checker
+
+CMD ["sh", "-c", "if [ -z \"$ODL_CHECKER_KEY\" ]; then echo 'ODL_CHECKER_KEY not set; waiting...' >&2; sleep 30; exit 1; fi; exec python -m odl checker --url \"$ODL_URL\" --interval \"${ODL_CHECKER_INTERVAL:-30}\""]

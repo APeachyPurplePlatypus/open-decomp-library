@@ -11,6 +11,7 @@ import dataclasses
 import json
 import os
 import pathlib
+import platform
 import re
 import shutil
 import subprocess
@@ -30,8 +31,9 @@ class Toolchain:
     version: str = ""
     aliases: tuple[str, ...] = ()
     wrapper: tuple[str, ...] = ()   # optional prefix command, e.g. ['wibo'] or ['wine'] or ['wsl', '--']
-    disassembler: str = ""          # optional objdump / llvm-objdump path for ELF object drivers (ido/mwcc)
+    disassembler: str = ""          # optional objdump / llvm-objdump path for ELF object drivers (ido/mwcc/gcc/clang)
     parser: str = ""                # optional ASM parser override: 'msvc' | 'gnu' | 'mwcc' | 'objdump'
+    extra_flags: tuple[str, ...] = ()  # always prepended compiler flags (e.g. '--target=x86_64-linux-gnu')
 
     def to_dict(self) -> dict[str, Any]:
         d: dict[str, Any] = {
@@ -50,7 +52,20 @@ class Toolchain:
             d["disassembler"] = self.disassembler
         if self.parser:
             d["parser"] = self.parser
+        if self.extra_flags:
+            d["extra_flags"] = list(self.extra_flags)
         return d
+
+
+def _probe_gnu_version(exe: str) -> str:
+    """Capture a short compiler version string from `gcc --version` or `clang --version`."""
+    try:
+        p = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=10, check=False)
+        first = ((p.stdout or "") + "\n" + (p.stderr or "")).strip().splitlines()[0] if (p.stdout or p.stderr) else ""
+        m = re.search(r"(\d+\.\d+(?:\.\d+)?)", first)
+        return m.group(1) if m else first[:40]
+    except (OSError, IndexError):
+        return ""
 
 
 def _probe_msvc_version(cl_path: pathlib.Path) -> tuple[str, str]:
@@ -170,6 +185,7 @@ def load_config_file(path: str | pathlib.Path) -> dict[str, Toolchain]:
             wrapper=tuple(entry.get("wrapper") or ()),
             disassembler=entry.get("disassembler", ""),
             parser=entry.get("parser", ""),
+            extra_flags=tuple(entry.get("extra_flags") or ()),
         )
         out[tc.id] = tc
     return out
@@ -229,16 +245,54 @@ def discover_toolchains(config_path: str | pathlib.Path | None = None,
     for r in roots:
         _discover_msvc_root(r, out)
 
-    # Check PATH for clang++ / g++ as optional cross-platform drivers
+    # Check PATH for cross-compilers and native GCC/Clang (works on both arm64 Pi 5 checker and x86_64 hosts)
+    llvm_obj = shutil.which("llvm-objdump") or ""
+    host_mach = platform.machine().lower()
+    is_x64_host = host_mach in ("x86_64", "amd64")
+
+    gnu_specs = [
+        ("arm/gcc", "gcc", "arm", "arm-gcc", ("arm-none-eabi-gcc",), ("arm-none-eabi-objdump",),
+         ("arm/arm-none-eabi-gcc", "arm/agbcc", "arm/mwcc"), ()),
+        ("mips/gcc", "gcc", "mips", "mips-gcc", ("mipsel-linux-gnu-gcc",), ("mipsel-linux-gnu-objdump",),
+         ("mips/mipsel-gcc", "mips/ee-gcc", "mips/psyq"), ()),
+        ("x64/gcc", "gcc", "x64", "x64-gcc",
+         ("x86_64-linux-gnu-gcc", "gcc") if is_x64_host else ("x86_64-linux-gnu-gcc",),
+         ("x86_64-linux-gnu-objdump", "objdump"),
+         ("x64/linux-gcc", "host/gcc"), ()),
+        ("x64/clang", "clang", "x64", "x64-gcc", ("clang",), ("objdump",),
+         ("x64/llvm-clang", "host/clang"),
+         () if is_x64_host else ("--target=x86_64-linux-gnu",)),
+    ]
+    for tid, driver, arch, pack, exes, dis_exes, aliases, xflags in gnu_specs:
+        if tid in out:
+            continue
+        found = next((shutil.which(e) for e in exes if shutil.which(e)), None)
+        if not found:
+            continue
+        dis = llvm_obj or next((shutil.which(d) for d in dis_exes if shutil.which(d)), "")
+        out[tid] = Toolchain(
+            id=tid,
+            driver=driver,
+            arch=arch,
+            isa_pack=pack,
+            compiler=found,
+            version=_probe_gnu_version(found),
+            aliases=aliases,
+            disassembler=dis,
+            parser="objdump" if dis else "gnu",
+            extra_flags=xflags,
+        )
+
     for driver, exe, tid in (("clang", "clang++", "host/clang"), ("gcc", "g++", "host/gcc")):
         found = shutil.which(exe)
-        if found and tid not in out:
+        if found and tid not in out and not any(tid in tc.aliases for tc in out.values()):
             out[tid] = Toolchain(
                 id=tid,
                 driver=driver,
-                arch="x64",
-                isa_pack="base",
+                arch="x64" if is_x64_host else host_mach,
+                isa_pack="x64-gcc" if is_x64_host else "base",
                 compiler=found,
+                version=_probe_gnu_version(found),
             )
 
     return out

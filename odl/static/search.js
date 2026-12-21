@@ -94,6 +94,30 @@
           { left: "addiu $v0, $v0, 1", right: "nop", diff_kind: "replace" }
         ]
       }, null, 2)
+    },
+    "arm-gcc": {
+      isa: "arm-gcc",
+      sec: "arm/gcc",
+      text: JSON.stringify({
+        instructions: [
+          { left: "push {r4, lr}", right: "stmfd sp!, {r4, lr}", diff_kind: "replace" },
+          { left: "ldr r0, [pc, #0x10]", right: "mov r0, #0x12", diff_kind: "replace" },
+          { left: "adds r0, r0, #1", right: "addgt r0, r0, #1", diff_kind: "replace" },
+          { left: "pop {r4, pc}", right: "ldmfd sp!, {r4, pc}", diff_kind: "replace" }
+        ]
+      }, null, 2)
+    },
+    "x64-gcc": {
+      isa: "x64-gcc",
+      sec: "x64/gcc",
+      text: JSON.stringify({
+        instructions: [
+          { left: "push rbp", right: "lea eax, [rdi + 3]", diff_kind: "replace" },
+          { left: "mov rbp, rsp", right: "cmovns eax, edi", diff_kind: "replace" },
+          { left: "mov dword ptr [rsp-4], edi", right: "sar eax, 2", diff_kind: "replace" },
+          { left: "pop rbp", right: "ret", diff_kind: "replace" }
+        ]
+      }, null, 2)
     }
   };
 
@@ -147,7 +171,9 @@
 
   function cleanInstr(text) {
     if (!text) return null;
-    var t = String(text).split(";")[0].split("#")[0].trim();
+    var raw = String(text).trim();
+    if (!raw || /^[#;@]|^\/\//.test(raw)) return null;
+    var t = raw.split(";")[0].replace(/\s+(?:#\s|\/\/|@\s).*$/, "").trim();
     if (!t) return null;
     t = t.replace(RE_ADDR, "").replace(RE_BYTES, "").trim().toLowerCase().replace(/\s+/g, " ");
     var m = RE_MNEM.exec(t);
@@ -177,6 +203,8 @@
       if (/^bl\s+\S+$/.test(t)) return "bl";
     } else if (pack.arch === "mips") {
       if (/^jal\s+\S+$/.test(t)) return "jal";
+    } else if (pack.arch === "arm") {
+      if (/^bl\s+\S+$/.test(t)) return "bl";
     }
     return t;
   }
@@ -187,9 +215,9 @@
     if (pack.arch === "x64" || pack.arch === "x86") {
       return c.replace(/^(j[a-z]+) [+-]?(?:0x)?[0-9a-f]+$/, "$1 T");
     }
-    if (pack.arch === "ppc" || pack.arch === "mips") {
+    if (pack.arch === "ppc" || pack.arch === "mips" || pack.arch === "arm") {
       if (pack.asm.branchCond.test(c) || pack.asm.branchUncond.test(c)) {
-        return c.replace(/\b(?:0x[0-9a-f]+|\.?l_[0-9a-f]+|lbl_[0-9a-f]+|\.?loc_[0-9a-f]+)$/, "T");
+        return c.replace(/\b(?:0x[0-9a-f]+|\.?l_[0-9a-f]+|lbl_[0-9a-f]+|\.?loc_[0-9a-f]+|[0-9a-f]+)$/, "T");
       }
     }
     return c;
@@ -589,9 +617,44 @@
       var hasFp = function (rs) { return rs.some(function (r) { return r === "push ebp" || r === "mov ebp, esp" || r === "pop ebp" || r === "leave"; }); };
       if (hasFp(orig) !== hasFp(new_)) addSym("ebp-frame", "an ebp frame pointer is set up on one side only (/Oy FPO mismatch)", 2);
     }
+    if (dets.has("rbp-frame")) {
+      var hasRbp = function (rs) { return rs.some(function (r) { return r === "push rbp" || r === "mov rbp, rsp" || r === "pop rbp" || r === "leave"; }); };
+      if (hasRbp(orig) !== hasRbp(new_)) addSym("rbp-frame", "an rbp frame pointer is emitted on one side only (-fno-omit-frame-pointer)", 2);
+    }
+    if (dets.has("red-zone")) {
+      var hasRz = function (rs) { return rs.some(function (r) { return /\[rsp\s*-/.test(r); }); };
+      if (hasRz(orig) !== hasRz(new_)) addSym("red-zone", "SysV negative [rsp-N] red-zone access differs (-mno-red-zone)", 2);
+    }
+    if (dets.has("arm-gcc-patterns")) {
+      var to = orig.filter(function (r) { return /^(?:adds|subs|movs|lsls|lsrs|asrs|push|pop)\b/.test(r); }).length;
+      var tn = new_.filter(function (r) { return /^(?:adds|subs|movs|lsls|lsrs|asrs|push|pop)\b/.test(r); }).length;
+      var ao = orig.filter(function (r) { return /^(?:stmfd|ldmfd|stmia|ldmia|mov\s+pc,\s*lr)\b/.test(r); }).length;
+      var an = new_.filter(function (r) { return /^(?:stmfd|ldmfd|stmia|ldmia|mov\s+pc,\s*lr)\b/.test(r); }).length;
+      if (to !== tn && (ao !== an || (to === 0) !== (tn === 0))) {
+        addSym("thumb-mode", "Thumb 16-bit vs ARM 32-bit encoding differs (-mthumb vs -marm)", Math.abs(to - tn) + Math.abs(ao - an));
+      }
+      var lp = both.filter(function (r) { return r.indexOf("[pc,") !== -1 || /^(?:movw|movt)\b/.test(r); }).length;
+      if (lp) addSym("literal-pool", "PC-relative literal pool loads differ", lp);
+      var ce = both.filter(function (r) { return /^(?:mov|add|sub|orr|and|ldr|str)(?:eq|ne|lt|le|gt|ge|hi|ls|cs|cc)\b|^it[te]{0,3}\b/.test(r); }).length;
+      if (ce) addSym("arm-cond-exec", "ARM predicated/conditional execution differs from branches", ce);
+      var ppA = both.filter(function (r) { return /^(?:push|pop|stmfd|ldmfd|stm|ldm)\b/.test(r); }).length;
+      if (ppA) addPat("push-pop-regs", ppA, "callee-saved push/pop or stm/ldm lists differ");
+      var shA = both.filter(function (r) { return /\b(?:lsl|lsr|asr|ror)s?\b/.test(r); }).length;
+      if (shA) addPat("barrel-shift", shA, "ARM shift or barrel-shifter operands differ");
+      var wxA = both.filter(function (r) { return /^(?:ldrs?[bh]|[us]xt[bh])\b/.test(r); }).length;
+      if (wxA) addPat("width-extend", wxA, "ldrb/ldrsb, ldrh/ldrsh, or uxt/sxt extension differs");
+    }
+    if (dets.has("mips-gcc-patterns")) {
+      var sdM = both.filter(function (r) { return r.indexOf("$gp") !== -1 || r.indexOf("%gp_rel") !== -1; }).length;
+      if (sdM) addSym("small-data-g", "MIPS small-data (-G threshold) $gp addressing differs", sdM);
+      var hlM = both.filter(function (r) { return /^(?:multu?|divu?|mflo|mfhi|mul)\b/.test(r); }).length;
+      if (hlM) addSym("hi-lo-mul", "MIPS HI/LO multiply/divide (mult/mflo/div) differs", hlM);
+      var wxM = both.filter(function (r) { return /^(?:lbu|lb|lhu|lh|seb|seh)\b/.test(r); }).length;
+      if (wxM) addPat("width-extend", wxM, "MIPS byte/halfword load extension differs");
+    }
     if (dets.has("calling-conv-x86")) {
-      var ro = orig.map(function (r) { var m = RE_RET_N.exec(r); return m ? m[1] : null; }).filter(Boolean);
-      var rn = new_.map(function (r) { var m = RE_RET_N.exec(r); return m ? m[1] : null; }).filter(Boolean);
+      var ro = orig.map(function (r) { var m = RE_RET_N.exec(r); return (m && parseInt(m[1], 16) > 0) ? m[1] : null; }).filter(Boolean);
+      var rn = new_.map(function (r) { var m = RE_RET_N.exec(r); return (m && parseInt(m[1], 16) > 0) ? m[1] : null; }).filter(Boolean);
       var plo = orig.some(function (r) { return r === "ret" || r === "retn" || r === "ret 0"; });
       var pln = new_.some(function (r) { return r === "ret" || r === "retn" || r === "ret 0"; });
       if (ro.join(",") !== rn.join(",") || (ro.length && pln) || (rn.length && plo)) {
@@ -618,7 +681,20 @@
       var cnt = function (rs, fn) { return rs.filter(fn).length; };
       addPat("byte-store", cnt(orig, function (r) { return RE_BSTORE.test(r); }) + cnt(new_, function (r) { return RE_BSTORE.test(r); }), "byte-sized stores differ");
       addPat("lock-prefix", cnt(both, function (r) { return RE_LOCKED.test(r); }) + (/interlocked|spinlock/.test(raw) ? 1 : 0), "locked/atomic instructions differ");
-      addPat("width-extend", Math.abs(cnt(orig, function (r) { return RE_EXT.test(r); }) - cnt(new_, function (r) { return RE_EXT.test(r); })), "movzx/movsx extension differs");
+      var mwOf = function (rs) {
+        var s = new Set();
+        rs.forEach(function (r) { var m = /\b(byte|word|dword|qword)\s+ptr\b/.exec(r); if (m) s.add(m[1]); });
+        return Array.from(s).sort().join(",");
+      };
+      var mwDiff = (mwOf(orig) && mwOf(new_) && mwOf(orig) !== mwOf(new_)) ? 1 : 0;
+      addPat("width-extend", Math.abs(cnt(orig, function (r) { return RE_EXT.test(r); }) - cnt(new_, function (r) { return RE_EXT.test(r); })) + mwDiff, "movzx/movsx or memory operand width (byte/word/dword ptr) differs");
+      var ldO = cnt(orig, function (r) { return pack.asm.loadOps.test(r); });
+      var ldN = cnt(new_, function (r) { return pack.asm.loadOps.test(r); });
+      var lcO = orig.filter(function (r) { return pack.asm.loadOps.test(r) || pack.asm.callOps.test(r); }).map(function (r) { return pack.asm.loadOps.test(r) ? "L" : "C"; }).join("");
+      var lcN = new_.filter(function (r) { return pack.asm.loadOps.test(r) || pack.asm.callOps.test(r); }).map(function (r) { return pack.asm.loadOps.test(r) ? "L" : "C"; }).join("");
+      if ((ldO !== ldN || lcO !== lcN) && (callO || callN)) {
+        addSym("load-order", "memory load count or load-vs-call placement differs across calls (aliasing/reload)", Math.max(1, Math.abs(ldO - ldN)));
+      }
       addPat("cmov-vs-branch", Math.abs(cnt(orig, function (r) { return r.startsWith("cmov"); }) - cnt(new_, function (r) { return r.startsWith("cmov"); })), "cmov vs conditional branch differs");
       var zer = pairs.filter(function (pr) { return (RE_XORZ.test(pr[0]) && RE_MOVZ.test(pr[1])) || (RE_XORZ.test(pr[1]) && RE_MOVZ.test(pr[0])); }).length;
       addPat("zero-idiom", zer, "xor reg, reg vs mov reg, 0");
