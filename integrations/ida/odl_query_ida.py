@@ -147,7 +147,7 @@ def query_current_ida_function() -> None:
         print(f"[ODL] Query failed ({ODL_URL}): {exc}")
         return
 
-    for c in res.get("claims") or []:
+    for c in (res.get("results") or res.get("claims") or []):
         badge = "[CERT]" if c.get("machine_checks") else f"[{c.get('status', 'claim')}]"
         print(f"  {c['id']} {badge} {c['title']}")
         if c.get("fix"):

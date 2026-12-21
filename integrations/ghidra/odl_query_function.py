@@ -171,7 +171,7 @@ def run_ghidra():
         print("[ODL] Query failed (%s): %s" % (ODL_URL, exc))
         return
 
-    claims = res.get("claims") or []
+    claims = res.get("results") or res.get("claims") or []
     print("[ODL] Top %d verified compiler/middleware claims:" % len(claims))
     for c in claims:
         badge = "[CERT]" if c.get("machine_checks") else "[%s]" % c.get("status", "claim")
