@@ -4,6 +4,9 @@ SECURITY INVARIANT: This module contains ZERO network code (no socket, http, or 
 and holds ZERO API keys or database access. It is designed to run inside a container with
 `network_mode: none`, `read_only: true`, `cap_drop: ALL`, `mem_limit`, and `pids_limit`,
 communicating exclusively via JSON job files in a shared `/spool` directory with `odl-relay`.
+
+Supports multiple concurrent offline workers via `--worker-id <name>` (e.g. `linux` and `win`),
+each owning `/spool/workers/<id>/{capabilities.json,inbox/,outbox/}` with zero lock contention.
 """
 from __future__ import annotations
 
@@ -18,6 +21,17 @@ from . import probe as probem, toolchains as tcm
 
 MAX_JOB_BYTES = 64 * 1024
 _SAFE_JOB_ID = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
+_SAFE_WORKER_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
+
+
+def worker_root(spool_dir: str | pathlib.Path, worker_id: str = "") -> pathlib.Path:
+    base = pathlib.Path(spool_dir)
+    wid = (worker_id or "").strip().lower()
+    if not wid:
+        return base
+    if not _SAFE_WORKER_ID.match(wid):
+        raise ValueError(f"invalid worker_id {worker_id!r}")
+    return base / "workers" / wid
 
 
 def _atomic_write_json(dest: pathlib.Path, obj: dict[str, Any]) -> None:
@@ -27,12 +41,18 @@ def _atomic_write_json(dest: pathlib.Path, obj: dict[str, Any]) -> None:
     os.replace(tmp, dest)
 
 
-def write_capabilities(spool_dir: str | pathlib.Path, registry: dict[str, tcm.Toolchain]) -> dict[str, Any]:
+def write_capabilities(
+    spool_dir: str | pathlib.Path,
+    registry: dict[str, tcm.Toolchain],
+    *,
+    worker_id: str = "",
+) -> dict[str, Any]:
     """Advertise discovered local toolchains & aliases to the network relay without exposing paths."""
-    spool = pathlib.Path(spool_dir)
-    (spool / "inbox").mkdir(parents=True, exist_ok=True)
-    (spool / "outbox").mkdir(parents=True, exist_ok=True)
+    root = worker_root(spool_dir, worker_id)
+    (root / "inbox").mkdir(parents=True, exist_ok=True)
+    (root / "outbox").mkdir(parents=True, exist_ok=True)
     caps = {
+        "worker_id": (worker_id or "").strip().lower(),
         "updated_at": int(time.time()),
         "toolchains": {
             tid: {
@@ -45,7 +65,7 @@ def write_capabilities(spool_dir: str | pathlib.Path, registry: dict[str, tcm.To
             for tid, tc in sorted(registry.items())
         },
     }
-    _atomic_write_json(spool / "capabilities.json", caps)
+    _atomic_write_json(root / "capabilities.json", caps)
     return caps
 
 
@@ -101,11 +121,17 @@ def process_one_job(job_path: pathlib.Path, outbox: pathlib.Path, registry: dict
     return result
 
 
-def run_worker_once(spool_dir: str | pathlib.Path, registry: dict[str, tcm.Toolchain], *, out=print) -> int:
+def run_worker_once(
+    spool_dir: str | pathlib.Path,
+    registry: dict[str, tcm.Toolchain],
+    *,
+    worker_id: str = "",
+    out=print,
+) -> int:
     """Process all currently queued inbox jobs once and return the number processed."""
-    spool = pathlib.Path(spool_dir)
-    inbox = spool / "inbox"
-    outbox = spool / "outbox"
+    root = worker_root(spool_dir, worker_id)
+    inbox = root / "inbox"
+    outbox = root / "outbox"
     inbox.mkdir(parents=True, exist_ok=True)
     outbox.mkdir(parents=True, exist_ok=True)
 
@@ -130,21 +156,33 @@ def run_worker_once(spool_dir: str | pathlib.Path, registry: dict[str, tcm.Toolc
 
 def run_worker_loop(
     spool_dir: str | pathlib.Path,
-    registry: dict[str, tcm.Toolchain],
+    registry: dict[str, tcm.Toolchain] | None = None,
     *,
+    worker_id: str = "",
+    toolchains_config: str = "",
     poll_interval: float = 1.5,
     out=print,
 ) -> None:
-    """Continuously run air-gapped compiler verification from `/spool/inbox` -> `/spool/outbox`."""
-    caps = write_capabilities(spool_dir, registry)
-    out(f"offline compiler worker ready: {sorted(caps['toolchains'])} (zero network)", flush=True)
+    """Continuously run air-gapped compiler verification from inbox -> outbox (re-discovers if config appears later)."""
+    reg = dict(registry) if registry is not None else tcm.discover_toolchains(config_path=toolchains_config or None)
+    caps = write_capabilities(spool_dir, reg, worker_id=worker_id)
+    tag = f"[{worker_id}] " if worker_id else ""
+    out(f"{tag}offline compiler worker ready: {sorted(caps['toolchains'])} (zero network)", flush=True)
     last_cap = time.time()
     while True:
         try:
-            run_worker_once(spool_dir, registry, out=out)
+            if not reg and toolchains_config and pathlib.Path(toolchains_config).is_file():
+                reg = tcm.discover_toolchains(config_path=toolchains_config)
+                caps = write_capabilities(spool_dir, reg, worker_id=worker_id)
+                out(f"{tag}discovered private toolchains: {sorted(caps['toolchains'])}", flush=True)
+                last_cap = time.time()
+            if reg:
+                run_worker_once(spool_dir, reg, worker_id=worker_id, out=out)
             if time.time() - last_cap > 300:
-                write_capabilities(spool_dir, registry)
+                if toolchains_config and pathlib.Path(toolchains_config).is_file():
+                    reg = tcm.discover_toolchains(config_path=toolchains_config)
+                write_capabilities(spool_dir, reg, worker_id=worker_id)
                 last_cap = time.time()
         except Exception as e:
-            out(f"worker error: {e}", flush=True)
+            out(f"{tag}worker error: {e}", flush=True)
         time.sleep(max(0.25, poll_interval))

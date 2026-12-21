@@ -143,33 +143,50 @@ def run_loop(
 
 # ---------------------------------------------------------------------------- Air-Gapped Spool Relay (network-only, zero compilers)
 
-def _load_spool_capabilities(spool: pathlib.Path) -> dict[str, dict[str, Any]]:
-    cap_path = spool / "capabilities.json"
-    if not cap_path.is_file():
-        return {}
-    try:
-        raw = json.loads(cap_path.read_text(encoding="utf-8"))
-        return dict(raw.get("toolchains") or {})
-    except (OSError, ValueError):
-        return {}
+def _discover_spool_workers(spool: pathlib.Path) -> list[tuple[pathlib.Path, dict[str, dict[str, Any]]]]:
+    """Discover all worker spool roots (`<spool>/workers/<id>` and legacy `<spool>`)."""
+    out: list[tuple[pathlib.Path, dict[str, dict[str, Any]]]] = []
+    wroot = spool / "workers"
+    if wroot.is_dir():
+        for wd in sorted(wroot.iterdir()):
+            cp = wd / "capabilities.json"
+            if wd.is_dir() and cp.is_file():
+                try:
+                    raw = json.loads(cp.read_text(encoding="utf-8"))
+                    tcs = dict(raw.get("toolchains") or {})
+                    if tcs:
+                        out.append((wd, tcs))
+                except (OSError, ValueError):
+                    continue
+    legacy_cp = spool / "capabilities.json"
+    if legacy_cp.is_file():
+        try:
+            raw = json.loads(legacy_cp.read_text(encoding="utf-8"))
+            tcs = dict(raw.get("toolchains") or {})
+            if tcs:
+                out.append((spool, tcs))
+        except (OSError, ValueError):
+            pass
+    return out
 
 
-def _relay_supports(want_tc: str, caps: dict[str, dict[str, Any]]) -> bool:
+def _find_worker_for(want_tc: str, workers: list[tuple[pathlib.Path, dict[str, dict[str, Any]]]]) -> pathlib.Path | None:
     low = (want_tc or "").strip().lower()
     if not low:
-        return False
-    for tid, meta in caps.items():
-        if tid.lower() == low:
-            return True
-        if any(str(a).lower() == low for a in (meta.get("aliases") or [])):
-            return True
-    return False
+        return None
+    for wdir, caps in workers:
+        for tid, meta in caps.items():
+            if tid.lower() == low:
+                return wdir
+            if any(str(a).lower() == low for a in (meta.get("aliases") or [])):
+                return wdir
+    return None
 
 
-def _sweep_stale_spool(spool: pathlib.Path, max_age_s: float = 300.0) -> None:
+def _sweep_stale_spool(root: pathlib.Path, max_age_s: float = 300.0) -> None:
     now = time.time()
     for sub in ("inbox", "outbox"):
-        d = spool / sub
+        d = root / sub
         if not d.is_dir():
             continue
         for p in d.glob("*.json"):
@@ -187,21 +204,18 @@ def run_relay_once(
     *,
     dry_run: bool = False,
     toolchain_filter: str = "",
-    job_timeout: float = 45.0,
+    job_timeout: float = 60.0,
     opener=None,
     out=print,
 ) -> dict[str, int]:
-    """Network-only relay: fetches pending checks, dispatches via `/spool` to air-gapped `odl-compiler`, posts verdicts."""
+    """Network-only relay: fetches pending checks, routes via `/spool` to air-gapped workers, posts verdicts."""
     spool = pathlib.Path(spool_dir)
-    inbox = spool / "inbox"
-    outbox = spool / "outbox"
-    inbox.mkdir(parents=True, exist_ok=True)
-    outbox.mkdir(parents=True, exist_ok=True)
-    _sweep_stale_spool(spool)
-
-    caps = _load_spool_capabilities(spool)
-    if not caps:
-        out("WAIT  compiler worker capabilities.json not ready yet", flush=True)
+    spool.mkdir(parents=True, exist_ok=True)
+    workers = _discover_spool_workers(spool)
+    for wdir, _ in workers:
+        _sweep_stale_spool(wdir)
+    if not workers:
+        out("WAIT  no offline compiler worker capabilities.json ready yet", flush=True)
         return {"pending": 0, "checked": 0, "passed": 0, "failed": 0, "skipped": 0}
 
     resp = _api_call(url, "pending_checks", {"toolchain": toolchain_filter, "limit": 50}, key, opener=opener)
@@ -214,10 +228,16 @@ def run_relay_once(
         cid = item["id"]
         pr = item["probe"]
         want_tc = str(pr.get("toolchain") or "")
-        if not _relay_supports(want_tc, caps):
+        wdir = _find_worker_for(want_tc, workers)
+        if wdir is None:
             skipped += 1
-            out(f"SKIP  {cid} ({want_tc} not advertised by offline compiler worker)", flush=True)
+            out(f"SKIP  {cid} ({want_tc} not advertised by any offline compiler worker)", flush=True)
             continue
+
+        inbox = wdir / "inbox"
+        outbox = wdir / "outbox"
+        inbox.mkdir(parents=True, exist_ok=True)
+        outbox.mkdir(parents=True, exist_ok=True)
 
         job_id = f"{cid}_{secrets.token_hex(6)}"
         doc = {

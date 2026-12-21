@@ -1,0 +1,41 @@
+# The Open Decompilation Library — Air-Gapped Offline Windows/Console Compiler Worker (`odl-compiler-win`)
+# Contains ZERO proprietary compiler binaries! Only open-source user-space translation + Win32 CLI shim:
+#   - `qemu-user` (qemu-i386 + qemu-x86_64) + `libc6-amd64-cross` + `libc6-i386-cross`
+#   - MIT-licensed `decompals/wibo` v1.3.0 (`wibo-i686`) for 32-bit Win32 CLI compilers (MWCC PPC, MSVC cl.exe)
+#   - Native `llvm-objdump` for PowerPC & MIPS ELF disassembly
+# Mount your own legally acquired local compilers read-only at `/toolchains:ro` with `/toolchains/toolchains.json`.
+# Runs with `network_mode: none`, ZERO API keys, ZERO /data access, read_only: true, cap_drop: ALL.
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    ODL_SPOOL=/spool \
+    ODL_WORKER_ID=win \
+    ODL_TOOLCHAINS=/toolchains/toolchains.json \
+    ODL_WORKER_INTERVAL=1.5
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      ca-certificates \
+      curl \
+      qemu-user \
+      libc6-amd64-cross \
+      libc6-i386-cross \
+      llvm \
+ && curl -fsSL -o /usr/local/bin/wibo "https://github.com/decompals/wibo/releases/download/1.3.0/wibo-i686" \
+ && chmod 0755 /usr/local/bin/wibo \
+ && apt-get purge -y --auto-remove curl \
+ && rm -rf /var/lib/apt/lists/* \
+ && useradd --system --uid 10002 --user-group --home-dir /app --shell /usr/sbin/nologin checker \
+ && mkdir -p /spool/workers/win/inbox /spool/workers/win/outbox /toolchains \
+ && chown -R 10002:10002 /spool
+
+WORKDIR /app
+COPY odl/ /app/odl/
+COPY profiles/ /app/profiles/
+COPY pyproject.toml /app/
+
+USER 10002:10002
+VOLUME ["/spool", "/toolchains"]
+
+CMD ["python", "-m", "odl", "checker-worker", "--spool", "/spool", "--worker-id", "win"]

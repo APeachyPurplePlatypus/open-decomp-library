@@ -147,11 +147,11 @@ def _posix_rlimit_preexec():
         return None
 
     def _apply() -> None:
-        # Cap CPU time (25s), max output file size (16 MB), and open file descriptors (64)
+        # Cap CPU time (25s), max output file size (16 MB), and open file descriptors (128)
         for lim, soft, hard in (
             (resource.RLIMIT_CPU, 25, 28),
             (resource.RLIMIT_FSIZE, 16 * 1024 * 1024, 16 * 1024 * 1024),
-            (resource.RLIMIT_NOFILE, 64, 64),
+            (resource.RLIMIT_NOFILE, 128, 128),
         ):
             try:
                 cur_s, cur_h = resource.getrlimit(lim)
@@ -582,12 +582,14 @@ def _compile_side(
     if tc.driver == "msvc":
         if tc.include_dirs:
             prev = env.get("INCLUDE", "")
-            env["INCLUDE"] = os.pathsep.join(list(tc.include_dirs) + ([prev] if prev else []))
+            # Always use Windows ';' separator so cl.exe works under wibo/Wine on Linux too
+            env["INCLUDE"] = ";".join(list(tc.include_dirs) + ([prev] if prev else []))
+        # Pass relative paths (cwd=work) so cl.exe under wibo/Wine on Linux never mistakes '/tmp/...' for a flag
         cmd = [
             *wrap, tc.compiler, "/nologo", "/c", "/FA",
-            f"/Fa{asm_path}", f"/Fo{obj_path}",
+            f"/Fa{asm_path.name}", f"/Fo{obj_path.name}",
             *flag_tokens,
-            str(src_path),
+            src_path.name,
         ]
         p = subprocess.run(cmd, **run_kw)
         if p.returncode != 0 or not asm_path.is_file():
@@ -618,7 +620,7 @@ def _compile_side(
 
     if tc.driver == "mwcc":
         # CodeWarrior PPC: compile to ELF object + disassemble with `-dis` (or configured objdump)
-        cmd = [*wrap, tc.compiler, "-c", "-proc", "gekko", *flag_tokens, "-o", str(obj_path), str(src_path)]
+        cmd = [*wrap, tc.compiler, "-c", "-proc", "gekko", *flag_tokens, "-o", obj_path.name, src_path.name]
         p = subprocess.run(cmd, **run_kw)
         if p.returncode != 0 or not obj_path.is_file():
             msg = _sanitize_error((p.stdout or "") + "\n" + (p.stderr or ""), work)
@@ -629,7 +631,7 @@ def _compile_side(
             if dp.returncode == 0 and dp.stdout.strip():
                 return extract_objdump_proc(dp.stdout, symbol)
         # Fallback: CodeWarrior built-in disassembler `-dis`
-        dp = subprocess.run([*wrap, tc.compiler, "-dis", str(obj_path)], **run_kw)
+        dp = subprocess.run([*wrap, tc.compiler, "-dis", obj_path.name], **run_kw)
         if dp.returncode != 0:
             raise ProbeError(f"MWCC disassemble failed for {tag}: {_sanitize_error(dp.stderr or dp.stdout, work)[:400]}")
         return extract_mwcc_proc(dp.stdout, symbol)

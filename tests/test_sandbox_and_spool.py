@@ -127,13 +127,14 @@ class SandboxAndAirgappedSpoolTests(unittest.TestCase):
             t_srv = threading.Thread(target=httpd.serve_forever, daemon=True)
             t_srv.start()
             try:
-                # 1. Offline compiler worker writes capabilities and waits for inbox jobs in a background thread
-                compiler_worker.write_capabilities(spool, {tc.id: tc})
+                # 1. Multi-worker spool: advertise a dummy 'linux' worker + real 'win' worker simultaneously
+                compiler_worker.write_capabilities(spool, {}, worker_id="linux")
+                compiler_worker.write_capabilities(spool, {tc.id: tc}, worker_id="win")
                 stop_ev = threading.Event()
 
                 def worker_bg():
                     while not stop_ev.is_set():
-                        if compiler_worker.run_worker_once(spool, {tc.id: tc}, out=lambda *a, **k: None) > 0:
+                        if compiler_worker.run_worker_once(spool, {tc.id: tc}, worker_id="win", out=lambda *a, **k: None) > 0:
                             break
                         stop_ev.wait(0.05)
 

@@ -74,7 +74,7 @@ services:
     cap_drop:
       - ALL
     healthcheck:
-      test: ["CMD-SHELL", "test -f /spool/capabilities.json"]
+      test: ["CMD-SHELL", "test -f /spool/workers/linux/capabilities.json"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -86,8 +86,8 @@ services:
         max-size: "10m"
         max-file: "3"
 
-  # Air-gapped offline compiler sandbox: ZERO network interfaces (`network_mode: none`),
-  # ZERO API keys, ZERO /data access — compiles /spool/inbox -> /spool/outbox only.
+  # Air-gapped offline open-source compiler sandbox (ARM, MIPS LE, x64 GCC, Clang):
+  # ZERO network interfaces (`network_mode: none`), ZERO API keys, ZERO /data access.
   odl-compiler:
     build:
       context: .
@@ -109,7 +109,44 @@ services:
     cap_drop:
       - ALL
     healthcheck:
-      test: ["CMD-SHELL", "test -f /spool/capabilities.json"]
+      test: ["CMD-SHELL", "test -f /spool/workers/linux/capabilities.json"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    labels:
+      com.centurylinklabs.watchtower.enable: "false"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # Optional air-gapped offline Windows/console compiler sandbox (MSVC, MWCC PPC, SGI IDO):
+  # Image contains ONLY open-source qemu-user + wibo + llvm-objdump; mount your own private
+  # compilers read-only at `/toolchains:ro`. ZERO network, ZERO API keys, ZERO /data access.
+  odl-compiler-win:
+    build:
+      context: .
+      dockerfile: Dockerfile.checker-win
+    image: open-decomp-library-checker-win:latest
+    container_name: open-decomp-library-compiler-win
+    restart: unless-stopped
+    network_mode: none
+    volumes:
+      - odl-spool:/spool
+      - odl-toolchains:/toolchains:ro
+    read_only: true
+    tmpfs:
+      - /tmp:rw,exec,nosuid,nodev,size=512m
+    mem_limit: 1024m
+    cpus: 1.5
+    pids_limit: 96
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /spool/workers/win/capabilities.json"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -128,3 +165,4 @@ networks:
 volumes:
   odl-data:
   odl-spool:
+  odl-toolchains:

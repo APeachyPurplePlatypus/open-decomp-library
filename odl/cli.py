@@ -367,17 +367,19 @@ def _cmd_checker_relay(args: argparse.Namespace) -> int:
 
 def _cmd_checker_worker(args: argparse.Namespace) -> int:
     from . import compiler_worker as cwm
-    reg = tcm.discover_toolchains(config_path=args.toolchains)
-    if not reg:
-        print("no local compiler toolchains discovered.", file=sys.stderr)
-        return 2
+    wid = (args.worker_id or os.environ.get("ODL_WORKER_ID") or "").strip()
+    tcfg = (args.toolchains or os.environ.get("ODL_TOOLCHAINS") or "").strip()
+    reg = tcm.discover_toolchains(config_path=tcfg or None)
     if args.once:
-        cwm.write_capabilities(args.spool, reg)
-        n = cwm.run_worker_once(args.spool, reg)
+        if not reg:
+            print("no local compiler toolchains discovered.", file=sys.stderr)
+            return 2
+        cwm.write_capabilities(args.spool, reg, worker_id=wid)
+        n = cwm.run_worker_once(args.spool, reg, worker_id=wid)
         print(f"done: processed={n}")
         return 0
     iv = args.interval if args.interval is not None else float(os.environ.get("ODL_WORKER_INTERVAL") or "1.5")
-    cwm.run_worker_loop(args.spool, reg, poll_interval=iv)
+    cwm.run_worker_loop(args.spool, reg, worker_id=wid, toolchains_config=tcfg, poll_interval=iv)
     return 0
 
 
@@ -529,6 +531,7 @@ def main(argv: list[str] | None = None) -> int:
 
     p_wrk = sub.add_parser("checker-worker", help="Air-gapped offline compiler worker: compiles /spool/inbox -> /spool/outbox (zero network)")
     p_wrk.add_argument("--spool", default="/spool", help="Shared spool directory path")
+    p_wrk.add_argument("--worker-id", default="", help="Worker queue ID for multi-worker spools (e.g. linux, win)")
     p_wrk.add_argument("--once", action="store_true", help="Process queued jobs once and exit")
     p_wrk.add_argument("--interval", type=float, default=None, help="Spool poll interval in seconds (or ODL_WORKER_INTERVAL)")
     p_wrk.add_argument("--toolchains", help="Path to a toolchains.json registry")
