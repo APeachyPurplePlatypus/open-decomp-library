@@ -81,11 +81,18 @@ volumes:
 "@
 
 # 4. Create or update stack `open-decomp-library` on env 12 (never touching any other stack)
-$existing = @(PGet '/stacks' | Where-Object { $_.EndpointId -eq $ENVID -and $_.Name -eq $STACK_NAME }) | Select-Object -First 1
+$existing = $null
+foreach ($s in (PGet '/stacks')) {
+    if ([int]$s.EndpointId -eq $ENVID -and [string]$s.Name -eq $STACK_NAME) {
+        $existing = $s
+        break
+    }
+}
 $t0 = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
 
 if ($existing) {
-    $sid = $existing.Id
+    $sid = [int]$existing.Id
+    if ($sid -le 0) { throw "invalid stack id: $sid" }
     "updating existing stack $STACK_NAME (id $sid)..."
     # Backup SQLite inside running container if present
     $f = [uri]::EscapeDataString('{"name":["open-decomp-library"]}')
