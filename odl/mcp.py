@@ -55,7 +55,7 @@ TOOL_DOCS: dict[str, tuple[str, dict[str, Any]]] = {
     "facts_search": ("Full-text search across symbol, type, unit, and global names in read-only facts DB.", {
         "type": "object", "properties": {"text": {"type": "string"}, "limit": {"type": "integer"}}, "required": ["text"],
     }),
-    "list_roadmaps": ("List Tau Ceti-style project roadmaps with measured target/byte completion progress.", {
+    "list_roadmaps": ("List structured project roadmaps with measured target/byte completion progress.", {
         "type": "object", "properties": {"status": {"type": "string"}},
     }),
     "get_roadmap": ("Get full roadmap spec, Suggested.h interface header, and target list.", {

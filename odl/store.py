@@ -919,7 +919,7 @@ def record_match(conn: sqlite3.Connection, actor: Actor, data: dict[str, Any]) -
     return dict(conn.execute("SELECT * FROM match_records WHERE id = ?", (cur.lastrowid,)).fetchone())
 
 
-# ---------------------------------------------------------------------------- Tau Ceti Roadmaps & Adversarial Rubrics
+# ---------------------------------------------------------------------------- Roadmaps & Adversarial Rubrics
 
 def _recount_roadmap(conn: sqlite3.Connection, roadmap_id: str) -> None:
     row = conn.execute(

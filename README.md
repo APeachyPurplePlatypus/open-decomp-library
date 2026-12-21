@@ -1,6 +1,6 @@
 # The Open Decompilation Library (`odl`)
 
-An open, zero-dependency, compiler-verified knowledge base, local zero-leak diff matcher, MCP server, and Tau Ceti-style roadmap engine for matching decompilation across compilers, architectures, middleware, and projects.
+An open, zero-dependency, compiler-verified knowledge base, local zero-leak diff matcher, MCP server, and structured roadmap engine for matching decompilation across compilers, architectures, middleware, and projects.
 
 - **Zero external runtime dependencies:** pure Python standard library (`3.10+`) + SQLite WAL.
 - **Copyright-safe by architecture:** binary bytes and disassembly listings never leave your machine. Local diff analyzers emit only fixed symptom/pattern vocabulary words and known library terms; symbol facts live in a separate read-only `facts.sqlite3` with atomic swap and instant takedown.

@@ -1,7 +1,7 @@
 """Token-budgeted function briefing: `brief(target)` and `brief_many(targets)`.
 
 Joins symbol/type/unit facts (read-only `facts.sqlite3`), profile compiler/toolchain routing,
-active Tau Ceti Roadmaps, ranked proven claims for the target's section, same-unit neighbours,
+active project roadmaps, ranked proven claims for the target's section, same-unit neighbours,
 tried dead-end notes, and adversarial rubric review history — never returning bytes or disassembly.
 """
 from __future__ import annotations

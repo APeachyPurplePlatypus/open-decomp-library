@@ -391,7 +391,7 @@ class LibraryApp:
             {"label": "Cataloged claims", "value": len(claims), "sub": f"{synth_cnt} verified synthetic probes", "href": "/catalog", "tone": "accent"},
             {"label": "Compiler sections", "value": len(tc_secs), "sub": "x64 · x86 · PPC · MIPS toolchains", "href": "/sections", "tone": "good"},
             {"label": "Middleware volumes", "value": len(mw_secs), "sub": "Havok · Gamebryo · Umbra · EASTL · RW", "href": "/sections", "tone": "warn"},
-            {"label": "Active roadmaps", "value": len(rms), "sub": "Tau Ceti subsystem milestones", "href": "/roadmaps"},
+            {"label": "Active roadmaps", "value": len(rms), "sub": "Subsystem milestones & headers", "href": "/roadmaps"},
         ])
 
         # 2. Shelf 1: Project Volumes (GOG-style boxed game shelves)
@@ -680,7 +680,7 @@ class LibraryApp:
                 f'<div class="small muted">{rm["matched_targets"]} / {rm["total_targets"]} targets matched ({rm["progress_pct"]}%) · owner {ui.esc(rm["owner"])} · {ui.uk_date(rm["updated_at"])}</div>'
                 f'<div style="margin-top:0.6rem"></div>{bar}</div></div>'.replace(' style="margin-top:0.6rem"', "")
             )
-        head = '<div class="head"><div><h1>Roadmaps</h1><div class="sub">Tau Ceti-style human-authored subsystem specs, Suggested.h headers, and live matched-byte progress.</div></div></div>'
+        head = '<div class="head"><div><h1>Roadmaps</h1><div class="sub">Human-authored subsystem specs, Suggested.h interface headers, and live matched-byte progress.</div></div></div>'
         empty = '<div class="card"><div class="body muted">No roadmaps created yet. Post one via <code class="mono">POST /api/v1/create_roadmap</code>.</div></div>'
         return self._page("Roadmaps", head + ('<div class="stack">' + "".join(cards) + '</div>' if cards else empty), "roadmaps", theme, density)
 
