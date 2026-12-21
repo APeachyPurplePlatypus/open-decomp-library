@@ -37,27 +37,31 @@ def analyze_objdiff_text(
 ) -> dict:
     pack = isam.load_pack(isa)
     feats = diffm.analyse_diff(raw_text, pack)
+    dr = feats.get("diff_rows")
+    diff_cnt = int(dr.get("total") or dr.get("orig") or 0) if isinstance(dr, dict) else int(dr or 0)
+    wire = {
+        "isa": pack.id,
+        "symptoms": list(feats.get("symptoms") or []),
+        "patterns": list(feats.get("patterns") or [])[:4],
+        "sections": [toolchain] if toolchain else [],
+        "limit": limit,
+    }
     out = {
         "isa": pack.id,
         "toolchain": toolchain,
         "format": feats.get("format", "objdiff-json"),
-        "diff_rows": int(feats.get("diff_rows") or 0),
+        "diff_rows": diff_cnt,
         "symptoms": list(feats.get("symptoms") or []),
         "patterns": list(feats.get("patterns") or []),
-        "wire_query": {
-            "isa": pack.id,
-            "symptoms": list(feats.get("symptoms") or []),
-            "patterns": list(feats.get("patterns") or [])[:4],
-            "sections": [toolchain] if toolchain else [],
-            "limit": limit,
-        },
+        "wire_query": wire,
         "claims": [],
     }
     if query_remote:
         base = (url or os.environ.get("ODL_URL") or "https://odl.hashemlabs.com").rstrip("/")
         key = api_key or os.environ.get("ODL_API_KEY", "").strip()
-        res = diffm.query_library(base, out["wire_query"], api_key=key)
-        out["claims"] = list(res.get("claims") or [])
+        res, sent_wire = diffm.query_library(feats, pack, base, key=key, toolchain=toolchain)
+        out["wire_query"] = sent_wire
+        out["claims"] = list((res.get("results") or res.get("claims") or res.get("matches") or [])[:limit])
         out["url"] = base
     return out
 
