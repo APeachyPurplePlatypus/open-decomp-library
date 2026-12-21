@@ -96,6 +96,13 @@ class IntegrationsAndPackagingTests(unittest.TestCase):
         self.assertTrue((REPO_ROOT / ".github" / "workflows" / "pypi.yml").is_file())
         self.assertTrue((REPO_ROOT / ".github" / "workflows" / "pr-probe-preview.yml").is_file())
 
+        # Also verify /catalog?sort=impact empirical hit-rate ranking renders cleanly
+        import urllib.request
+        with urllib.request.urlopen(self.base + "/catalog?sort=impact", timeout=10) as r:
+            self.assertEqual(r.status, 200)
+            html = r.read().decode("utf-8")
+        self.assertIn("Empirical Impact Ranking", html)
+
 
 if __name__ == "__main__":
     unittest.main()

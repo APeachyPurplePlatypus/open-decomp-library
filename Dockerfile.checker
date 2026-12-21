@@ -10,7 +10,7 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* \
  && curl -fsSL https://github.com/pret/agbcc/archive/refs/heads/master.tar.gz -o /tmp/agbcc.tar.gz \
  && mkdir -p /tmp/agbcc && tar -xzf /tmp/agbcc.tar.gz -C /tmp/agbcc --strip-components=1 \
- && make -C /tmp/agbcc/gcc normal -j1 BASE_CFLAGS="-O2 -std=gnu11 -fcommon -Wno-error" \
+ && make -C /tmp/agbcc/gcc normal -j1 BASE_CFLAGS="-O2 -std=gnu11 -fcommon -fpermissive -Wno-error=incompatible-pointer-types -Wno-error=implicit-function-declaration -Wno-error=int-conversion -Wno-error=return-mismatch -Wno-error=implicit-int" \
  && strip /tmp/agbcc/gcc/agbcc \
  && cp /tmp/agbcc/gcc/agbcc /usr/local/bin/agbcc \
  && rm -rf /tmp/agbcc /tmp/agbcc.tar.gz

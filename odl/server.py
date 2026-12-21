@@ -1237,10 +1237,45 @@ class LibraryApp:
             sec_f = (query.get("section") or [""])[0]
             isa_f = (query.get("isa") or [""])[0]
             author_f = (query.get("author") or [""])[0].strip()
+            sort_f = (query.get("sort") or [""])[0].strip().lower()
             claims = store.list_claims(conn, {"section": sec_f, "isa": isa_f, "author": author_f, "limit": 200})
             secs = store.list_sections(conn)
         finally:
             conn.close()
+
+        if sort_f == "impact":
+            claims.sort(
+                key=lambda c: (
+                    -float((c.get("results") or {}).get("result_weight") or 0.0),
+                    -int((c.get("results") or {}).get("matched") or 0),
+                    -int((c.get("results") or {}).get("applied_total") or 0),
+                    -int(c.get("machine_checks") or 0),
+                    c["id"],
+                )
+            )
+
+        tot_applied = sum(int((c.get("results") or {}).get("applied_total") or 0) for c in claims)
+        tot_matched = sum(int((c.get("results") or {}).get("matched") or 0) for c in claims)
+        impact_href_qs = "&".join(
+            f"{k}={urllib.parse.quote(v)}"
+            for k, v in (("section", sec_f), ("isa", isa_f), ("author", author_f))
+            if v
+        )
+        impact_url = f"/catalog?{impact_href_qs + '&' if impact_href_qs else ''}sort=impact"
+        default_url = f"/catalog{('?' + impact_href_qs) if impact_href_qs else ''}"
+        impact_btn = (
+            f'<a class="btn sm" href="{ui.esc(default_url)}">Default order</a>'
+            if sort_f == "impact"
+            else f'<a class="btn sm" href="{ui.esc(impact_url)}">Sort by Impact ({tot_applied})</a>'
+        )
+        impact_banner = (
+            '<div class="verified-banner">'
+            f'<div><div class="vhead">Empirical Impact Ranking · {tot_applied:,} real-world applied verdict(s) ({tot_matched:,} MATCH)</div>'
+            '<div class="small">Ranked by Bayesian hit-rate from live decompilation outcomes recorded via <code class="mono">POST /api/v1/applied</code> / MCP <code class="mono">applied</code>.</div></div>'
+            f'<a class="btn sm" href="{ui.esc(default_url)}">Reset sort</a></div>'
+            if sort_f == "impact"
+            else ""
+        )
 
         is_mine = bool(user and author_f and author_f.lower() == str(user["login"]).lower())
         chips_html = ['<a class="chip" href="/catalog"' + (' aria-current="true"' if not sec_f and not isa_f and not author_f else "") + '>All</a>']
@@ -1290,12 +1325,13 @@ class LibraryApp:
         head = (
             '<div class="head">'
             f'<div><h1>{ui.esc(h1_txt)}</h1><div class="sub">{ui.esc(sub_txt)} ({len(claims)} shown)</div></div>'
-            f'<div class="side">{sec_feed_btn}{new_btn}<div class="seg" role="group" aria-label="View">'
+            f'<div class="side">{impact_btn}{sec_feed_btn}{new_btn}<div class="seg" role="group" aria-label="View">'
             '<a href="/">Projects</a><a href="/catalog" aria-current="page">Catalog</a>'
             '</div></div></div>'
         )
         body = (
             head
+            + impact_banner
             + f'<div class="chips">{"".join(chips_html)}</div>'
             + '<div class="card"><div class="body"><div class="tablewrap">'
             + '<table class="grid" data-sort><thead><tr>'
