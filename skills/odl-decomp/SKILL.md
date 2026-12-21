@@ -36,6 +36,7 @@ Before editing a target function, call `brief(target, project=...)` (or read `ht
 | --- | --- | --- | --- |
 | `f4decomp` | Fallout 4 (1.10.163) | `x64-msvc` | `x64/msvc-17.00` (262k symbols) |
 | `fnvdecomp` | Fallout: New Vegas (1.4.0.525) | `x86-msvc` | `x86/msvc-2008-sp1` (68k symbols) |
+| `fnv-sugarbombs` | FNV SugarBombs Portboard (Win32 Link) | `x86-msvc` | `x86/msvc-2008-sp1` (24k fns + 12k globals, CC0) |
 | `f3decomp` | Fallout 3 (1.7.0.3) | `x86-msvc` | `x86/msvc-2005` (63k symbols) |
 | `spore` | Spore (2008 Win32) | `x86-msvc` | `x86/msvc-2008-sp1`, `x86/msvc-2003` (17k symbols) |
 | `msvc2012-c2` | MSVC 2012 Backend (`c2.dll`) | `x86-msvc` | `x86/msvc-17.00` (10k MS-PDB symbols) |
@@ -43,8 +44,10 @@ Before editing a target function, call `brief(target, project=...)` (or read `ht
 | `nwn2-aesir` | Neverwinter Nights 2 (GoG 1.23) | `x86-msvc` | `x86/msvc-2005`, `x86/msvc-2003`, `x86/mingw-gcc` |
 | `nwn1` | Neverwinter Nights 1 (Diamond 1.69) | `x86-msvc` | `x86/msvc-6.0`, `x86/msvc-2003` |
 | `saints-row-4` | Saints Row IV (Re-Elected x64) | `x64-msvc` | `x64/msvc` |
+| `jedi-outcast` | Jedi Knight II: Jedi Outcast (1.04) | `x86-msvc` | `x86/msvc-6.0` |
+| `jedi-academy` | Jedi Knight: Jedi Academy (1.01) | `x86-msvc` | `x86/msvc-2003` (VC 7.0) |
 
-Additional console/cross-platform ISA packs: `ppc-mwcc` (GameCube/Wii), `mips-ido` (N64), `mips-gcc` (PS1/PS2/PSP), `arm-gcc` (GBA/NDS), `aarch64-gcc` (Nintendo Switch Clang/GCC), `sh4-gcc` (Dreamcast/Saturn), `m68k-gcc` (Mega Drive/Genesis/Amiga), `x64-gcc` (SysV AMD64 GCC/Clang).
+Additional console/cross-platform ISA packs & live compilers: `ppc-mwcc` (GC MWCC 1.2.5n/2.4.7, Wii MWCC 1.7, Xbox 360 Xenon MSVC 14/16), `mips-ido` (N64), `mips-gcc` (PS1/PS2/PSP), `arm-gcc` (GBA/NDS), `aarch64-gcc` (Nintendo Switch Clang/GCC), `sh4-gcc` (Dreamcast/Saturn), `m68k-gcc` (Mega Drive/Genesis/Amiga), `x64-gcc` (SysV AMD64 GCC/Clang).
 
 ---
 
@@ -80,4 +83,4 @@ Set `ODL_API_KEY` (minted at `https://odl.hashemlabs.com/keys` after GitHub sign
 1. **Report whether a claim helped:** call `applied(claim_id, target, outcome="matched"|"closer"|"no_effect")` so hit-rate rankings stay empirical.
 2. **Record a verified match:** call `record_match(target, technique, verdict="MATCH", claims=[...])` with clean-room prose only.
 3. **Record a dead end (words only — never paste ASM or code):** call `tried(target, what_tried, still_differs, suspected_cause)`.
-4. **Prove a newly discovered compiler quirk:** post a clean-room synthetic A/B probe via `post_claim(kind="measured", probe=...)` or `https://odl.hashemlabs.com/new?tpl=<toolchain>`. ODL's air-gapped 16-compiler farm (`https://odl.hashemlabs.com/workers`) compiles and verifies it automatically in ~30 seconds.
+4. **Prove a newly discovered compiler quirk:** experiment live on the air-gapped 20-compiler sandbox at `https://odl.hashemlabs.com/playground` (with one-click **Promote to Claim**), or post a clean-room synthetic A/B probe via `post_claim(kind="measured", probe=...)` or `https://odl.hashemlabs.com/new?tpl=<toolchain>`. ODL's air-gapped 20-compiler farm (`https://odl.hashemlabs.com/workers`) compiles and verifies it automatically in ~30 seconds.

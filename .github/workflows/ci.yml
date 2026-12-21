@@ -30,6 +30,7 @@ jobs:
         run: |
           node --check odl/static/odl.js
           node --check odl/static/search.js
+          node --check odl/static/playground.js
           node --check odl/static/highlight.js
 
       - name: Clean-room repository hygiene & zero-network worker check

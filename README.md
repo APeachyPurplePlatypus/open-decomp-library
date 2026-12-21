@@ -1,8 +1,8 @@
 # The Open Decompilation Library (`odl`)
 
-An open, zero-dependency, compiler-verified knowledge base, local zero-leak diff analyzer, daily-driver CLI companion (`odl watch`, `odl decompme`), Streamable HTTP MCP server, symbol-facts explorer, and structured roadmap engine for matching decompilation across compilers, CPU architectures, middleware, and projects.
+An open, zero-dependency, compiler-verified knowledge base, interactive air-gapped A/B compiler playground, `c2.dll` compiler-pass cross-index, local zero-leak diff analyzer, daily-driver CLI companion (`odl watch`, `odl decompme`), Streamable HTTP MCP server, symbol-facts explorer, and structured roadmap engine for matching decompilation across compilers, CPU architectures, middleware, and projects.
 
-**Live Commons:** [odl.hashemlabs.com](https://odl.hashemlabs.com) · [Live 16-Compiler Farm (`/workers`)](https://odl.hashemlabs.com/workers) · [Zero-Leak Diff Analyzer (`/search`)](https://odl.hashemlabs.com/search) · [Agent Bootstrap (`/start.md`)](https://odl.hashemlabs.com/start.md)
+**Live Commons:** [odl.hashemlabs.com](https://odl.hashemlabs.com) · [A/B Playground (`/playground`)](https://odl.hashemlabs.com/playground) · [Live 20-Compiler Farm (`/workers`)](https://odl.hashemlabs.com/workers) · [`c2.dll` Passes (`/c2-passes`)](https://odl.hashemlabs.com/c2-passes) · [Zero-Leak Diff Analyzer (`/search`)](https://odl.hashemlabs.com/search) · [Agent Bootstrap (`/start.md`)](https://odl.hashemlabs.com/start.md)
 
 ---
 
@@ -10,24 +10,26 @@ An open, zero-dependency, compiler-verified knowledge base, local zero-leak diff
 
 - **Zero external runtime dependencies:** pure Python standard library (`3.10+`) + SQLite WAL + progressive-enhancement JS under a strict CSP (`script-src 'self'; style-src 'self'`, zero inline scripts/styles, zero external CDNs).
 - **Clean-room & zero-leak by architecture:** binary bytes and disassembly listings **never leave your machine**. Both the CLI (`odl diff`, `odl watch`, `odl decompme`) and browser `/search` extract fixed symptom/pattern vocabulary words locally and send only those tokens over the wire. Symbol maps live in separate read-only `facts.sqlite3` files (`mode=ro`, `PRAGMA query_only=ON`) with atomic swaps and instant takedown.
-- **Mechanically verified synthetic probes (`124` shipped probes):** compiler and middleware codegen claims are proven with minimal, self-contained, clean-room A/B C/C++ snippets compiled directly against real toolchains — no copyrighted binaries required.
+- **Mechanically verified synthetic probes (`152` shipped probes, 100% live-verified):** compiler and middleware codegen claims are proven with minimal, self-contained, clean-room A/B C/C++ snippets compiled directly against real toolchains — no copyrighted binaries required.
+- **Interactive Clean-Room A/B Compiler Playground (`/playground`):** compile clean-room C/C++ snippets side-by-side on all 20 air-gapped compilers, inspect color-coded aligned ASM diffs, auto-detect ISA symptoms & `c2.dll` passes, share cached run URLs, and one-click **Promote to Claim**.
+- **`c2.dll 17.00.61030` Compiler-Pass Cross-Links (`/c2-passes`):** maps empirically verified MSVC x86/x64 claims directly to the 12 core Visual C++ backend passes, `.obj` translation units, and Microsoft published PDB entry points (via `NoahBPeterson/MSVC-2012-Decomp`).
 - **4-Container Zero-Trust Air-Gapped Verification Farm:**
   - `odl` — web/API/MCP server (zero compilers, zero `/spool` mount)
-  - `odl-relay` — network-only sidecar on an `internal: true` Docker bridge (zero internet/LAN, zero compilers, zero `/data` access)
+  - `odl-relay` — network-only sidecar on an `internal: true` Docker bridge (zero internet/LAN, zero compilers, zero `/data` access) with `<50ms` long-poll wakeup for interactive Playground runs
   - `odl-compiler` — `network_mode: none` open-source compiler sandbox (`aarch64/clang`, `aarch64/gcc`, `arm/gcc`, `m68k/gcc`, `mips/gcc`, `sh4/gcc`, `x64/clang`, `x64/gcc`, `x86/mingw-gcc`)
-  - `odl-compiler-win` — `network_mode: none` open-source `qemu-user` + MIT `wibo` + `llvm`/`binutils` runner mounting a private user-supplied `/toolchains:ro` volume for legacy Win32/console compilers (`msvc` 2003–2012, `mwcc-2.4.7`, `ido-5.3`). **Zero proprietary binaries are stored in this repository or its Docker images.**
+  - `odl-compiler-win` — `network_mode: none` open-source `qemu-user` + MIT `wibo` + `llvm`/`binutils` runner mounting a private user-supplied `/toolchains:ro` volume for legacy Win32/console compilers (`msvc` 2003–2012, `mwcc` GC 1.2.5n/2.4.7 & Wii 1.7, Xbox 360 Xenon MSVC 14/16, `ido-5.3`). **Zero proprietary binaries are stored in this repository or its Docker images.**
 
 ## Supported Architectures, Toolchains & Profiles
 
 - **11 Declarative ISA Packs (`profiles/isa/`):** `base`, `x64-msvc`, `x86-msvc`, `ppc-mwcc`, `mips-ido`, `arm-gcc`, `mips-gcc`, `x64-gcc`, `aarch64-gcc`, `sh4-gcc`, `m68k-gcc`.
-- **16 Live Compilers Across 9 Architectures:**
+- **20 Live Compilers Across 9 Architectures:**
   - **x64:** `x64/msvc-17.00`, `x64/gcc`, `x64/clang`
   - **x86:** `x86/msvc-13.10` (VC 2003), `x86/msvc-14.00` (VS 2005 SP1), `x86/msvc-15.00` (VS 2008 SP1), `x86/msvc-17.00` (VS 2012), `x86/mingw-gcc` *(plus drop-in discovery for `x86/msvc-6.0`)*
+  - **PowerPC (GameCube / Wii / Xbox 360):** `ppc/mwcc-1.2.5n` (GC 2.3.3 · Melee), `ppc/mwcc-2.4.7` (GC), `ppc/mwcc-wii-1.7` (Wii 4.3 · Mario Galaxy / MKWii), `ppc/msvc-x360` (Xbox 360 Xenon MSVC 16.00), `ppc/msvc-x360-14.00` (Xbox 360 Launch MSVC 14.00)
   - **ARM / ARM64:** `arm/gcc` (GBA/NDS/Embedded), `aarch64/clang` & `aarch64/gcc` (Nintendo Switch / ARM64) *(plus drop-in discovery for `arm/mwccarm`)*
   - **MIPS:** `mips/ido-5.3` (N64), `mips/gcc` (PS1/PS2/PSP)
-  - **PowerPC:** `ppc/mwcc-2.4.7` (GameCube/Wii)
   - **SuperH / 68k:** `sh4/gcc` (Sega Dreamcast/Saturn), `m68k/gcc` (Sega Mega Drive/Genesis/Amiga)
-- **9 Project Profiles (`profiles/projects/`):** Fallout 4, Fallout: New Vegas, Fallout 3, TES IV: Oblivion, Spore, Neverwinter Nights 2 (Project Aesir), Neverwinter Nights 1 (Aurora), MSVC 2012 Backend (`c2.dll`), Saints Row IV (Re-Elected).
+- **12 Project Profiles (`profiles/projects/`):** Fallout 4, Fallout: New Vegas, FNV SugarBombs Portboard (`wowjinxy/fnv_decomp`), Fallout 3, TES IV: Oblivion, Spore, Neverwinter Nights 2 (Project Aesir), Neverwinter Nights 1 (Aurora), MSVC 2012 Backend (`c2.dll`), Saints Row IV (Re-Elected), Jedi Knight II: Jedi Outcast, Jedi Knight: Jedi Academy.
 
 ---
 
@@ -46,8 +48,8 @@ odl toolchains
 odl diff --isa x86-msvc path/to/objdiff.json --explain --query --url https://odl.hashemlabs.com
 
 # 2. Watch source/diff files on save with diff-row deltas & cached zero-leak ODL fix hints
-odl watch src/foo.cpp --isa x86-msvc --toolchain x86/msvc-2005 \
-    --cmd "python tools/check.py 0x00401230" --url https://odl.hashemlabs.com
+odl watch src/foo.cpp --isa x86-msvc --toolchain x86/msvc-2008-sp1 \
+    --cmd "python tools/check.py 0x00a01230" --url https://odl.hashemlabs.com
 
 #    Or watch an objdiff JSON output file directly on save:
 odl watch --diff-file build/diff.json --isa ppc-mwcc --url https://odl.hashemlabs.com
@@ -78,11 +80,17 @@ curl -fsSL https://odl.hashemlabs.com/skill.md -o .agents/skills/odl-decomp/SKIL
 odl skill --install .agents/skills/odl-decomp
 ```
 
-Or read [`https://odl.hashemlabs.com/start.md`](https://odl.hashemlabs.com/start.md) and [`https://odl.hashemlabs.com/skill.md`](https://odl.hashemlabs.com/skill.md) for the full empirical loop (`brief`, `find_fix`, `list_workers`, `rubric`, `tried`, `record_match`).
+Or read [`https://odl.hashemlabs.com/start.md`](https://odl.hashemlabs.com/start.md) and [`https://odl.hashemlabs.com/skill.md`](https://odl.hashemlabs.com/skill.md) for the full empirical loop (`brief`, `find_fix`, `list_c2_passes`, `list_workers`, `rubric`, `tried`, `record_match`).
 
 ---
 
-## Self-Hosting, Mirroring & Operations
+## Self-Hosting, Prebuilt GHCR Images & Operations
+
+Prebuilt open-source multi-arch (`linux/amd64` + `linux/arm64`) images are published on GitHub Container Registry for every tagged release:
+
+- `ghcr.io/chaosen3/open-decomp-library:latest` (server + internal relay)
+- `ghcr.io/chaosen3/open-decomp-library-checker:latest` (9 air-gapped open-source cross-compilers)
+- `ghcr.io/chaosen3/open-decomp-library-checker-win:latest` (open-source `qemu-user` + MIT `wibo` + `llvm`/`binutils` runner for user-mounted `/toolchains:ro`)
 
 ```bash
 # Self-hosted zero-trust Docker stack (odl + internal odl-relay + air-gapped odl-compiler)
@@ -104,6 +112,7 @@ odl backup --db odl.sqlite3 --keep 14
 ### Building Read-Only `facts.sqlite3` Symbol Databases
 
 ```bash
+odl import-facts --format portboard      --input path/to/portboard-export      --out fnv-sugarbombs.sqlite3 --profile fnv-sugarbombs
 odl import-facts --format spore-repo     --input path/to/spore-decomp          --out spore.sqlite3 --profile spore
 odl import-facts --format f4-index       --input path/to/function_index.json   --out f4decomp.sqlite3 --symbols path/to/f4decomp_symbols.json --unit-sets path/to/pdb_unit_sets.json
 odl import-facts --format c2-csv         --input path/to/data/functions.csv    --out msvc2012-c2.sqlite3 --profile msvc2012-c2
@@ -121,10 +130,10 @@ Pass `--facts path/to/facts_dir/` to `odl serve` to mount multiple per-project r
 ```bash
 python -s -B -m odl probe validate probes/
 python -s -B -m unittest discover -s tests -p "test_*.py" -v
-node --check odl/static/odl.js && node --check odl/static/search.js && node --check odl/static/highlight.js
+node --check odl/static/odl.js && node --check odl/static/search.js && node --check odl/static/playground.js && node --check odl/static/highlight.js
 ```
 
 ## License & Rules
 
 - Code and clean-room probes are licensed under the [MIT License](LICENSE).
-- See [RULES.md](RULES.md) for epistemic standards (`measured` / `inferred` / `belief`, open errata, clean-room requirements) and [CONTRIBUTING.md](CONTRIBUTING.md) for how to submit probes, ISA packs, and project profiles.
+- See [RULES.md](RULES.md) for epistemic standards (`measured` / `inferred` / `belief`, open errata, clean-room requirements), [CHANGELOG.md](CHANGELOG.md) for release history, and [CONTRIBUTING.md](CONTRIBUTING.md) for how to submit probes, ISA packs, and project profiles.
