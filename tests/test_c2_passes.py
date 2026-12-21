@@ -101,9 +101,10 @@ class C2PassesTests(unittest.TestCase):
         })
         self.assertEqual(div_hits[0]["id"], "lowering-intrinsics")
 
-        # Non-MSVC claims (including MinGW sharing mw/havok) never match c2.dll
+        # Non-MSVC claims (including MinGW sharing mw/havok and Xbox 360 PPC MSVC) never match x86 c2.dll
         for non_msvc in (
             {"isa_pack": "ppc-mwcc", "sections": ["ppc/mwcc-2.4.7"], "symptoms": ["register-swap"], "title": "PPC MWCC regalloc"},
+            {"isa_pack": "ppc-mwcc", "sections": ["ppc/msvc-x360"], "symptoms": ["flags"], "title": "Xbox 360 Xenon MSVC /fp:fast"},
             {"isa_pack": "sh4-gcc", "sections": ["sh4/gcc"], "symptoms": ["loop-rotation"], "title": "SH-4 loop"},
             {"isa_pack": "x86-msvc", "sections": ["x86/mingw-gcc", "mw/havok"], "symptoms": ["ebp-frame"], "title": "MinGW ebp frame"},
         ):
@@ -220,7 +221,7 @@ class C2PassesTests(unittest.TestCase):
         jitems = json.loads(jraw)["items"]
         self.assertTrue(any(it["href"] == "/c2-passes" for it in jitems))
         self.assertTrue(any(it["href"] == "/c2-passes#regalloc-ncolor" for it in jitems))
-        self.assertTrue(any("16 air-gapped compilers" in it.get("sub", "") for it in jitems))
+        self.assertTrue(any("20 air-gapped compilers" in it.get("sub", "") for it in jitems))
 
         st, sh_html = self._get("/shelf/msvc2012-c2")
         self.assertEqual(st, 200)

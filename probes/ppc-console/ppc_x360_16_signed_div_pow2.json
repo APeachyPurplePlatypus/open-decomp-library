@@ -1,0 +1,27 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "ppc-x360-16-signed-div-pow2",
+  "title": "Xbox 360 Xenon MSVC 16.00 signed x / 4 emits srawi + addze whereas unsigned x / 4 emits srwi",
+  "sections": ["ppc/msvc-x360"],
+  "isa": "ppc-mwcc",
+  "symptoms": ["rlwinm-mask", "extent"],
+  "patterns": [],
+  "fix": "Check signed vs unsigned integer types on power-of-two division when Xbox 360 Xenon MSVC emits srawi + addze instead of srwi.",
+  "notes": "Clean-room Xbox 360 Xenon MSVC 16.00.11886.00 signed vs unsigned power-of-two division contrast.",
+  "probe": {
+    "toolchain": "ppc/msvc-x360",
+    "flags": "/O2",
+    "symbol": "div4_x360",
+    "source_a": "int div4_x360(int x) {\n    return x / 4;\n}\n",
+    "source_b": "unsigned int div4_x360(unsigned int x) {\n    return x / 4;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["^srawi\\s+", "^addze\\s+"],
+      "b_contains": ["^srwi\\s+"],
+      "b_absent": ["^srawi\\s+"],
+      "summary": "Signed x / 4 emits srawi + addze; unsigned x / 4 emits a single srwi."
+    }
+  }
+}

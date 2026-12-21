@@ -944,8 +944,8 @@ class LibraryApp:
         finally:
             conn.close()
         items = [
-            {"kind": "page", "title": "Interactive Clean-Room A/B Compiler Playground", "sub": "/playground · compile live on 16 air-gapped compilers", "href": "/playground"},
-            {"kind": "page", "title": "Live Compiler Verification Farm (Workers)", "sub": "/workers · 16 air-gapped compilers", "href": "/workers"},
+            {"kind": "page", "title": "Interactive Clean-Room A/B Compiler Playground", "sub": "/playground · compile live on 20 air-gapped compilers", "href": "/playground"},
+            {"kind": "page", "title": "Live Compiler Verification Farm (Workers)", "sub": "/workers · 20 air-gapped compilers", "href": "/workers"},
             {"kind": "page", "title": "c2.dll Compiler-Pass Cross-Links (Why Did MSVC Do That?)", "sub": "/c2-passes · 12 MSVC backend passes", "href": "/c2-passes"},
             {"kind": "page", "title": "Zero-Leak Search & Diff Analyzer", "sub": "/search · client-side multi-ISA diff", "href": "/search"},
         ]
@@ -1782,7 +1782,11 @@ class LibraryApp:
                 ("x86/msvc-2005", "MSVC 2005"),
                 ("x86/msvc-2003", "VC 2003"),
                 ("x86/mingw-gcc", "MinGW x86"),
-                ("ppc/mwcc-2.4.7", "MWCC PPC"),
+                ("ppc/mwcc-1.2.5n", "MWCC GC 1.2.5n"),
+                ("ppc/mwcc-2.4.7", "MWCC GC 2.4.7"),
+                ("ppc/mwcc-wii-1.7", "MWCC Wii 1.7"),
+                ("ppc/msvc-x360", "X360 MSVC 16"),
+                ("ppc/msvc-x360-14.00", "X360 MSVC 14"),
                 ("mips/ido-5.3", "SGI IDO 5.3"),
                 ("arm/gcc", "ARM GBA/DS"),
                 ("aarch64/clang", "ARM64 Switch"),
@@ -1798,7 +1802,7 @@ class LibraryApp:
 
         body = (
             '<div class="head"><div><h1>New Library Claim</h1>'
-            '<div class="sub">Share a compiler quirk, middleware pattern, or clean-room A/B probe — measured probes auto-verify on our air-gapped 16-compiler farm (~30s). Never paste game bytes or disassembly.</div></div>'
+            '<div class="sub">Share a compiler quirk, middleware pattern, or clean-room A/B probe — measured probes auto-verify on our air-gapped 20-compiler farm (~30s). Never paste game bytes or disassembly.</div></div>'
             '<div><a class="btn sm" href="/workers">Live compilers &rarr;</a></div></div>'
             '<div class="card"><div class="body">'
             f'<form class="f" id="odl-new-claim-form" method="post" action="/new"{auto_tpl_attr}><input type="hidden" name="csrf" value="{ui.esc(user["csrf"])}">'
@@ -2118,7 +2122,7 @@ class LibraryApp:
             '<span><strong>Air-gapped sandbox execution:</strong> snippets compile strictly inside <code class="mono">network_mode: none</code> containers (allowlisted headers &amp; flags only, 4 KB cap, zero secrets or host access). Never paste game code or retail disassembly.</span>'
             f'<span class="pill ok">{ui.esc(pill_txt)}</span>'
             '</div>'
-            '<div class="card"><header><h2>Quick-Start Compiler Presets</h2><span class="small muted">16 verified clean-room A/B templates</span></header><div class="body">'
+            '<div class="card"><header><h2>Quick-Start Compiler Presets</h2><span class="small muted">20 verified clean-room A/B templates</span></header><div class="body">'
             '<div id="pg-presets" class="pg-presets"><span class="small muted">Loading presets...</span></div>'
             '<div class="pg-toolbar">'
             '<label class="fld pg-tc-fld">Toolchain<select id="pg-toolchain"></select></label>'

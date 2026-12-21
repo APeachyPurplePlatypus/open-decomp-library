@@ -517,14 +517,66 @@
         a_has: "\\bmulss\\b",
         b_has: "\\bfmul"
       },
+      "ppc/mwcc-1.2.5n": {
+        label: "CodeWarrior GC 1.2.5n (Melee / Pikmin)",
+        isa: "ppc-mwcc",
+        sections: ["ppc/mwcc-1.2.5n"],
+        symbol: "probe_fn",
+        flags: "-O4,p -fp hard",
+        flags_b: "-O4,p -fp hard",
+        summary: "Signed x / 4 emits srawi + addze whereas unsigned x / 4 emits rlwinm on GC MWCC 1.2.5n.",
+        source_a: "int probe_fn(int x) {\n    return x / 4;\n}\n",
+        source_b: "unsigned int probe_fn(unsigned int x) {\n    return x / 4;\n}\n",
+        a_has: "\\bsrawi\\b",
+        b_has: "\\brlwinm\\b"
+      },
       "ppc/mwcc-2.4.7": {
-        label: "CodeWarrior PPC 2.4.7 (GameCube / Wii)",
+        label: "CodeWarrior PPC 2.4.7 (GameCube)",
         isa: "ppc-mwcc",
         sections: ["ppc/mwcc-2.4.7"],
         symbol: "probe_fn",
         flags: "-O4,p -fp hard -fp_contract on",
         flags_b: "-O4,p -fp hard -fp_contract off",
         summary: "-fp_contract on fuses fmadds while -fp_contract off emits fmuls + fadds.",
+        source_a: "float probe_fn(float a, float b, float c) {\n    return a * b + c;\n}\n",
+        source_b: "",
+        a_has: "\\bfmadds\\b",
+        b_has: "\\bfmuls\\b"
+      },
+      "ppc/mwcc-wii-1.7": {
+        label: "CodeWarrior Wii 1.7 (Mario Galaxy / MKWii)",
+        isa: "ppc-mwcc",
+        sections: ["ppc/mwcc-wii-1.7"],
+        symbol: "probe_fn",
+        flags: "-O4,p -fp hard -fp_contract on",
+        flags_b: "-O4,p -fp hard -fp_contract off",
+        summary: "-fp_contract on fuses fmadds while -fp_contract off emits fmuls + fadds on Wii MWCC 1.7.",
+        source_a: "float probe_fn(float a, float b, float c) {\n    return a * b + c;\n}\n",
+        source_b: "",
+        a_has: "\\bfmadds\\b",
+        b_has: "\\bfmuls\\b"
+      },
+      "ppc/msvc-x360": {
+        label: "Xbox 360 Xenon MSVC 16.00 (F3 / FNV / Halo)",
+        isa: "ppc-mwcc",
+        sections: ["ppc/msvc-x360"],
+        symbol: "probe_fn",
+        flags: "/O2 /fp:fast",
+        flags_b: "/O2 /fp:precise",
+        summary: "/fp:fast fuses fmadds while /fp:precise emits fmuls + fadds on Xbox 360 MSVC 16.00.",
+        source_a: "float probe_fn(float a, float b, float c) {\n    return a * b + c;\n}\n",
+        source_b: "",
+        a_has: "\\bfmadds\\b",
+        b_has: "\\bfmuls\\b"
+      },
+      "ppc/msvc-x360-14.00": {
+        label: "Xbox 360 Xenon MSVC 14.00 (Oblivion X360)",
+        isa: "ppc-mwcc",
+        sections: ["ppc/msvc-x360-14.00"],
+        symbol: "probe_fn",
+        flags: "/O2 /fp:fast",
+        flags_b: "/O2 /fp:precise",
+        summary: "/fp:fast fuses fmadds while /fp:precise emits fmuls + fadds on Launch Xbox 360 MSVC 14.00.",
         source_a: "float probe_fn(float a, float b, float c) {\n    return a * b + c;\n}\n",
         source_b: "",
         a_has: "\\bfmadds\\b",
@@ -665,7 +717,11 @@
     var tplAliases = {
       "x86/msvc-13.10": "x86/msvc-2003",
       "x86/msvc-14.00": "x86/msvc-2005",
-      "x86/msvc-15.00": "x86/msvc-2008-sp1"
+      "x86/msvc-15.00": "x86/msvc-2008-sp1",
+      "ppc/mwcc-4.3": "ppc/mwcc-wii-1.7",
+      "ppc/mwcc-2.3.3": "ppc/mwcc-1.2.5n",
+      "x360/msvc-16.00": "ppc/msvc-x360",
+      "x360/msvc-14.00": "ppc/msvc-x360-14.00"
     };
 
     function setField(name, val) {

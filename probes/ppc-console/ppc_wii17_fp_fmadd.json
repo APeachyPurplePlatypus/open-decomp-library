@@ -1,0 +1,27 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "ppc-wii-17-fp-fmadd-vs-separate",
+  "title": "CodeWarrior Wii 1.7 (4.3) -fp_contract on fuses float multiply-add into fmadds while -fp_contract off emits fmuls + fadds",
+  "sections": ["ppc/mwcc-wii-1.7"],
+  "isa": "ppc-mwcc",
+  "symptoms": ["flags", "extent"],
+  "patterns": [],
+  "fix": "Toggle -fp_contract on vs -fp_contract off on Freescale Wii MWCC 1.7 when fmadds disagrees with separate fmuls + fadds.",
+  "notes": "Clean-room Wii MWCC 1.7 (Ver 4.3 build 213) FMA contraction contrast.",
+  "probe": {
+    "toolchain": "ppc/mwcc-wii-1.7",
+    "flags": "-O4,p -fp hard -fp_contract on",
+    "flags_b": "-O4,p -fp hard -fp_contract off",
+    "symbol": "fma_wii",
+    "source_a": "float fma_wii(float a, float b, float c) {\n    return a * b + c;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["^fmadds\\s+"],
+      "b_contains": ["^fmuls\\s+", "^fadds\\s+"],
+      "b_absent": ["^fmadds\\s+"],
+      "summary": "-fp_contract on emits a single fmadds; -fp_contract off emits separate fmuls followed by fadds."
+    }
+  }
+}

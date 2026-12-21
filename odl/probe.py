@@ -42,7 +42,8 @@ _FORBIDDEN_PRAGMA = re.compile(
 _FORBIDDEN_FLAG_CHARS = re.compile(r"[`$;&|><\r\n\\]|\.\.|/(?:etc|proc|dev|sys|root|home)\b", re.I)
 _MSVC_SAFE_FLAG = re.compile(
     r"^/(?:O[12abdgistxy0-9-]+|G[RrFSLYX34567B]-?|EH[ascr]+|M[DT]d?|fp:(?:precise|fast|strict|except-?)"
-    r"|arch:(?:IA32|SSE|SSE2|AVX|AVX2)|Zc:[a-zA-Z0-9_-]+|J|W[0-4]|Za|Ze|TP|TC|favor:(?:blend|AMD64|INTEL64))$"
+    r"|arch:(?:IA32|SSE|SSE2|AVX|AVX2)|Zc:[a-zA-Z0-9_-]+|J|W[0-4]|Za|Ze|TP|TC|favor:(?:blend|AMD64|INTEL64)"
+    r"|Q(?:VMX128|fast_transcendentals|presched|nopresched))$"
 )
 _GNU_SAFE_FLAG = re.compile(
     r"^-(?:O[0123szg]|g0|std=[a-z0-9+]+|G[0-9]{0,3}"
@@ -57,10 +58,10 @@ _GNU_SAFE_FLAG = re.compile(
     r"|schedule-insns2?|gcse|peephole2?))$"
 )
 _MWCC_SAFE_FLAG = re.compile(
-    r"^-(?:O[0-4](?:,[ps])?|proc|fp|fp_contract|inline|use_lmw_stmw|sdata2?|sym|str|RTTI|Cpp_exceptions|enum|schedule|peephole|opt)$"
+    r"^-(?:O[0-4](?:,[ps])?|proc|fp|fp_contract|inline|ipa|use_lmw_stmw|sdata2?|sym|str|RTTI|Cpp_exceptions|enum|schedule|peephole|opt)$"
 )
 _MWCC_SAFE_VAL = re.compile(
-    r"^(?:gekko|broadway|hard|soft|fmadd|on|off|auto|none|all|min|int|reuse|readonly|pool|[0-9]{1,3})$"
+    r"^(?:gekko|broadway|750|generic|hard|soft|fmadd|on|off|auto|none|all|min|int|file|function|program|reuse|readonly|pool|[0-9]{1,3})$"
 )
 _IDO_SAFE_FLAG = re.compile(
     r"^-(?:O[0-3]?|g0|mips[1-3]|G|non_shared|KPIC|signed|unsigned|Xcpluscomm|fullwarn)$"
@@ -181,7 +182,7 @@ _MSVC_PROC = re.compile(r"^([^\s;]+)\s+PROC\b")
 _MSVC_ENDP = re.compile(r"^([^\s;]+)\s+ENDP\b")
 _MSVC_LABEL = re.compile(r"^\$[A-Za-z0-9_@?]+:")
 _MSVC_DIRECTIVE = re.compile(
-    r"^(?:PUBLIC|EXTRN|INCLUDELIB|TITLE|include|\.model|\.[3456]86|(?:\.xmm)|_TEXT|CONST|_DATA|_BSS|"
+    r"^(?:PUBLIC|EXTRN|INCLUDELIB|TITLE|include|\.model|\.[3456]86|(?:\.xmm)|\.ppc|\.code|\.pdata|\.xdata|\.xbld[^\s]*|\.align|\.globl|_TEXT|CONST|_DATA|_BSS|"
     r"pdata|xdata|voltbl|END|ALIGN|NPAD|ORG|SEGMENT|ENDS|FLAT|ASSUME|OPTION|;)\b",
     re.I,
 )
@@ -636,7 +637,7 @@ def _compile_side(
 
     if tc.driver == "mwcc":
         # CodeWarrior PPC / ARM: compile to ELF object + disassemble with configured objdump (or `-dis`)
-        proc_flags = ["-proc", "gekko"] if tc.arch == "ppc" else []
+        proc_flags = ["-proc", "gekko"] if (tc.arch == "ppc" and "-proc" not in flag_tokens) else []
         cmd = [*wrap, tc.compiler, "-c", *proc_flags, *flag_tokens, "-o", obj_path.name, src_path.name]
         p = subprocess.run(cmd, **run_kw)
         if p.returncode != 0 or not obj_path.is_file():

@@ -223,12 +223,32 @@ def discover_toolchains(config_path: str | pathlib.Path | None = None,
             cand = anchor / folder
             if cand.is_dir() and cand not in roots:
                 roots.append(cand)
-        # Conventional MWCC PPC & SGI IDO portable paths
+        # Conventional MWCC PPC, Xbox 360 Xenon MSVC & SGI IDO portable paths
         for tid, drv, arch, pack, rels, aliases in (
+            (
+                "ppc/mwcc-1.2.5n", "mwcc", "ppc", "ppc-mwcc",
+                ("toolchains/mwcc-1.2.5n/mwcceppc.exe", "toolchains/mwcc-pack/GC/1.2.5n/mwcceppc.exe"),
+                ("ppc/mwcc-2.3.3", "ppc/mwcc-gc-1.2.5n"),
+            ),
             (
                 "ppc/mwcc-2.4.7", "mwcc", "ppc", "ppc-mwcc",
                 ("toolchains/mwcc-2.4.7/mwcceppc.exe", "toolchains/mwcc/mwcceppc.exe", "mwcc/mwcceppc.exe"),
                 ("ppc/mwcc",),
+            ),
+            (
+                "ppc/mwcc-wii-1.7", "mwcc", "ppc", "ppc-mwcc",
+                ("toolchains/mwcc-wii-1.7/mwcceppc.exe", "toolchains/mwcc-pack/Wii/1.7/mwcceppc.exe"),
+                ("ppc/mwcc-4.3", "ppc/mwcc-wii"),
+            ),
+            (
+                "ppc/msvc-x360", "msvc", "ppc", "ppc-mwcc",
+                ("toolchains/x360-16.00/cl.exe", "toolchains/mwcc-pack/X360/16.00.11886.00/cl.exe"),
+                ("ppc/msvc-16.00", "x360/msvc-16.00", "ppc/xenon-msvc"),
+            ),
+            (
+                "ppc/msvc-x360-14.00", "msvc", "ppc", "ppc-mwcc",
+                ("toolchains/x360-14.00/cl.exe", "toolchains/mwcc-pack/X360/14.00.2110/cl.exe"),
+                ("ppc/msvc-14.00", "x360/msvc-14.00"),
             ),
             (
                 "mips/ido-5.3", "ido", "mips", "mips-ido",
@@ -246,9 +266,20 @@ def discover_toolchains(config_path: str | pathlib.Path | None = None,
             for rel in rels:
                 exe = anchor / rel
                 if exe.is_file():
+                    dis_path = ""
+                    if arch == "ppc" and drv == "mwcc":
+                        for drel in (
+                            "toolchains/ppc-binutils/powerpc-eabi-objdump.exe",
+                            "toolchains/ppc-binutils/powerpc-eabi-objdump",
+                        ):
+                            dp = anchor / drel
+                            if dp.is_file():
+                                dis_path = str(dp)
+                                break
                     out[tid] = Toolchain(
                         id=tid, driver=drv, arch=arch, isa_pack=pack,
                         compiler=str(exe), version=tid.split("-")[-1], aliases=aliases,
+                        disassembler=dis_path,
                     )
                     break
 

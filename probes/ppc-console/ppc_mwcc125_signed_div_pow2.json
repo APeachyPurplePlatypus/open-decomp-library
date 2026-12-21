@@ -1,0 +1,27 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "ppc-mwcc-125n-signed-div-pow2",
+  "title": "CodeWarrior GC 1.2.5n signed x / 4 emits srawi + addze whereas unsigned x / 4 emits rlwinm",
+  "sections": ["ppc/mwcc-1.2.5n"],
+  "isa": "ppc-mwcc",
+  "symptoms": ["rlwinm-mask", "extent"],
+  "patterns": [],
+  "fix": "Match signedness on power-of-two division when GC 1.2.5n (Melee / Dolphin SDK) emits srawi + addze vs srwi/rlwinm.",
+  "notes": "Clean-room GameCube MWCC 1.2.5n (Ver 2.3.3 build 163) signed vs unsigned power-of-two division contrast.",
+  "probe": {
+    "toolchain": "ppc/mwcc-1.2.5n",
+    "flags": "-O4,p -fp hard",
+    "symbol": "div4_fn",
+    "source_a": "int div4_fn(int x) {\n    return x / 4;\n}\n",
+    "source_b": "unsigned int div4_fn(unsigned int x) {\n    return x / 4;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["^srawi\\s+", "^addze\\s+"],
+      "b_contains": ["^(?:srwi|rlwinm)\\s+"],
+      "b_absent": ["^srawi\\s+"],
+      "summary": "Signed division by 4 emits srawi + addze; unsigned division by 4 emits a single rlwinm shift-mask."
+    }
+  }
+}

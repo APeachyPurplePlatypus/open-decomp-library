@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "ppc-mwcc-125n-inline-auto-vs-off",
+  "title": "CodeWarrior GC 1.2.5n -inline auto folds small static helpers while -inline off keeps bl calls",
+  "sections": ["ppc/mwcc-1.2.5n"],
+  "isa": "ppc-mwcc",
+  "symptoms": ["inlining", "flags"],
+  "patterns": [],
+  "fix": "Compare -inline auto vs -inline off (or -inline deferred) on GC 1.2.5n when small file-local helpers unexpectedly stay out-of-line.",
+  "notes": "Clean-room GameCube MWCC 1.2.5n (Ver 2.3.3 build 163) inlining toggle contrast.",
+  "probe": {
+    "toolchain": "ppc/mwcc-1.2.5n",
+    "flags": "-O4,p -inline auto",
+    "flags_b": "-O4,p -inline off",
+    "symbol": "caller_fn",
+    "source_a": "static int bump(int x) { return x * 3 + 1; }\nint caller_fn(int a) {\n    return bump(a) + 5;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_absent": ["^bl\\s+"],
+      "b_contains": ["^bl\\s+"],
+      "summary": "-inline auto folds bump() into caller_fn with zero bl calls; -inline off emits an out-of-line bl call."
+    }
+  }
+}

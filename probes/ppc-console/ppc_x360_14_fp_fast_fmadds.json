@@ -1,0 +1,27 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "ppc-x360-14-fp-fast-fmadds",
+  "title": "Xbox 360 Launch Xenon MSVC 14.00 /fp:fast fuses a * b + c into fmadds whereas /fp:precise keeps fmuls + fadds",
+  "sections": ["ppc/msvc-x360-14.00"],
+  "isa": "ppc-mwcc",
+  "symptoms": ["flags", "extent"],
+  "patterns": [],
+  "fix": "Toggle /fp:fast vs /fp:precise on Xbox 360 Launch Xenon MSVC 14.00 (Oblivion X360 era) when fmadds disagrees with fmuls + fadds.",
+  "notes": "Clean-room Xbox 360 Launch Xenon MSVC 14.00.2110 FMA contraction contrast.",
+  "probe": {
+    "toolchain": "ppc/msvc-x360-14.00",
+    "flags": "/O2 /fp:fast",
+    "flags_b": "/O2 /fp:precise",
+    "symbol": "fma_x360_14",
+    "source_a": "float fma_x360_14(float a, float b, float c) {\n    return a * b + c;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["^fmadds\\s+"],
+      "b_contains": ["^fmuls\\s+", "^fadds\\s+"],
+      "b_absent": ["^fmadds\\s+"],
+      "summary": "/fp:fast fuses a*b+c into fmadds; /fp:precise emits separate fmuls and fadds on Launch X360 MSVC 14.00."
+    }
+  }
+}

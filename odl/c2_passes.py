@@ -235,20 +235,22 @@ _COMPILED_KW: dict[str, tuple[re.Pattern[str], ...]] = {
 
 
 def is_msvc_claim(claim: dict[str, Any]) -> bool:
-    """Return True if a claim applies to an MSVC toolchain (x64-msvc / x86-msvc, excluding GCC/Clang/MinGW)."""
+    """Return True if a claim applies to an x86/x64 MSVC toolchain (excluding PPC/X360/GCC/Clang/MinGW)."""
     secs = [str(s).lower() for s in (claim.get("sections") or ())]
-    if any("msvc" in s or s == "mw/c2-backend" for s in secs):
+    isa = str(claim.get("isa_pack") or "").lower()
+    if any(s.startswith(("x64/msvc", "x86/msvc")) or s == "mw/c2-backend" for s in secs):
         return True
+    if any(s.startswith(("ppc/", "x360/")) for s in secs) or isa == "ppc-mwcc":
+        return False
     pr = claim.get("probe")
     if isinstance(pr, dict):
         tc = str(pr.get("toolchain") or "").lower()
-        if "msvc" in tc:
+        if tc.startswith(("x64/msvc", "x86/msvc")):
             return True
         if tc:
             return False
     if any(any(tok in s for tok in ("mingw", "gcc", "clang", "mwcc", "ido")) for s in secs):
         return False
-    isa = str(claim.get("isa_pack") or "").lower()
     return isa in ("x64-msvc", "x86-msvc")
 
 
