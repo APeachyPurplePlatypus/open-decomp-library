@@ -671,7 +671,7 @@ def _compile_side(
             pp = subprocess.run([arm_gcc, "-E", "-nostdinc", "-P", src_path.name, "-o", pre_path.name], **run_kw)
             if pp.returncode == 0 and pre_path.is_file():
                 in_file = pre_path.name
-        cmd = [*wrap, tc.compiler, "-quiet", *flag_tokens, in_file, "-o", asm_path.name]
+        cmd = [*wrap, tc.compiler, *flag_tokens, in_file, "-o", asm_path.name]
         p = subprocess.run(cmd, **run_kw)
         if p.returncode != 0 or not asm_path.is_file():
             msg = _sanitize_error((p.stdout or "") + "\n" + (p.stderr or ""), work)

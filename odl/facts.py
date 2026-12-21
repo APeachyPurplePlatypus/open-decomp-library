@@ -611,11 +611,72 @@ def _strip_balanced_templates(s: str) -> str:
     return "".join(out)
 
 
+_MSVC_SPECIAL_OPS = {
+    "?2": "operator new",
+    "?3": "operator delete",
+    "?4": "operator=",
+    "?8": "operator==",
+    "?9": "operator!=",
+    "?A": "operator[]",
+    "?R": "operator()",
+    "?_U": "operator new[]",
+    "?_V": "operator delete[]",
+}
+
+
+def _decode_msvc_mangled(s: str) -> str:
+    """Decode common MSVC decorated function names (`?Method@Class@Ns@@...`) into `Ns::Class::Method`."""
+    if not s.startswith("?"):
+        return s
+    # Ignore pure vftable / RTTI metadata entries (??_7, ??_R, ??_C, ??_G, ??_E)
+    if re.match(r"^\?\?_[0-9A-Za-z]", s):
+        return ""
+    body = s[1:].split("@@", 1)[0]
+    if not body:
+        return ""
+    if body.startswith(("?0", "?1")):
+        kind = body[:2]
+        rest_parts = [p for p in body[2:].split("@") if p]
+        if not rest_parts:
+            return ""
+        scope = [p[2:] if p.startswith("?$") else p for p in reversed(rest_parts) if p and (not p.startswith("?") or p.startswith("?$"))]
+        if not scope:
+            return ""
+        leaf = scope[-1] if kind == "?0" else ("~" + scope[-1])
+        return "::".join([*scope, leaf])
+    parts = [p for p in body.split("@") if p]
+    if not parts:
+        return ""
+    head = parts[0]
+    clean_scope: list[str] = []
+    for p in reversed(parts[1:]):
+        if p.startswith("?$"):
+            clean_scope.append(p[2:])
+        elif p and not p.startswith("?"):
+            clean_scope.append(p)
+    scope = clean_scope
+    if head in _MSVC_SPECIAL_OPS:
+        leaf = _MSVC_SPECIAL_OPS[head]
+    elif head.startswith("?$"):
+        leaf = head[2:]
+    elif head.startswith("?"):
+        return ""
+    else:
+        leaf = head
+    if not leaf:
+        return ""
+    return "::".join([*scope, leaf]) if scope else leaf
+
+
 def normalize_twin_key(name: str) -> tuple[str, str]:
-    """Normalize a demangled C++/MSVC/GCC symbol into (canonical_lower, clean_display)."""
+    """Normalize a demangled or MSVC-mangled C++/GCC symbol into (canonical_lower, clean_display)."""
     s = (name or "").strip()
     if not s:
         return "", ""
+    if s.startswith("?"):
+        s = _decode_msvc_mangled(s)
+        if not s:
+            return "", ""
     # Strip parameter list starting at the first '(' not belonging to operator()
     op_paren = s.find("operator()")
     if op_paren >= 0:
@@ -634,6 +695,8 @@ def normalize_twin_key(name: str) -> tuple[str, str]:
     s = re.sub(r"^::", "", s)
     s = re.sub(r"^(?:RE|Spore|App)::", "", s)
     s = re.sub(r"\s+", "", s)
+    if len(s) < 3:
+        return "", ""
     return s.lower(), s
 
 

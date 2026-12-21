@@ -91,6 +91,17 @@ class CrossProjectTwinMatcherTests(unittest.TestCase):
         kt, _ = facts.normalize_twin_key("void __thiscall hkArray<class hkpEntity *>::pushBack(class hkpEntity * const &)")
         self.assertEqual(kt, "hkarray::pushback")
 
+        # MSVC mangled symbols decode cleanly and align with demangled sibling-game symbols
+        km1, dm1 = facts.normalize_twin_key("?DetachAllChildren@NiNode@@QAEXXZ")
+        self.assertEqual(km1, "ninode::detachallchildren")
+        self.assertEqual(dm1, "NiNode::DetachAllChildren")
+        km2, _ = facts.normalize_twin_key("??1NiNode@@UAE@XZ")
+        self.assertEqual(km2, "ninode::~ninode")
+        km3, _ = facts.normalize_twin_key("?removeReference@hkReferencedObject@@QBEXXZ")
+        self.assertEqual(km3, "hkreferencedobject::removereference")
+        # vftable/RTTI metadata is skipped cleanly
+        self.assertEqual(facts.normalize_twin_key("??_7NiNode@@6B@"), ("", ""))
+
         res = facts.find_twins(self.facts_dir, "NiNode", min_projects=2)
         self.assertEqual(res["twin_count"], 1)
         row = res["twins"][0]
