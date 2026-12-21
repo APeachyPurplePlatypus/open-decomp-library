@@ -2,6 +2,12 @@
 
 All notable changes to **The Open Decompilation Library (`odl`)** are documented in this file.
 
+## [0.1.1] — 2026-12-21
+
+- **Official GPLv2 Source Reference Profiles (`SOURCE REF` badge):** added `source_status` support to project profiles and UI, reframing `jedi-academy` and `jedi-outcast` as official Raven Software GPLv2 source references (`JACoders/OpenJK`) with exact SP (`/O2 /Ob1 /G6 /GA /GF /GS- /ML`), MP (`/Og /Ob2 /Oi /Ot /Op /G6 /GA /GF /GS- /ML`), and Xbox VC 7.10 (`/Ox /Ob2 /Oi /Ot /Oy /G6 /arch:SSE /GF /MT`) build flags.
+- **MSVC Sandbox Flag Allowlist:** enabled `/Op` (`ImproveFloatingPointConsistency`), `/GA` (`OptimizeForWindowsApplication`), and `/ML` in `_MSVC_SAFE_FLAG`.
+- **3 New Verified VC7 (`x86/msvc-2003`) Clean-Room Probes (`152 → 155`):** `x86-msvc-2003-op-fp-consistency`, `x86-msvc-2003-ob1-vs-ob2`, and `x86-msvc-2003-ga-tls-index`.
+
 ## [0.1.0] — 2026-12-21
 
 First public open-source release of **The Open Decompilation Library (`odl`)**, live at [odl.hashemlabs.com](https://odl.hashemlabs.com).
