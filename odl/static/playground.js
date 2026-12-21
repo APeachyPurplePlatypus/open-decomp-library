@@ -32,6 +32,7 @@
   var mxAddBtn = doc.getElementById("pg-mx-add");
   var mxRunBtn = doc.getElementById("pg-mx-run");
   var mxStatusEl = doc.getElementById("pg-mx-status");
+  var mxTargetIn = doc.getElementById("pg-mx-target");
 
   var presetsByTc = {};
   var orderedPresets = [];
@@ -275,6 +276,39 @@
     bar.appendChild(left);
     bar.appendChild(right);
     outBox.appendChild(bar);
+
+    // 1b. Client-Side Zero-Leak Fingerprint Leaderboard (if user pasted local target ASM)
+    if (fpRanked.length) {
+      var fpCard = mk("div", "card");
+      var fph = mk("header");
+      fph.appendChild(mk("h2", "", "Zero-Leak Local Compiler Fingerprint (" + localTarget.length + " target insns · 0 bytes uploaded)"));
+      fph.appendChild(mk("span", "pill ok", "BEST: " + fpRanked[0].cell.label + " · " + fpRanked[0].sc.label));
+      fpCard.appendChild(fph);
+      var fpb = mk("div", "body");
+      var fpt = mk("table", "grid");
+      var fpth = mk("thead");
+      var fphr = mk("tr");
+      ["Rank", "Cell", "Toolchain & Flags", "Score", "Exact", "Mnemonic"].forEach(function (h) { fphr.appendChild(mk("th", "", h)); });
+      fpth.appendChild(fphr);
+      fpt.appendChild(fpth);
+      var fptb = mk("tbody");
+      fpRanked.forEach(function (it, rank) {
+        var rtr = mk("tr");
+        rtr.appendChild(mk("td", "mono", "#" + (rank + 1)));
+        rtr.appendChild(mk("td", "mono", it.cell.label));
+        rtr.appendChild(mk("td", "mono small muted", it.cell.toolchain + " · " + (it.cell.flags || "")));
+        var stTd = mk("td");
+        stTd.appendChild(mk("span", "pill " + it.sc.tone, it.sc.label));
+        rtr.appendChild(stTd);
+        rtr.appendChild(mk("td", "mono small", it.sc.exactPct + "%"));
+        rtr.appendChild(mk("td", "mono small", it.sc.mnemPct + "%"));
+        fptb.appendChild(rtr);
+      });
+      fpt.appendChild(fptb);
+      fpb.appendChild(fpt);
+      fpCard.appendChild(fpb);
+      outBox.appendChild(fpCard);
+    }
 
     // 2. Side-by-side Assembly Diff Card
     var diffCard = mk("div", "card");
@@ -629,6 +663,49 @@
     return { rows: rows, diff_rows: diffN };
   }
 
+  function cleanTargetAsmLines(raw) {
+    var out = [];
+    String(raw || "").split(/\r?\n/).forEach(function (ln) {
+      var s = ln.trim();
+      if (!s || /:$/.test(s) || /^[.;#/@]/.test(s) || /^[-+]{3}/.test(s)) return;
+      s = s.split(";")[0].replace(/\s+(?:#\s|\/\/|@\s).*$/, "").trim();
+      s = s.replace(/^(?:(?:0x)?[0-9a-f]{1,16}h?:|(?:0x)?[0-9a-f]{4,16}h?)\s+/i, "");
+      s = s.replace(/^(?:[0-9a-f]{2}\s+){1,15}(?=[a-z])/i, "").trim().toLowerCase();
+      s = s.replace(/\s+/g, " ");
+      if (s && /^[a-z][a-z0-9._]*/.test(s)) out.push(s);
+    });
+    return out;
+  }
+
+  function lcsRatio(a, b) {
+    if (!a.length || !b.length) return 0;
+    var m = a.length, n = b.length;
+    var dp = [];
+    for (var i = 0; i <= m; i++) dp[i] = new Array(n + 1).fill(0);
+    for (var i2 = m - 1; i2 >= 0; i2--) {
+      for (var j2 = n - 1; j2 >= 0; j2--) {
+        if (a[i2] === b[j2]) dp[i2][j2] = 1 + dp[i2 + 1][j2 + 1];
+        else dp[i2][j2] = dp[i2 + 1][j2] >= dp[i2][j2 + 1] ? dp[i2 + 1][j2] : dp[i2][j2 + 1];
+      }
+    }
+    return (2.0 * dp[0][0]) / (m + n);
+  }
+
+  function scoreTargetLocally(targetLines, candLines) {
+    if (!targetLines.length || !candLines.length) return null;
+    var cNorm = candLines.map(function (x) { return String(x || "").trim().toLowerCase().replace(/\s+/g, " "); });
+    var exact = lcsRatio(targetLines, cNorm);
+    var tMn = targetLines.map(function (x) { return x.split(/\s+/)[0]; });
+    var cMn = cNorm.map(function (x) { return x.split(/\s+/)[0]; });
+    var mnem = lcsRatio(tMn, cMn);
+    var lenR = Math.min(targetLines.length, cNorm.length) / Math.max(targetLines.length, cNorm.length);
+    var identical = targetLines.length === cNorm.length && targetLines.every(function (v, idx) { return v === cNorm[idx]; });
+    var pct = identical ? 100.0 : Math.min(99.9, Math.round((0.55 * exact + 0.35 * mnem + 0.10 * lenR) * 1000) / 10);
+    var label = pct >= 100 ? "EXACT 100%" : (pct >= 85 ? ("NEAR " + pct + "%") : (pct >= 65 ? ("SHAPE " + pct + "%") : (pct + "%")));
+    var tone = pct >= 100 ? "ok" : (pct >= 85 ? "cert" : (pct >= 65 ? "warn" : ""));
+    return { pct: pct, exactPct: Math.round(exact * 1000) / 10, mnemPct: Math.round(mnem * 1000) / 10, label: label, tone: tone };
+  }
+
   function renderMatrix(mx) {
     currentMatrix = mx;
     if (!outBox) return;
@@ -640,6 +717,21 @@
     var baseDiffs = sum.baseline_diff_rows || {};
     var groups = sum.groups || [];
     var transitions = sum.transitions || [];
+    var localTarget = mxTargetIn ? cleanTargetAsmLines(mxTargetIn.value) : [];
+    var fpScores = {};
+    var fpRanked = [];
+    if (localTarget.length) {
+      cells.forEach(function (c, idx) {
+        if (c.status === "done" && c.result && c.result.ok) {
+          var sc = scoreTargetLocally(localTarget, c.result.a_instructions || []);
+          if (sc) {
+            fpScores[idx] = sc;
+            fpRanked.push({ idx: idx, cell: c, sc: sc });
+          }
+        }
+      });
+      fpRanked.sort(function (a, b) { return b.sc.pct - a.sc.pct; });
+    }
 
     if (mxCmpA >= cells.length) mxCmpA = 0;
     if (mxCmpB >= cells.length) mxCmpB = Math.min(1, Math.max(0, cells.length - 1));
@@ -677,6 +769,39 @@
     bar.appendChild(left);
     bar.appendChild(right);
     outBox.appendChild(bar);
+
+    // 1b. Client-Side Zero-Leak Fingerprint Leaderboard (if user pasted local target ASM)
+    if (fpRanked.length) {
+      var fpCard = mk("div", "card");
+      var fph = mk("header");
+      fph.appendChild(mk("h2", "", "Zero-Leak Local Compiler Fingerprint (" + localTarget.length + " target insns · 0 bytes uploaded)"));
+      fph.appendChild(mk("span", "pill ok", "BEST: " + fpRanked[0].cell.label + " · " + fpRanked[0].sc.label));
+      fpCard.appendChild(fph);
+      var fpb = mk("div", "body");
+      var fpt = mk("table", "grid");
+      var fpth = mk("thead");
+      var fphr = mk("tr");
+      ["Rank", "Cell", "Toolchain & Flags", "Score", "Exact", "Mnemonic"].forEach(function (h) { fphr.appendChild(mk("th", "", h)); });
+      fpth.appendChild(fphr);
+      fpt.appendChild(fpth);
+      var fptb = mk("tbody");
+      fpRanked.forEach(function (it, rank) {
+        var rtr = mk("tr");
+        rtr.appendChild(mk("td", "mono", "#" + (rank + 1)));
+        rtr.appendChild(mk("td", "mono", it.cell.label));
+        rtr.appendChild(mk("td", "mono small muted", it.cell.toolchain + " · " + (it.cell.flags || "")));
+        var stTd = mk("td");
+        stTd.appendChild(mk("span", "pill " + it.sc.tone, it.sc.label));
+        rtr.appendChild(stTd);
+        rtr.appendChild(mk("td", "mono small", it.sc.exactPct + "%"));
+        rtr.appendChild(mk("td", "mono small", it.sc.mnemPct + "%"));
+        fptb.appendChild(rtr);
+      });
+      fpt.appendChild(fptb);
+      fpb.appendChild(fpt);
+      fpCard.appendChild(fpb);
+      outBox.appendChild(fpCard);
+    }
 
     // 2. Bisection Boundaries & Equivalence Groups Card
     if (transitions.length || groups.length) {
@@ -749,6 +874,7 @@
       ch.appendChild(mk("strong", "mono small", "#" + (idx + 1) + " · " + (c.label || c.toolchain)));
       var badges = mk("div", "pg-res-meta");
       if (gid) badges.appendChild(mk("span", "pill pg-grp-" + gid, "GRP " + gid));
+      if (fpScores[idx]) badges.appendChild(mk("span", "pill " + fpScores[idx].tone, fpScores[idx].label));
       if (c.status === "done" && res.ok) {
         badges.appendChild(mk("span", "pill", (res.a_count || 0) + " insns"));
         var bd = baseDiffs[String(idx)];
@@ -937,6 +1063,7 @@
 
   if (mxAddBtn) mxAddBtn.addEventListener("click", function () { addMatrixCellRow(null); });
   if (mxRunBtn) mxRunBtn.addEventListener("click", triggerMatrixRun);
+  if (mxTargetIn) mxTargetIn.addEventListener("input", function () { if (currentMatrix) renderMatrix(currentMatrix); });
 
   // Boot: load presets + live worker availability, then honor ?matrix=, ?job=, ?claim=, or ?tpl=
   fetch("/api/v1/playground_presets", { credentials: "same-origin" })

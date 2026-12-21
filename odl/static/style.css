@@ -1162,6 +1162,8 @@ tr.pg-only_b td.pg-code:nth-child(4), tr.pg-add td.pg-code:nth-child(4) { backgr
 .pg-grp-B { border-color: var(--warn); color: var(--warn); }
 .pg-grp-C { border-color: var(--accent); color: var(--accent-ink); }
 .pg-grp-D { border-color: var(--bad); color: var(--bad); }
+.pg-fp-box { margin: 0.7rem 0; border: 1px solid var(--line); background: var(--panel-2); padding: 0.5rem 0.7rem; }
+.pg-fp-in { min-height: 6rem; margin-top: 0.4rem; }
 
 @media (prefers-reduced-motion: reduce) {
   body::after { display: none; }

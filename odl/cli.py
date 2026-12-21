@@ -29,6 +29,7 @@ from . import (
     checker as checkerm,
     companion as compm,
     diff as diffm,
+    fingerprint as fpm,
     importers as impm,
     isa as isam,
     probe as probem,
@@ -222,6 +223,38 @@ def _cmd_skill(args: argparse.Namespace) -> int:
         return 0
     sys.stdout.write(text)
     return 0
+
+
+def _cmd_fingerprint(args: argparse.Namespace) -> int:
+    if args.list_suites:
+        suites = fpm.list_suites()
+        if args.json:
+            print(json.dumps({"suites": suites}, indent=2))
+        else:
+            for s in suites:
+                print(f"{s['id']:<14} isa={s['isa']:<12} cells={s['cell_count']:<2}  {s['title']}")
+        return 0
+    if not args.source or not args.target:
+        print("odl fingerprint requires <source_file> and --target <target_asm_file> (or --list-suites).", file=sys.stderr)
+        return 2
+    src_text = pathlib.Path(args.source).read_text(encoding="utf-8", errors="replace")
+    tgt_text = sys.stdin.read() if args.target == "-" else pathlib.Path(args.target).read_text(encoding="utf-8", errors="replace")
+    res = fpm.run_fingerprint(
+        src_text,
+        tgt_text,
+        symbol=args.symbol,
+        lang=args.lang,
+        suite_id=args.suite,
+        isa_id=args.isa,
+        url=args.url,
+        offline=args.offline,
+        toolchains_path=args.toolchains,
+    )
+    if args.json:
+        print(json.dumps(res, indent=2))
+    else:
+        print(fpm.format_fingerprint_report(res, top=args.top, show_diff=args.show_diff))
+    return 0 if res.get("best") else 1
 
 
 def _cmd_probe(args: argparse.Namespace) -> int:
@@ -585,6 +618,21 @@ def main(argv: list[str] | None = None) -> int:
     p_ver.add_argument("-v", "--verbose", action="store_true", help="Print every check result")
     p_ver.add_argument("--json", action="store_true", help="Print machine-readable JSON")
 
+    p_fp = sub.add_parser("fingerprint", help="Zero-leak compiler & flag fingerprinter (scores local target ASM against remote/local matrix)")
+    p_fp.add_argument("source", nargs="?", default="", help="Clean-room C/C++ snippet file")
+    p_fp.add_argument("--target", default="", help="Local target assembly file (or '-' for stdin; NEVER uploaded)")
+    p_fp.add_argument("--suite", default="x86-msvc", help="Compiler/flag sweep suite (see --list-suites)")
+    p_fp.add_argument("--list-suites", action="store_true", help="List available compiler/flag fingerprint suites")
+    p_fp.add_argument("--symbol", default="probe_fn", help="Exported symbol name in source")
+    p_fp.add_argument("--lang", default="", choices=["", "c", "cpp"])
+    p_fp.add_argument("--isa", default="", help="Optional ISA pack override")
+    p_fp.add_argument("--url", default=os.environ.get("ODL_URL", "https://odl.hashemlabs.com"))
+    p_fp.add_argument("--offline", action="store_true", help="Compile strictly offline using local toolchains")
+    p_fp.add_argument("--toolchains", default=None, help="Optional toolchains.json for --offline mode")
+    p_fp.add_argument("--top", type=int, default=10, help="Max ranked candidates to show")
+    p_fp.add_argument("--show-diff", action="store_true", help="Show aligned diff for best candidate")
+    p_fp.add_argument("--json", action="store_true", help="Emit JSON output")
+
     p_init = sub.add_parser("init", help="Initialize a SQLite library database for a profile")
     p_init.add_argument("--db", required=True)
     p_init.add_argument("--profile", default="commons")
@@ -685,6 +733,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_skill(args)
     if args.cmd == "probe":
         return _cmd_probe(args)
+    if args.cmd == "fingerprint":
+        return _cmd_fingerprint(args)
     if args.cmd == "init":
         return _cmd_init(args)
     if args.cmd == "sync":
