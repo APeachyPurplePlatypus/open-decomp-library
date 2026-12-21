@@ -4,6 +4,11 @@ on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish built wheel/sdist to PyPI via OIDC Trusted Publishing"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -52,7 +57,7 @@ jobs:
 
   publish-pypi:
     needs: build-and-check
-    if: github.event_name == 'release'
+    if: (github.event_name == 'release' && vars.PYPI_TRUSTED_PUBLISHING == 'true') || (github.event_name == 'workflow_dispatch' && inputs.publish == true)
     environment:
       name: pypi
       url: https://pypi.org/p/open-decomp-library

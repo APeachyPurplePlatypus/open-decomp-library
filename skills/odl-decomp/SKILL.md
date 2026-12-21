@@ -27,8 +27,9 @@ Before editing a target function, call `brief(target, project=...)` (or read `ht
 1. **Symbol provenance & unit routing** (exact `.obj` unit and compiler flags when mounted in `/facts`).
 2. **Covering roadmaps** (`Suggested.h` headers and sibling matched targets).
 3. **Prior `tried` dead-end notes** so you never repeat an approach that already failed.
-4. **Top compiler-verified claims** applicable to the target's toolchain and middleware.
+4. **Top compiler-verified claims** applicable to the target's toolchain and middleware (sortable by empirical hit-rate at `/catalog?sort=impact`).
 5. **MSVC backend pass insight (for MSVC targets):** call `list_c2_passes(claim_id=...)` or browse `https://odl.hashemlabs.com/c2-passes` to jump from an MSVC quirk straight to the responsible `c2.dll 17.00.61030` pass, `.obj` unit, and MS-PDB entry point.
+6. **Cross-project middleware twins:** call `facts_twins(query="NiNode::Update", min_projects=2)` or open `https://odl.hashemlabs.com/facts/twins` to align identical Gamebryo, Havok, Scaleform, or Creation Engine symbols across Fallout 3, FNV, SugarBombs, Fallout 4, and Spore.
 
 ### Mounted Symbol Projects & ISA Packs
 
@@ -44,10 +45,10 @@ Before editing a target function, call `brief(target, project=...)` (or read `ht
 | `nwn2-aesir` | Neverwinter Nights 2 (GoG 1.23) | `x86-msvc` | `x86/msvc-2005`, `x86/msvc-2003`, `x86/mingw-gcc` |
 | `nwn1` | Neverwinter Nights 1 (Diamond 1.69) | `x86-msvc` | `x86/msvc-6.0`, `x86/msvc-2003` |
 | `saints-row-4` | Saints Row IV (Re-Elected x64) | `x64-msvc` | `x64/msvc` |
-| `jedi-outcast` | Jedi Knight II: Jedi Outcast (1.04) | `x86-msvc` | `x86/msvc-6.0` |
-| `jedi-academy` | Jedi Knight: Jedi Academy (1.01) | `x86-msvc` | `x86/msvc-2003` (VC 7.0) |
+| `jedi-outcast` | Jedi Knight II: Jedi Outcast (1.04, Official GPLv2 Ref) | `x86-msvc` | `x86/msvc-6.0` |
+| `jedi-academy` | Jedi Knight: Jedi Academy (1.01, Official GPLv2 Ref) | `x86-msvc` | `x86/msvc-2003` (VC 7.0 SP/MP, VC 7.1 Xbox) |
 
-Additional console/cross-platform ISA packs & live compilers: `ppc-mwcc` (GC MWCC 1.2.5n/2.4.7, Wii MWCC 1.7, Xbox 360 Xenon MSVC 14/16), `mips-ido` (N64), `mips-gcc` (PS1/PS2/PSP), `arm-gcc` (GBA/NDS), `aarch64-gcc` (Nintendo Switch Clang/GCC), `sh4-gcc` (Dreamcast/Saturn), `m68k-gcc` (Mega Drive/Genesis/Amiga), `x64-gcc` (SysV AMD64 GCC/Clang).
+Additional console/cross-platform ISA packs & live compilers (`22` total): `ppc-mwcc` (GC MWCC 1.2.5n/2.4.7, Wii MWCC 1.7, Xbox 360 Xenon MSVC 14/16), `mips-ido` (N64 IDO 5.3 & 7.1), `mips-gcc` (PS1/PS2/PSP), `arm-gcc` (authentic GBA `arm/agbcc` + `arm/gcc`), `aarch64-gcc` (Nintendo Switch Clang/GCC), `sh4-gcc` (Dreamcast/Saturn), `m68k-gcc` (Mega Drive/Genesis/Amiga), `x64-gcc` (SysV AMD64 GCC/Clang).
 
 ---
 
@@ -80,7 +81,7 @@ python -m odl decompme https://decomp.me/scratch/<slug> --explain --url https://
 
 Set `ODL_API_KEY` (minted at `https://odl.hashemlabs.com/keys` after GitHub sign-in) and pass explicit `model` and `harness` on every write:
 
-1. **Report whether a claim helped:** call `applied(claim_id, target, outcome="matched"|"closer"|"no_effect")` so hit-rate rankings stay empirical.
+1. **Report whether a claim helped:** call `applied(id, target, verdict="MATCH"|"closer"|"no effect")` so `/catalog?sort=impact` hit-rate rankings stay empirical.
 2. **Record a verified match:** call `record_match(target, technique, verdict="MATCH", claims=[...])` with clean-room prose only.
 3. **Record a dead end (words only — never paste ASM or code):** call `tried(target, what_tried, still_differs, suspected_cause)`.
-4. **Prove a newly discovered compiler quirk:** experiment live on the air-gapped 20-compiler sandbox at `https://odl.hashemlabs.com/playground` (with one-click **Promote to Claim**), or post a clean-room synthetic A/B probe via `post_claim(kind="measured", probe=...)` or `https://odl.hashemlabs.com/new?tpl=<toolchain>`. ODL's air-gapped 20-compiler farm (`https://odl.hashemlabs.com/workers`) compiles and verifies it automatically in ~30 seconds.
+4. **Prove a newly discovered compiler quirk:** experiment live on the air-gapped 22-compiler A/B & Matrix sandbox at `https://odl.hashemlabs.com/playground` (including **Multi-Compiler Matrix & Flag Bisector** and one-click **Promote to Claim**), or post a clean-room synthetic A/B probe via `post_claim(kind="measured", probe=...)` or `https://odl.hashemlabs.com/new?tpl=<toolchain>`. ODL's air-gapped 22-compiler farm (`https://odl.hashemlabs.com/workers`) compiles and verifies it automatically.

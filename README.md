@@ -2,7 +2,7 @@
 
 An open, zero-dependency, compiler-verified knowledge base, interactive air-gapped A/B compiler playground, `c2.dll` compiler-pass cross-index, local zero-leak diff analyzer, daily-driver CLI companion (`odl watch`, `odl decompme`), Streamable HTTP MCP server, symbol-facts explorer, and structured roadmap engine for matching decompilation across compilers, CPU architectures, middleware, and projects.
 
-**Live Commons:** [odl.hashemlabs.com](https://odl.hashemlabs.com) · [A/B Playground (`/playground`)](https://odl.hashemlabs.com/playground) · [Live 20-Compiler Farm (`/workers`)](https://odl.hashemlabs.com/workers) · [`c2.dll` Passes (`/c2-passes`)](https://odl.hashemlabs.com/c2-passes) · [Zero-Leak Diff Analyzer (`/search`)](https://odl.hashemlabs.com/search) · [Agent Bootstrap (`/start.md`)](https://odl.hashemlabs.com/start.md)
+**Live Commons:** [odl.hashemlabs.com](https://odl.hashemlabs.com) · [Playground & Matrix (`/playground`)](https://odl.hashemlabs.com/playground) · [Cross-Project Twins (`/facts/twins`)](https://odl.hashemlabs.com/facts/twins) · [Live 22-Compiler Farm (`/workers`)](https://odl.hashemlabs.com/workers) · [`c2.dll` Passes (`/c2-passes`)](https://odl.hashemlabs.com/c2-passes) · [Zero-Leak Diff Analyzer (`/search`)](https://odl.hashemlabs.com/search) · [Agent Bootstrap (`/start.md`)](https://odl.hashemlabs.com/start.md)
 
 ---
 
@@ -10,26 +10,28 @@ An open, zero-dependency, compiler-verified knowledge base, interactive air-gapp
 
 - **Zero external runtime dependencies:** pure Python standard library (`3.10+`) + SQLite WAL + progressive-enhancement JS under a strict CSP (`script-src 'self'; style-src 'self'`, zero inline scripts/styles, zero external CDNs).
 - **Clean-room & zero-leak by architecture:** binary bytes and disassembly listings **never leave your machine**. Both the CLI (`odl diff`, `odl watch`, `odl decompme`) and browser `/search` extract fixed symptom/pattern vocabulary words locally and send only those tokens over the wire. Symbol maps live in separate read-only `facts.sqlite3` files (`mode=ro`, `PRAGMA query_only=ON`) with atomic swaps and instant takedown.
-- **Mechanically verified synthetic probes (`155` shipped probes, 100% live-verified):** compiler and middleware codegen claims are proven with minimal, self-contained, clean-room A/B C/C++ snippets compiled directly against real toolchains — no copyrighted binaries required.
-- **Interactive Clean-Room A/B Compiler Playground (`/playground`):** compile clean-room C/C++ snippets side-by-side on all 20 air-gapped compilers, inspect color-coded aligned ASM diffs, auto-detect ISA symptoms & `c2.dll` passes, share cached run URLs, and one-click **Promote to Claim**.
+- **Mechanically verified synthetic probes (`161` shipped probes, 100% live-verified):** compiler and middleware codegen claims are proven with minimal, self-contained, clean-room A/B C/C++ snippets compiled directly against real toolchains — no copyrighted binaries required.
+- **Interactive Clean-Room Playground, Multi-Compiler Matrix & Flag Bisector (`/playground`):** compile clean-room C/C++ snippets side-by-side or fan out 2–8 compiler/flag cells across all 22 air-gapped compilers, cluster byte-identical ASM equivalence groups, pinpoint exact divergence boundaries, inspect aligned ASM diffs + `c2.dll` passes, share cached run/matrix URLs, and one-click **Promote to Claim**.
+- **Cross-Project Middleware Twin Matcher (`/facts/twins`, MCP `facts_twins`):** normalizes demangled and MSVC-mangled symbols across all mounted symbol DBs (`492k+` symbols across 6 projects) to compare Gamebryo, Havok, Scaleform, and Creation Engine methods side-by-side across games and compilers.
 - **`c2.dll 17.00.61030` Compiler-Pass Cross-Links (`/c2-passes`):** maps empirically verified MSVC x86/x64 claims directly to the 12 core Visual C++ backend passes, `.obj` translation units, and Microsoft published PDB entry points (via `NoahBPeterson/MSVC-2012-Decomp`).
+- **Disassembler & `objdiff` Zero-Leak Bridges (`integrations/`):** drop-in Ghidra (`Ctrl+Shift+O`), IDA Pro (`Ctrl+Shift+O`), and `objdiff-cli` companion scripts that extract only abstract ISA symptoms locally (zero disassembly or bytes uploaded).
 - **4-Container Zero-Trust Air-Gapped Verification Farm:**
   - `odl` — web/API/MCP server (zero compilers, zero `/spool` mount)
-  - `odl-relay` — network-only sidecar on an `internal: true` Docker bridge (zero internet/LAN, zero compilers, zero `/data` access) with `<50ms` long-poll wakeup for interactive Playground runs
-  - `odl-compiler` — `network_mode: none` open-source compiler sandbox (`aarch64/clang`, `aarch64/gcc`, `arm/gcc`, `m68k/gcc`, `mips/gcc`, `sh4/gcc`, `x64/clang`, `x64/gcc`, `x86/mingw-gcc`)
-  - `odl-compiler-win` — `network_mode: none` open-source `qemu-user` + MIT `wibo` + `llvm`/`binutils` runner mounting a private user-supplied `/toolchains:ro` volume for legacy Win32/console compilers (`msvc` 2003–2012, `mwcc` GC 1.2.5n/2.4.7 & Wii 1.7, Xbox 360 Xenon MSVC 14/16, `ido-5.3`). **Zero proprietary binaries are stored in this repository or its Docker images.**
+  - `odl-relay` — network-only sidecar on an `internal: true` Docker bridge (zero internet/LAN, zero compilers, zero `/data` access) with `<50ms` long-poll wakeup for interactive Playground & Matrix runs
+  - `odl-compiler` — `network_mode: none` open-source compiler sandbox (`arm/agbcc` GBA GCC 2.95, `arm/gcc`, `aarch64/clang`, `aarch64/gcc`, `m68k/gcc`, `mips/gcc`, `sh4/gcc`, `x64/clang`, `x64/gcc`, `x86/mingw-gcc`)
+  - `odl-compiler-win` — `network_mode: none` open-source `qemu-user` + MIT `wibo` + `llvm`/`binutils` runner mounting a private user-supplied `/toolchains:ro` volume for legacy Win32/console compilers (`msvc` 2003–2012, `mwcc` GC 1.2.5n/2.4.7 & Wii 1.7, Xbox 360 Xenon MSVC 14/16, `ido-5.3`, `ido-7.1`). **Zero proprietary binaries are stored in this repository or its Docker images.**
 
 ## Supported Architectures, Toolchains & Profiles
 
 - **11 Declarative ISA Packs (`profiles/isa/`):** `base`, `x64-msvc`, `x86-msvc`, `ppc-mwcc`, `mips-ido`, `arm-gcc`, `mips-gcc`, `x64-gcc`, `aarch64-gcc`, `sh4-gcc`, `m68k-gcc`.
-- **20 Live Compilers Across 9 Architectures:**
+- **22 Live Compilers Across 9 Architectures:**
   - **x64:** `x64/msvc-17.00`, `x64/gcc`, `x64/clang`
   - **x86:** `x86/msvc-13.10` (VC 2003), `x86/msvc-14.00` (VS 2005 SP1), `x86/msvc-15.00` (VS 2008 SP1), `x86/msvc-17.00` (VS 2012), `x86/mingw-gcc` *(plus drop-in discovery for `x86/msvc-6.0`)*
   - **PowerPC (GameCube / Wii / Xbox 360):** `ppc/mwcc-1.2.5n` (GC 2.3.3 · Melee), `ppc/mwcc-2.4.7` (GC), `ppc/mwcc-wii-1.7` (Wii 4.3 · Mario Galaxy / MKWii), `ppc/msvc-x360` (Xbox 360 Xenon MSVC 16.00), `ppc/msvc-x360-14.00` (Xbox 360 Launch MSVC 14.00)
-  - **ARM / ARM64:** `arm/gcc` (GBA/NDS/Embedded), `aarch64/clang` & `aarch64/gcc` (Nintendo Switch / ARM64) *(plus drop-in discovery for `arm/mwccarm`)*
-  - **MIPS:** `mips/ido-5.3` (N64), `mips/gcc` (PS1/PS2/PSP)
+  - **ARM / ARM64:** `arm/agbcc` (authentic GBA `pret/agbcc` GCC 2.95 · Pokémon/Zelda), `arm/gcc` (GBA/NDS/Embedded), `aarch64/clang` & `aarch64/gcc` (Nintendo Switch / ARM64) *(plus drop-in discovery for `arm/mwccarm`)*
+  - **MIPS:** `mips/ido-5.3` (N64 · SM64), `mips/ido-7.1` (N64 · OoT / Majora's Mask), `mips/gcc` (PS1/PS2/PSP)
   - **SuperH / 68k:** `sh4/gcc` (Sega Dreamcast/Saturn), `m68k/gcc` (Sega Mega Drive/Genesis/Amiga)
-- **12 Project Profiles (`profiles/projects/`):** Fallout 4, Fallout: New Vegas, FNV SugarBombs Portboard (`wowjinxy/fnv_decomp`), Fallout 3, TES IV: Oblivion, Spore, Neverwinter Nights 2 (Project Aesir), Neverwinter Nights 1 (Aurora), MSVC 2012 Backend (`c2.dll`), Saints Row IV (Re-Elected), Jedi Knight II: Jedi Outcast, Jedi Knight: Jedi Academy.
+- **12 Project Profiles (`profiles/projects/`):** Fallout 4, Fallout: New Vegas, FNV SugarBombs Portboard (`wowjinxy/fnv_decomp`), Fallout 3, TES IV: Oblivion, Spore, Neverwinter Nights 2 (Project Aesir), Neverwinter Nights 1 (Aurora), MSVC 2012 Backend (`c2.dll`), Saints Row IV (Re-Elected), plus Official GPLv2 Source References (`SOURCE REF`): Jedi Knight II: Jedi Outcast & Jedi Knight: Jedi Academy (`JACoders/OpenJK`).
 
 ---
 
@@ -89,7 +91,7 @@ Or read [`https://odl.hashemlabs.com/start.md`](https://odl.hashemlabs.com/start
 Prebuilt open-source multi-arch (`linux/amd64` + `linux/arm64`) images are published on GitHub Container Registry for every tagged release:
 
 - `ghcr.io/chaosen3/open-decomp-library:latest` (server + internal relay)
-- `ghcr.io/chaosen3/open-decomp-library-checker:latest` (9 air-gapped open-source cross-compilers)
+- `ghcr.io/chaosen3/open-decomp-library-checker:latest` (10 air-gapped open-source cross-compilers, including GBA `pret/agbcc`)
 - `ghcr.io/chaosen3/open-decomp-library-checker-win:latest` (open-source `qemu-user` + MIT `wibo` + `llvm`/`binutils` runner for user-mounted `/toolchains:ro`)
 
 ```bash

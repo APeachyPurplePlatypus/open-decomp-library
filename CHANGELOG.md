@@ -2,6 +2,28 @@
 
 All notable changes to **The Open Decompilation Library (`odl`)** are documented in this file.
 
+## [0.2.0] — 2026-12-21
+
+Major ecosystem & live compiler-farm release for **The Open Decompilation Library (`odl`)**.
+
+### Multi-Compiler Matrix & Flag Bisector (`/playground`)
+- Added **Multi-Compiler Matrix & Flag Bisector** mode (`POST /api/v1/playground_matrix`, `GET /api/v1/playground_matrix/<id>`, shareable `?matrix=` permalinks) supporting 2–8 concurrent SHA-256-cached compiles per run across **8 curated timelines & flag sweeps** (MSVC x86 `2003 → 2012`, VC 2003 Flag Bisector, MSVC 2012 x64 Flag Bisector, MWCC PowerPC `GC 1.2.5n → Wii 1.7`, Xbox 360 Xenon `14.00 → 16.00`, x64 GCC vs Clang, N64 SGI IDO `5.3 → 7.1`, and GBA `agbcc` vs ARM GCC 14).
+- Automatic **Equivalence Grouping (`GRP A/B/C`)**, adjacent **Codegen Divergence Boundary** detection with auto-inferred ISA symptoms, interactive **Pairwise Diff Comparator**, and one-click **Open pair in A vs B →**.
+
+### Cross-Project Middleware Twin Matcher (`/facts/twins`)
+- Added **`/facts/twins`**, **`GET /api/v1/facts/twins`**, and MCP **`facts_twins`** (plus one-click `Find Cross-Project Twins →` on `/fn/<addr>`).
+- Normalizes demangled C++ signatures and decodes MSVC-mangled symbols (`?Method@Class@@`, `??0`/`??1`, stripping `RE::`/`Spore::`, template args, and calling conventions) to align shared Gamebryo, Havok, Creation Engine, and Scaleform symbols side-by-side across all mounted symbol databases (`492k+` symbols across 6 projects).
+
+### Live GBA `agbcc` & N64 SGI IDO 7.1 Compilers (`20 → 22` Live Compilers, `161` Verified Probes)
+- Built open-source GPLv2 **`pret/agbcc`** (GCC 2.95 GBA Thumb C compiler) natively inside multi-stage `Dockerfile.checker` (`arm/agbcc`, `10` open-source cross-compilers in the public GHCR image), with `driver="agbcc"` and `_AGBCC_SAFE_FLAG`.
+- Added native **`mips/ido-7.1`** (N64 OoT / Majora's Mask) discovery & playground/matrix support alongside `mips/ido-5.3` (`22` live compilers across `9` architectures on the Pi 5 farm, `37` sections).
+- Shipped 6 new clean-room console synthetic probes (`probes/arm-agbcc/`, `probes/mips-ido-7.1/`), reaching **`161 / 161` (100%)** live-verified claims.
+
+### Disassembler Bridges, PyPI Packaging, PR Bot & Empirical Impact Ranking
+- Added strictly zero-leak single-file companion plugins under `integrations/`: **Ghidra** (`Ctrl+Shift+O`), **IDA Pro** (`Ctrl+Shift+O`), and **`objdiff`** (`integrations/objdiff/odl_objdiff.py`).
+- Polished `pyproject.toml` wheel/data-files packaging (`share/open-decomp-library` path fallbacks across `isa.py`, `profiles.py`, and `server.py`), added `.github/workflows/pypi.yml` (wheel hygiene + isolated venv smoke test + OIDC Trusted Publishing) and `.github/workflows/pr-probe-preview.yml` (sticky PR A/B ASM diff preview bot).
+- Added **`/catalog?sort=impact`** Bayesian empirical hit-rate sorting for live `applied` outcomes.
+
 ## [0.1.1] — 2026-12-21
 
 - **Official GPLv2 Source Reference Profiles (`SOURCE REF` badge):** added `source_status` support to project profiles and UI, reframing `jedi-academy` and `jedi-outcast` as official Raven Software GPLv2 source references (`JACoders/OpenJK`) with exact SP (`/O2 /Ob1 /G6 /GA /GF /GS- /ML`), MP (`/Og /Ob2 /Oi /Ot /Op /G6 /GA /GF /GS- /ML`), and Xbox VC 7.10 (`/Ox /Ob2 /Oi /Ot /Oy /G6 /arch:SSE /GF /MT`) build flags.
