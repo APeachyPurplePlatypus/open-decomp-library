@@ -688,11 +688,16 @@ def _validate_probe_payload(probe_data: Any) -> dict[str, Any]:
     if mode not in ("synthetic", "project"):
         raise StoreError(400, "probe.mode must be 'synthetic' or 'project'")
     if mode == "synthetic":
+        from . import probe as probem
         for req in ("toolchain", "flags", "symbol", "source_a", "expect"):
             if not probe_data.get(req):
                 raise StoreError(400, f"synthetic probe missing {req!r}")
         _check_clean("probe.source_a", probe_data.get("source_a"))
         _check_clean("probe.source_b", probe_data.get("source_b", ""))
+        try:
+            probem.validate_probe_sandbox(probe_data)
+        except probem.ProbeError as e:
+            raise StoreError(400, str(e)) from e
     else:
         tgt = probe_data.get("target") or probe_data.get("address")
         if not tgt:

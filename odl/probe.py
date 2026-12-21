@@ -20,7 +20,158 @@ from . import guard, isa as isam, toolchains as tcm
 
 SCHEMA_ID = "odl.probe.v1"
 MAX_SOURCE_BYTES = 16 * 1024
+MAX_FLAGS_LEN = 256
+MAX_FLAG_TOKENS = 20
 COMPILE_TIMEOUT = 30
+
+# Strict compiler sandbox allowlists (defense-in-depth against untrusted probe submissions)
+SAFE_SYSTEM_HEADERS = frozenset({
+    "stdint.h", "stddef.h", "stdbool.h", "limits.h", "float.h",
+    "intrin.h", "xmmintrin.h", "emmintrin.h", "immintrin.h",
+})
+_FORBIDDEN_DIRECTIVE = re.compile(
+    r"^\s*#\s*(?:include_next|import|embed|line|ident|sccs)\b",
+    re.I | re.M,
+)
+_ANY_INCLUDE = re.compile(r"^\s*#\s*include\b(.*)$", re.I | re.M)
+_SAFE_ANGLE_INCLUDE = re.compile(r"^\s*<([a-z0-9_]+\.h)>\s*(?://.*)?$", re.I)
+_FORBIDDEN_PRAGMA = re.compile(
+    r"^\s*#\s*pragma\s+(?:comment|include_alias|GCC\s+system_header|clang\s+module)\b",
+    re.I | re.M,
+)
+_FORBIDDEN_FLAG_CHARS = re.compile(r"[`$;&|><\r\n\\]|\.\.|/(?:etc|proc|dev|sys|root|home)\b", re.I)
+_MSVC_SAFE_FLAG = re.compile(
+    r"^/(?:O[12abdgistxy0-9-]+|G[RFSLY34567B]-?|EH[ascr]+|M[DT]d?|fp:(?:precise|fast|strict|except-?)"
+    r"|arch:(?:IA32|SSE|SSE2|AVX|AVX2)|Zc:[a-zA-Z0-9_-]+|J|W[0-4]|Za|Ze|TP|TC|favor:(?:blend|AMD64|INTEL64))$"
+)
+_GNU_SAFE_FLAG = re.compile(
+    r"^-(?:O[0123szg]|g0|std=[a-z0-9+]+|G[0-9]{0,3}"
+    r"|m(?:thumb|arm|ips[1-4]|cpu=[a-z0-9_+-]+|arch=[a-z0-9_+-]+|tune=[a-z0-9_+-]+|abi=[a-z0-9]+|float-abi=[a-z]+"
+    r"|(?:no-)?(?:red-zone|abicalls|pic|pie|sse2?|avx2?|fma|long-calls|interwork)|branch-cost=[0-9]{1,2})"
+    r"|f(?:no-)?(?:omit-frame-pointer|fast-math|reciprocal-math|strict-aliasing|pic|PIC|pie|PIE"
+    r"|inline(?:-[a-z-]+)?|unroll-loops|if-conversion2?|optimize-sibling-calls|signed-char|unsigned-char"
+    r"|exceptions|rtti|stack-protector(?:-[a-z]+)?|short-enums|common|tree-[a-z0-9-]+|reorder-blocks"
+    r"|schedule-insns2?|gcse|peephole2?))$"
+)
+_MWCC_SAFE_FLAG = re.compile(
+    r"^-(?:O[0-4](?:,[ps])?|proc|fp|fp_contract|inline|use_lmw_stmw|sdata2?|sym|str|RTTI|Cpp_exceptions|enum|schedule|peephole|opt)$"
+)
+_MWCC_SAFE_VAL = re.compile(
+    r"^(?:gekko|broadway|hard|soft|fmadd|on|off|auto|none|all|min|int|reuse|readonly|pool|[0-9]{1,3})$"
+)
+_IDO_SAFE_FLAG = re.compile(
+    r"^-(?:O[0-3]?|g0|mips[1-3]|G|non_shared|KPIC|signed|unsigned|Xcpluscomm|fullwarn)$"
+)
+_SAFE_SYMBOL = re.compile(r"^[A-Za-z_][A-Za-z0-9_:~<>]{0,127}$")
+
+
+def validate_probe_source(src: str, field: str = "source") -> None:
+    """Enforce standalone clean-room probe source restrictions (blocks arbitrary #include/#embed)."""
+    text = str(src or "")
+    if len(text.encode("utf-8")) > MAX_SOURCE_BYTES:
+        raise ProbeError(f"{field} exceeds maximum {MAX_SOURCE_BYTES} bytes")
+    if _FORBIDDEN_DIRECTIVE.search(text):
+        raise ProbeError(f"{field} contains a forbidden preprocessor directive (#embed/#import/#include_next/#line)")
+    if _FORBIDDEN_PRAGMA.search(text):
+        raise ProbeError(f"{field} contains a forbidden #pragma directive")
+    for m in _ANY_INCLUDE.finditer(text):
+        rest = m.group(1)
+        sm = _SAFE_ANGLE_INCLUDE.match(rest)
+        if not sm or sm.group(1).lower() not in SAFE_SYSTEM_HEADERS:
+            raise ProbeError(
+                f"{field} may only #include allowlisted standard/intrinsic headers "
+                f"({', '.join(sorted(SAFE_SYSTEM_HEADERS))}); got #include{rest.strip()[:40]!r}"
+            )
+
+
+def validate_probe_flags(flags: str, toolchain: str, field: str = "flags") -> list[str]:
+    """Strictly allowlist compiler flags per toolchain family to block plugin/path/output escapes."""
+    raw = str(flags or "").strip()
+    if not raw:
+        raise ProbeError(f"{field} must not be empty")
+    if len(raw) > MAX_FLAGS_LEN:
+        raise ProbeError(f"{field} exceeds maximum {MAX_FLAGS_LEN} characters")
+    if _FORBIDDEN_FLAG_CHARS.search(raw):
+        raise ProbeError(f"{field} contains forbidden characters or path references")
+    is_msvc = "msvc" in (toolchain or "").lower()
+    is_mwcc = "mwcc" in (toolchain or "").lower()
+    is_ido = "ido" in (toolchain or "").lower()
+    try:
+        tokens = shlex.split(raw, posix=(not is_msvc))
+    except ValueError as e:
+        raise ProbeError(f"{field} could not be tokenized: {e}") from e
+    if not tokens or len(tokens) > MAX_FLAG_TOKENS:
+        raise ProbeError(f"{field} must contain between 1 and {MAX_FLAG_TOKENS} flag tokens")
+
+    prev = ""
+    for tok in tokens:
+        if len(tok) > 48 or tok.startswith("@"):
+            raise ProbeError(f"{field} rejected unsafe flag token {tok!r}")
+        if is_msvc:
+            if not _MSVC_SAFE_FLAG.match(tok):
+                raise ProbeError(f"{field} rejected non-allowlisted MSVC flag {tok!r}")
+        elif is_mwcc:
+            if not (_MWCC_SAFE_FLAG.match(tok) or (prev.startswith("-") and _MWCC_SAFE_VAL.match(tok))):
+                raise ProbeError(f"{field} rejected non-allowlisted MWCC flag {tok!r}")
+        elif is_ido:
+            if not (_IDO_SAFE_FLAG.match(tok) or (prev == "-G" and re.fullmatch(r"[0-9]{1,3}", tok))):
+                raise ProbeError(f"{field} rejected non-allowlisted IDO flag {tok!r}")
+        else:
+            if not (_GNU_SAFE_FLAG.match(tok) or (prev == "-G" and re.fullmatch(r"[0-9]{1,3}", tok))):
+                raise ProbeError(f"{field} rejected non-allowlisted GCC/Clang flag {tok!r}")
+        prev = tok
+    return tokens
+
+
+def validate_probe_sandbox(pr: dict[str, Any]) -> None:
+    """Validate symbol, sources, and compiler flags against strict sandbox allowlists."""
+    tc = str(pr.get("toolchain") or "").strip()
+    sym = str(pr.get("symbol") or "").strip()
+    if not _SAFE_SYMBOL.match(sym):
+        raise ProbeError(f"probe.symbol contains invalid characters: {sym!r}")
+    validate_probe_source(str(pr.get("source_a") or ""), "probe.source_a")
+    if pr.get("source_b") is not None:
+        validate_probe_source(str(pr.get("source_b") or ""), "probe.source_b")
+    validate_probe_flags(str(pr.get("flags") or ""), tc, "probe.flags")
+    if pr.get("flags_b"):
+        validate_probe_flags(str(pr.get("flags_b") or ""), tc, "probe.flags_b")
+
+
+def _posix_rlimit_preexec():
+    """Apply per-process POSIX resource caps inside Linux compiler sandboxes (no-op on Windows)."""
+    if os.name != "posix":
+        return None
+    try:
+        import resource
+    except ImportError:
+        return None
+
+    def _apply() -> None:
+        # Cap CPU time (25s), max output file size (16 MB), and open file descriptors (64)
+        for lim, soft, hard in (
+            (resource.RLIMIT_CPU, 25, 28),
+            (resource.RLIMIT_FSIZE, 16 * 1024 * 1024, 16 * 1024 * 1024),
+            (resource.RLIMIT_NOFILE, 64, 64),
+        ):
+            try:
+                cur_s, cur_h = resource.getrlimit(lim)
+                if cur_h != resource.RLIM_INFINITY:
+                    hard = min(hard, cur_h)
+                    soft = min(soft, hard)
+                resource.setrlimit(lim, (soft, hard))
+            except (ValueError, OSError):
+                pass
+
+    return _apply
+
+
+def _sanitize_error(msg: str, work: pathlib.Path | None = None) -> str:
+    """Strip temporary workdir paths from compiler diagnostics before storing or returning them."""
+    out = str(msg or "")
+    if work is not None:
+        out = out.replace(str(work), "<sandbox>")
+    out = re.sub(r"/tmp/odl_probe_[A-Za-z0-9_]+", "<sandbox>", out)
+    return out.strip()[:600]
 
 # MSVC MASM listing parser (/FA)
 _MSVC_PROC = re.compile(r"^([^\s;]+)\s+PROC\b")
@@ -134,6 +285,9 @@ def validate_probe_doc(doc: dict[str, Any]) -> dict[str, Any]:
         raise ProbeError(f"probe sources must be at most {MAX_SOURCE_BYTES} bytes each")
     if src_a.strip() == src_b.strip() and flags_a == flags_b:
         raise ProbeError("probe A and B must differ in either source or compiler flags")
+
+    # Strict compiler sandbox allowlists (headers, directives, flags, symbol name)
+    validate_probe_sandbox(pr)
 
     # Clean-room & secret guard on every prose and source field
     for field, val in (
@@ -410,10 +564,20 @@ def _compile_side(
     obj_path = work / f"{tag}.o" if tc.driver != "msvc" else work / f"{tag}.obj"
     src_path.write_text(source, encoding="utf-8", newline="\n")
 
-    flag_tokens = list(tc.extra_flags) + shlex.split(flags, posix=(tc.driver != "msvc"))
+    flag_tokens = list(tc.extra_flags) + validate_probe_flags(flags, tc.id, "flags")
     env = os.environ.copy()
     env.update(tc.env)
     wrap = list(tc.wrapper)
+    run_kw: dict[str, Any] = {
+        "cwd": str(work),
+        "env": env,
+        "capture_output": True,
+        "text": True,
+        "timeout": COMPILE_TIMEOUT,
+    }
+    preexec = _posix_rlimit_preexec()
+    if preexec is not None:
+        run_kw["preexec_fn"] = preexec
 
     if tc.driver == "msvc":
         if tc.include_dirs:
@@ -425,10 +589,10 @@ def _compile_side(
             *flag_tokens,
             str(src_path),
         ]
-        p = subprocess.run(cmd, cwd=str(work), env=env, capture_output=True, text=True, timeout=COMPILE_TIMEOUT)
+        p = subprocess.run(cmd, **run_kw)
         if p.returncode != 0 or not asm_path.is_file():
-            msg = ((p.stdout or "") + "\n" + (p.stderr or "")).strip()
-            raise ProbeError(f"MSVC compile failed for {tag} (exit {p.returncode}): {msg[:600]}")
+            msg = _sanitize_error((p.stdout or "") + "\n" + (p.stderr or ""), work)
+            raise ProbeError(f"MSVC compile failed for {tag} (exit {p.returncode}): {msg}")
         return extract_msvc_proc(asm_path.read_text(encoding="utf-8", errors="replace"), symbol)
 
     if tc.driver in ("gcc", "clang"):
@@ -436,53 +600,53 @@ def _compile_side(
             dis = _find_disassembler(tc)
             if dis:
                 cmd = [*wrap, tc.compiler, "-c", *flag_tokens, "-o", obj_path.name, src_path.name]
-                p = subprocess.run(cmd, cwd=str(work), env=env, capture_output=True, text=True, timeout=COMPILE_TIMEOUT)
+                p = subprocess.run(cmd, **run_kw)
                 if p.returncode != 0 or not obj_path.is_file():
-                    msg = ((p.stdout or "") + "\n" + (p.stderr or "")).strip()
-                    raise ProbeError(f"{tc.driver} compile failed for {tag} (exit {p.returncode}): {msg[:600]}")
+                    msg = _sanitize_error((p.stdout or "") + "\n" + (p.stderr or ""), work)
+                    raise ProbeError(f"{tc.driver} compile failed for {tag} (exit {p.returncode}): {msg}")
                 dargs = _objdump_extra_args(dis, tc)
-                dp = subprocess.run([*dis, "-d", "-r", *dargs, obj_path.name], cwd=str(work), env=env, capture_output=True, text=True, timeout=COMPILE_TIMEOUT)
+                dp = subprocess.run([*dis, "-d", "-r", *dargs, obj_path.name], **run_kw)
                 if dp.returncode != 0 or not dp.stdout.strip():
-                    raise ProbeError(f"{tc.driver} disassemble failed for {tag}: {(dp.stderr or dp.stdout)[:400]}")
+                    raise ProbeError(f"{tc.driver} disassemble failed for {tag}: {_sanitize_error(dp.stderr or dp.stdout, work)[:400]}")
                 return extract_objdump_proc(dp.stdout, symbol)
         cmd = [*wrap, tc.compiler, "-S", "-o", str(asm_path), *flag_tokens, str(src_path)]
-        p = subprocess.run(cmd, cwd=str(work), env=env, capture_output=True, text=True, timeout=COMPILE_TIMEOUT)
+        p = subprocess.run(cmd, **run_kw)
         if p.returncode != 0 or not asm_path.is_file():
-            msg = ((p.stdout or "") + "\n" + (p.stderr or "")).strip()
-            raise ProbeError(f"{tc.driver} compile failed for {tag} (exit {p.returncode}): {msg[:600]}")
+            msg = _sanitize_error((p.stdout or "") + "\n" + (p.stderr or ""), work)
+            raise ProbeError(f"{tc.driver} compile failed for {tag} (exit {p.returncode}): {msg}")
         return extract_gnu_proc(asm_path.read_text(encoding="utf-8", errors="replace"), symbol)
 
     if tc.driver == "mwcc":
         # CodeWarrior PPC: compile to ELF object + disassemble with `-dis` (or configured objdump)
         cmd = [*wrap, tc.compiler, "-c", "-proc", "gekko", *flag_tokens, "-o", str(obj_path), str(src_path)]
-        p = subprocess.run(cmd, cwd=str(work), env=env, capture_output=True, text=True, timeout=COMPILE_TIMEOUT)
+        p = subprocess.run(cmd, **run_kw)
         if p.returncode != 0 or not obj_path.is_file():
-            msg = ((p.stdout or "") + "\n" + (p.stderr or "")).strip()
-            raise ProbeError(f"MWCC compile failed for {tag} (exit {p.returncode}): {msg[:600]}")
+            msg = _sanitize_error((p.stdout or "") + "\n" + (p.stderr or ""), work)
+            raise ProbeError(f"MWCC compile failed for {tag} (exit {p.returncode}): {msg}")
         dis = _find_disassembler(tc)
         if dis:
-            dp = subprocess.run([*dis, "-d", "-r", obj_path.name], cwd=str(work), env=env, capture_output=True, text=True, timeout=COMPILE_TIMEOUT)
+            dp = subprocess.run([*dis, "-d", "-r", obj_path.name], **run_kw)
             if dp.returncode == 0 and dp.stdout.strip():
                 return extract_objdump_proc(dp.stdout, symbol)
         # Fallback: CodeWarrior built-in disassembler `-dis`
-        dp = subprocess.run([*wrap, tc.compiler, "-dis", str(obj_path)], cwd=str(work), env=env, capture_output=True, text=True, timeout=COMPILE_TIMEOUT)
+        dp = subprocess.run([*wrap, tc.compiler, "-dis", str(obj_path)], **run_kw)
         if dp.returncode != 0:
-            raise ProbeError(f"MWCC disassemble failed for {tag}: {(dp.stderr or dp.stdout)[:400]}")
+            raise ProbeError(f"MWCC disassemble failed for {tag}: {_sanitize_error(dp.stderr or dp.stdout, work)[:400]}")
         return extract_mwcc_proc(dp.stdout, symbol)
 
     if tc.driver == "ido":
         # SGI IDO 5.3 MIPS: compile `.c` -> `.o` then disassemble with objdump/llvm-objdump `-d -r`
         cmd = [*wrap, tc.compiler, "-c", *flag_tokens, "-o", obj_path.name, src_path.name]
-        p = subprocess.run(cmd, cwd=str(work), env=env, capture_output=True, text=True, timeout=COMPILE_TIMEOUT)
+        p = subprocess.run(cmd, **run_kw)
         if p.returncode != 0 or not obj_path.is_file():
-            msg = ((p.stdout or "") + "\n" + (p.stderr or "")).strip()
-            raise ProbeError(f"IDO compile failed for {tag} (exit {p.returncode}): {msg[:600]}")
+            msg = _sanitize_error((p.stdout or "") + "\n" + (p.stderr or ""), work)
+            raise ProbeError(f"IDO compile failed for {tag} (exit {p.returncode}): {msg}")
         dis = _find_disassembler(tc)
         if not dis:
             raise ProbeError("IDO driver requires objdump or llvm-objdump (set toolchain.disassembler or install binutils/llvm)")
-        dp = subprocess.run([*dis, "-d", "-r", obj_path.name], cwd=str(work), env=env, capture_output=True, text=True, timeout=COMPILE_TIMEOUT)
+        dp = subprocess.run([*dis, "-d", "-r", obj_path.name], **run_kw)
         if dp.returncode != 0 or not dp.stdout.strip():
-            raise ProbeError(f"IDO disassemble failed for {tag}: {(dp.stderr or dp.stdout)[:400]}")
+            raise ProbeError(f"IDO disassemble failed for {tag}: {_sanitize_error(dp.stderr or dp.stdout, work)[:400]}")
         return extract_objdump_proc(dp.stdout, symbol)
 
     if tc.driver == "command":
@@ -493,14 +657,14 @@ def _compile_side(
             src=str(src_path),
             asm=str(asm_path),
             obj=str(obj_path),
-            flags=flags,
+            flags=" ".join(flag_tokens),
             symbol=symbol,
         )
         cmd = shlex.split(rendered, posix=(os.name != "nt"))
-        p = subprocess.run(cmd, cwd=str(work), env=env, capture_output=True, text=True, timeout=COMPILE_TIMEOUT)
+        p = subprocess.run(cmd, **run_kw)
         if p.returncode != 0:
-            msg = ((p.stdout or "") + "\n" + (p.stderr or "")).strip()
-            raise ProbeError(f"command driver failed for {tag} (exit {p.returncode}): {msg[:600]}")
+            msg = _sanitize_error((p.stdout or "") + "\n" + (p.stderr or ""), work)
+            raise ProbeError(f"command driver failed for {tag} (exit {p.returncode}): {msg}")
         text = asm_path.read_text(encoding="utf-8", errors="replace") if asm_path.is_file() else (p.stdout or "")
         return _extract_by_parser(tc.parser or "objdump", text, symbol)
 

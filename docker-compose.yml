@@ -20,6 +20,9 @@ services:
       GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
     ports:
       - "8096:8080"
+    networks:
+      - default
+      - odl-internal
     volumes:
       - odl-data:/data
     read_only: true
@@ -37,22 +40,35 @@ services:
         max-size: "10m"
         max-file: "3"
 
-  odl-checker:
-    build:
-      context: .
-      dockerfile: Dockerfile.checker
-    image: open-decomp-library-checker:latest
-    container_name: open-decomp-library-checker
+  # Network-only checker relay: polls http://odl:8080 on the internal-only Docker bridge
+  # (zero internet/LAN access, zero compilers, zero /data access) and exchanges JSON via /spool.
+  odl-relay:
+    image: open-decomp-library:latest
+    container_name: open-decomp-library-relay
     restart: unless-stopped
     depends_on:
       - odl
+    user: "10002:10002"
+    command:
+      - python
+      - -m
+      - odl
+      - checker-relay
+      - --spool
+      - /spool
     environment:
       ODL_URL: http://odl:8080
       ODL_CHECKER_INTERVAL: "30"
       ODL_CHECKER_KEY: ${ODL_CHECKER_KEY:-}
+    networks:
+      - odl-internal
+    volumes:
+      - odl-spool:/spool
     read_only: true
     tmpfs:
-      - /tmp:rw,exec,size=256m
+      - /tmp:rw,noexec,nosuid,size=32m
+    mem_limit: 128m
+    pids_limit: 32
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -65,5 +81,40 @@ services:
         max-size: "10m"
         max-file: "3"
 
+  # Air-gapped offline compiler sandbox: ZERO network interfaces (`network_mode: none`),
+  # ZERO API keys, ZERO /data access — compiles /spool/inbox -> /spool/outbox only.
+  odl-compiler:
+    build:
+      context: .
+      dockerfile: Dockerfile.checker
+    image: open-decomp-library-checker:latest
+    container_name: open-decomp-library-compiler
+    restart: unless-stopped
+    network_mode: none
+    volumes:
+      - odl-spool:/spool
+    read_only: true
+    tmpfs:
+      - /tmp:rw,exec,nosuid,nodev,size=256m
+    mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 64
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    labels:
+      com.centurylinklabs.watchtower.enable: "false"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  odl-internal:
+    internal: true
+
 volumes:
   odl-data:
+  odl-spool:

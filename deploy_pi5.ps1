@@ -75,6 +75,9 @@ services:
       GITHUB_CLIENT_SECRET: `${GITHUB_CLIENT_SECRET:-}
     ports:
       - "${Port}:8080"
+    networks:
+      - default
+      - odl-internal
     volumes:
       - odl-data:/data
     read_only: true
@@ -92,20 +95,34 @@ services:
         max-size: "10m"
         max-file: "3"
 
-  odl-checker:
+  odl-relay:
     platform: linux/arm64
-    image: $CHECKER_IMAGE
-    container_name: open-decomp-library-checker
+    image: $IMAGE
+    container_name: open-decomp-library-relay
     restart: unless-stopped
     depends_on:
       - odl
+    user: "10002:10002"
+    command:
+      - python
+      - -m
+      - odl
+      - checker-relay
+      - --spool
+      - /spool
     environment:
       ODL_URL: http://odl:8080
       ODL_CHECKER_INTERVAL: "30"
       ODL_CHECKER_KEY: `${ODL_CHECKER_KEY:-}
+    networks:
+      - odl-internal
+    volumes:
+      - odl-spool:/spool
     read_only: true
     tmpfs:
-      - /tmp:rw,exec,size=256m
+      - /tmp:rw,noexec,nosuid,size=32m
+    mem_limit: 128m
+    pids_limit: 32
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -118,8 +135,39 @@ services:
         max-size: "10m"
         max-file: "3"
 
+  odl-compiler:
+    platform: linux/arm64
+    image: $CHECKER_IMAGE
+    container_name: open-decomp-library-compiler
+    restart: unless-stopped
+    network_mode: none
+    volumes:
+      - odl-spool:/spool
+    read_only: true
+    tmpfs:
+      - /tmp:rw,exec,nosuid,nodev,size=256m
+    mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 64
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    labels:
+      com.centurylinklabs.watchtower.enable: "false"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  odl-internal:
+    internal: true
+
 volumes:
   odl-data:
+  odl-spool:
 "@
 
 # 4. Create or update stack `open-decomp-library` on env 12 (never touching any other stack)
@@ -162,7 +210,7 @@ if ($existing) {
             "provisioned sidecar ODL_CHECKER_KEY id=$($parsed.key_id) into stack env (value suppressed)"
         }
     }
-    $body = @{ stackFileContent = $compose; env = $stackEnv; prune = $false; pullImage = $false } | ConvertTo-Json -Depth 6
+    $body = @{ stackFileContent = $compose; env = $stackEnv; prune = $true; pullImage = $false } | ConvertTo-Json -Depth 6
     $u = Invoke-RestMethod -SkipCertificateCheck -Method Put `
         -Uri "$PB/stacks/${sid}?endpointId=$ENVID" -Headers $PH -ContentType 'application/json' -Body $body -TimeoutSec 300
     "stack updated: $($u.Name) (id $($u.Id))"
@@ -188,9 +236,12 @@ foreach ($i in 1..20) {
 }
 "container: image=$($c.Image) state=$($c.State) status=$($c.Status)"
 if (-not $ok) { throw "container did not become healthy within 60s" }
-$fc = [uri]::EscapeDataString('{"name":["open-decomp-library-checker"]}')
+$fr = [uri]::EscapeDataString('{"name":["^/open-decomp-library-relay$"]}')
+$cr = @(PGet "/endpoints/$ENVID/docker/containers/json?filters=$fr") | Select-Object -First 1
+if ($cr) { "relay container: image=$($cr.Image) state=$($cr.State) status=$($cr.Status)" }
+$fc = [uri]::EscapeDataString('{"name":["^/open-decomp-library-compiler$"]}')
 $cc = @(PGet "/endpoints/$ENVID/docker/containers/json?filters=$fc") | Select-Object -First 1
-if ($cc) { "checker container: image=$($cc.Image) state=$($cc.State) status=$($cc.Status)" }
+if ($cc) { "compiler container: image=$($cc.Image) state=$($cc.State) status=$($cc.Status)" }
 
 # 6. Verify live HTTP endpoints & MCP
 $hz = Invoke-RestMethod -Uri "$BaseUrl/healthz" -TimeoutSec 15

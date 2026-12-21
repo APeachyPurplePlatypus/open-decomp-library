@@ -1,13 +1,13 @@
-# The Open Decompilation Library — Sidecar Live Compiler Verification Worker
-# Runs alongside the ODL web/MCP container in the same Docker stack (no DB mount, non-root, cap_drop ALL).
-# Houses real cross-compilers (ARM GBA/NDS GCC, MIPS LE PS1/PS2 GCC, x86-64 GCC, Clang + llvm-objdump)
-# and continuously certifies clean-room synthetic probes via http://odl:8080/api/v1/pending_checks.
+# The Open Decompilation Library — Air-Gapped Offline Compiler Worker (`odl-compiler`)
+# Runs with `network_mode: none`, ZERO API keys, ZERO database access, read-only rootfs,
+# cap_drop: ALL, mem_limit, cpus, and pids_limit. Communicates ONLY via `/spool` JSON files
+# with the network-only `odl-relay` sidecar container.
 FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    ODL_URL=http://odl:8080 \
-    ODL_CHECKER_INTERVAL=30
+    ODL_SPOOL=/spool \
+    ODL_WORKER_INTERVAL=1.5
 
 RUN apt-get update \
  && ARCH="$(dpkg --print-architecture)" \
@@ -20,13 +20,16 @@ RUN apt-get update \
       clang \
       llvm \
  && rm -rf /var/lib/apt/lists/* \
- && useradd --system --uid 10002 --user-group --home-dir /app --shell /usr/sbin/nologin checker
+ && useradd --system --uid 10002 --user-group --home-dir /app --shell /usr/sbin/nologin checker \
+ && mkdir -p /spool/inbox /spool/outbox \
+ && chown -R 10002:10002 /spool
 
 WORKDIR /app
 COPY odl/ /app/odl/
 COPY profiles/ /app/profiles/
 COPY pyproject.toml /app/
 
-USER checker
+USER 10002:10002
+VOLUME ["/spool"]
 
-CMD ["sh", "-c", "if [ -z \"$ODL_CHECKER_KEY\" ]; then echo 'ODL_CHECKER_KEY not set; waiting...' >&2; sleep 30; exit 1; fi; exec python -m odl checker --url \"$ODL_URL\" --interval \"${ODL_CHECKER_INTERVAL:-30}\""]
+CMD ["python", "-m", "odl", "checker-worker", "--spool", "/spool"]

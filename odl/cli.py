@@ -347,6 +347,40 @@ def _cmd_checker(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_checker_relay(args: argparse.Namespace) -> int:
+    url = (args.url or os.environ.get("ODL_URL") or "").strip()
+    key = (os.environ.get("ODL_CHECKER_KEY") or os.environ.get("ODL_API_KEY") or "").strip()
+    if not url:
+        print("odl checker-relay requires --url (or ODL_URL).", file=sys.stderr)
+        return 2
+    if not key and not args.dry_run:
+        print("odl checker-relay requires ODL_CHECKER_KEY in the environment.", file=sys.stderr)
+        return 2
+    if args.once:
+        res = checkerm.run_relay_once(url, key, args.spool, dry_run=args.dry_run, toolchain_filter=args.toolchain or "")
+        print(f"done: pending={res['pending']} checked={res['checked']} passed={res['passed']} failed={res['failed']} skipped={res['skipped']}")
+        return 1 if res["failed"] else 0
+    iv = args.interval if args.interval is not None else int(os.environ.get("ODL_CHECKER_INTERVAL") or "30")
+    checkerm.run_relay_loop(url, key, args.spool, interval=iv, dry_run=args.dry_run, toolchain_filter=args.toolchain or "")
+    return 0
+
+
+def _cmd_checker_worker(args: argparse.Namespace) -> int:
+    from . import compiler_worker as cwm
+    reg = tcm.discover_toolchains(config_path=args.toolchains)
+    if not reg:
+        print("no local compiler toolchains discovered.", file=sys.stderr)
+        return 2
+    if args.once:
+        cwm.write_capabilities(args.spool, reg)
+        n = cwm.run_worker_once(args.spool, reg)
+        print(f"done: processed={n}")
+        return 0
+    iv = args.interval if args.interval is not None else float(os.environ.get("ODL_WORKER_INTERVAL") or "1.5")
+    cwm.run_worker_loop(args.spool, reg, poll_interval=iv)
+    return 0
+
+
 def _cmd_backup(args: argparse.Namespace) -> int:
     res = backupm.backup_sqlite(args.db, args.dir or None, keep=args.keep)
     print(json.dumps(res, indent=2))
@@ -485,6 +519,20 @@ def main(argv: list[str] | None = None) -> int:
     p_chk.add_argument("--toolchain", default="", help="Only verify probes for this toolchain slug")
     p_chk.add_argument("--toolchains", help="Path to a toolchains.json registry")
 
+    p_rel = sub.add_parser("checker-relay", help="Network-only sidecar relay: polls ODL and dispatches jobs via /spool (zero compilers)")
+    p_rel.add_argument("--url", default="", help="ODL server URL (or ODL_URL)")
+    p_rel.add_argument("--spool", default="/spool", help="Shared spool directory path")
+    p_rel.add_argument("--once", action="store_true", help="Run one relay pass and exit")
+    p_rel.add_argument("--dry-run", action="store_true", help="Dispatch jobs without posting verdicts")
+    p_rel.add_argument("--interval", type=int, default=None, help="Polling interval in seconds (or ODL_CHECKER_INTERVAL)")
+    p_rel.add_argument("--toolchain", default="", help="Only relay probes for this toolchain slug")
+
+    p_wrk = sub.add_parser("checker-worker", help="Air-gapped offline compiler worker: compiles /spool/inbox -> /spool/outbox (zero network)")
+    p_wrk.add_argument("--spool", default="/spool", help="Shared spool directory path")
+    p_wrk.add_argument("--once", action="store_true", help="Process queued jobs once and exit")
+    p_wrk.add_argument("--interval", type=float, default=None, help="Spool poll interval in seconds (or ODL_WORKER_INTERVAL)")
+    p_wrk.add_argument("--toolchains", help="Path to a toolchains.json registry")
+
     p_bk = sub.add_parser("backup", help="Take an atomic, integrity-checked online SQLite snapshot")
     p_bk.add_argument("--db", required=True)
     p_bk.add_argument("--dir", default="", help="Output backup directory (default: <db_dir>/backups)")
@@ -528,6 +576,10 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_distill_board(args)
     if args.cmd == "checker":
         return _cmd_checker(args)
+    if args.cmd == "checker-relay":
+        return _cmd_checker_relay(args)
+    if args.cmd == "checker-worker":
+        return _cmd_checker_worker(args)
     if args.cmd == "backup":
         return _cmd_backup(args)
     if args.cmd == "serve":

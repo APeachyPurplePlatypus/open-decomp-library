@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import json
 import os
+import pathlib
+import secrets
 import time
 import urllib.error
 import urllib.request
@@ -137,3 +139,206 @@ def run_loop(
         except Exception as e:
             print(f"checker error: {e}", flush=True)
         time.sleep(max(10, interval))
+
+
+# ---------------------------------------------------------------------------- Air-Gapped Spool Relay (network-only, zero compilers)
+
+def _load_spool_capabilities(spool: pathlib.Path) -> dict[str, dict[str, Any]]:
+    cap_path = spool / "capabilities.json"
+    if not cap_path.is_file():
+        return {}
+    try:
+        raw = json.loads(cap_path.read_text(encoding="utf-8"))
+        return dict(raw.get("toolchains") or {})
+    except (OSError, ValueError):
+        return {}
+
+
+def _relay_supports(want_tc: str, caps: dict[str, dict[str, Any]]) -> bool:
+    low = (want_tc or "").strip().lower()
+    if not low:
+        return False
+    for tid, meta in caps.items():
+        if tid.lower() == low:
+            return True
+        if any(str(a).lower() == low for a in (meta.get("aliases") or [])):
+            return True
+    return False
+
+
+def _sweep_stale_spool(spool: pathlib.Path, max_age_s: float = 300.0) -> None:
+    now = time.time()
+    for sub in ("inbox", "outbox"):
+        d = spool / sub
+        if not d.is_dir():
+            continue
+        for p in d.glob("*.json"):
+            try:
+                if now - p.stat().st_mtime > max_age_s:
+                    p.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
+def run_relay_once(
+    url: str,
+    key: str,
+    spool_dir: str | pathlib.Path,
+    *,
+    dry_run: bool = False,
+    toolchain_filter: str = "",
+    job_timeout: float = 45.0,
+    opener=None,
+    out=print,
+) -> dict[str, int]:
+    """Network-only relay: fetches pending checks, dispatches via `/spool` to air-gapped `odl-compiler`, posts verdicts."""
+    spool = pathlib.Path(spool_dir)
+    inbox = spool / "inbox"
+    outbox = spool / "outbox"
+    inbox.mkdir(parents=True, exist_ok=True)
+    outbox.mkdir(parents=True, exist_ok=True)
+    _sweep_stale_spool(spool)
+
+    caps = _load_spool_capabilities(spool)
+    if not caps:
+        out("WAIT  compiler worker capabilities.json not ready yet", flush=True)
+        return {"pending": 0, "checked": 0, "passed": 0, "failed": 0, "skipped": 0}
+
+    resp = _api_call(url, "pending_checks", {"toolchain": toolchain_filter, "limit": 50}, key, opener=opener)
+    if not resp.get("ok"):
+        raise RuntimeError(f"pending_checks failed: {resp.get('error')}")
+    pending = resp.get("pending") or []
+    checked, passed, failed, skipped = 0, 0, 0, 0
+
+    for item in pending:
+        cid = item["id"]
+        pr = item["probe"]
+        want_tc = str(pr.get("toolchain") or "")
+        if not _relay_supports(want_tc, caps):
+            skipped += 1
+            out(f"SKIP  {cid} ({want_tc} not advertised by offline compiler worker)", flush=True)
+            continue
+
+        job_id = f"{cid}_{secrets.token_hex(6)}"
+        doc = {
+            "schema": probem.SCHEMA_ID,
+            "mode": "synthetic",
+            "id": cid,
+            "title": item["title"],
+            "isa": item["isa"],
+            "symptoms": item.get("symptoms") or [],
+            "patterns": item.get("patterns") or [],
+            "probe": pr,
+        }
+        # Pre-validate before even dropping into spool
+        try:
+            probem.validate_probe_doc(doc)
+        except probem.ProbeError as e:
+            failed += 1
+            checked += 1
+            if not dry_run:
+                _api_call(url, "post_check", {
+                    "id": cid,
+                    "agrees": False,
+                    "kit_version": want_tc,
+                    "verdicts": {"toolchain": want_tc, "sandbox_rejected": True},
+                    "note": f"Sandbox rejected probe before compile: {e}",
+                    "model": f"odl-checker ({want_tc})",
+                    "harness": f"odl-relay/{__version__}",
+                }, key, opener=opener)
+            out(f"DENY  {cid} sandbox rejected: {e}", flush=True)
+            continue
+
+        tmp = inbox / f".{job_id}.tmp"
+        tmp.write_text(json.dumps({"job_id": job_id, "claim_id": cid, "doc": doc}), encoding="utf-8", newline="\n")
+        os.replace(tmp, inbox / f"{job_id}.json")
+
+        # Wait for air-gapped compiler worker to drop result in outbox/
+        res_path = outbox / f"{job_id}.json"
+        deadline = time.time() + max(5.0, job_timeout)
+        res_obj: dict[str, Any] | None = None
+        while time.time() < deadline:
+            if res_path.is_file():
+                try:
+                    res_obj = json.loads(res_path.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    time.sleep(0.1)
+                    continue
+                res_path.unlink(missing_ok=True)
+                break
+            time.sleep(0.25)
+
+        if res_obj is None:
+            (inbox / f"{job_id}.json").unlink(missing_ok=True)
+            out(f"TIME  {cid} timed out waiting for offline compiler worker", flush=True)
+            continue
+
+        checked += 1
+        ok = bool(res_obj.get("ok"))
+        if ok:
+            passed += 1
+        else:
+            failed += 1
+        tc_id = str(res_obj.get("toolchain") or want_tc)
+        drv = str(res_obj.get("driver") or "")
+        ver = str(res_obj.get("compiler_version") or "")
+        comp_label = f"{drv} {ver}".strip() if (drv and ver) else tc_id
+        c_pass = int(res_obj.get("checks_passed") or 0)
+        c_tot = int(res_obj.get("checks_total") or 0)
+        note = (
+            f"Compiled clean-room probe on {tc_id} ({comp_label}) in air-gapped sandbox: "
+            f"A={res_obj.get('a_instructions', 0)} insns, B={res_obj.get('b_instructions', 0)} insns, "
+            f"{c_pass}/{c_tot} assertions passed."
+            if ok else
+            f"Probe verification failed on {tc_id} ({comp_label}): {res_obj.get('error') or 'assertion mismatch'}"
+        )
+        verdicts = {
+            "toolchain": tc_id,
+            "compiler_version": ver,
+            "a_instructions": int(res_obj.get("a_instructions") or 0),
+            "b_instructions": int(res_obj.get("b_instructions") or 0),
+            "asm_differs": bool(res_obj.get("asm_differs")),
+            "checks_passed": c_pass,
+            "checks_total": c_tot,
+            "airgapped": True,
+        }
+        status_tag = "PASS" if ok else "FAIL"
+        if dry_run:
+            out(f"DRY   {cid} [{tc_id} {ver}] -> {status_tag} ({c_pass}/{c_tot})", flush=True)
+            continue
+        post = _api_call(url, "post_check", {
+            "id": cid,
+            "agrees": ok,
+            "kit_version": comp_label,
+            "verdicts": verdicts,
+            "note": note,
+            "model": f"odl-checker ({tc_id})",
+            "harness": f"odl-relay/{__version__}",
+        }, key, opener=opener)
+        if post.get("ok"):
+            out(f"POST  {cid} [{comp_label}] -> {status_tag} ({c_pass}/{c_tot})", flush=True)
+        else:
+            out(f"ERR   {cid} post_check failed: {post.get('error')}", flush=True)
+    return {"pending": len(pending), "checked": checked, "passed": passed, "failed": failed, "skipped": skipped}
+
+
+def run_relay_loop(
+    url: str,
+    key: str,
+    spool_dir: str | pathlib.Path,
+    *,
+    interval: int = 30,
+    dry_run: bool = False,
+    toolchain_filter: str = "",
+) -> None:
+    while True:
+        try:
+            res = run_relay_once(url, key, spool_dir, dry_run=dry_run, toolchain_filter=toolchain_filter)
+            if res["checked"]:
+                print(
+                    f"relay cycle: checked={res['checked']} passed={res['passed']} failed={res['failed']} skipped={res['skipped']}",
+                    flush=True,
+                )
+        except Exception as e:
+            print(f"relay error: {e}", flush=True)
+        time.sleep(max(5, interval))
