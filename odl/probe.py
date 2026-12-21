@@ -289,6 +289,7 @@ def extract_objdump_proc(asm_text: str, symbol: str) -> CompiledAsm:
         im = _OBJDUMP_INSN.match(raw)
         if im:
             body = im.group(1).split("#", 1)[0].split(";", 1)[0].strip()
+            body = re.sub(r"\s+<[^>]+>$", "", body).strip()
             if not body:
                 continue
             norm = re.sub(r"\s+", " ", body).strip().lower()
@@ -415,7 +416,7 @@ def _compile_side(tc: tcm.Toolchain, source: str, flags: str, symbol: str, tag: 
             raise ProbeError(f"MWCC compile failed for {tag} (exit {p.returncode}): {msg[:600]}")
         dis = _find_disassembler(tc)
         if dis:
-            dp = subprocess.run([*dis, "-d", "-r", str(obj_path)], cwd=str(work), env=env, capture_output=True, text=True, timeout=COMPILE_TIMEOUT)
+            dp = subprocess.run([*dis, "-d", "-r", obj_path.name], cwd=str(work), env=env, capture_output=True, text=True, timeout=COMPILE_TIMEOUT)
             if dp.returncode == 0 and dp.stdout.strip():
                 return extract_objdump_proc(dp.stdout, symbol)
         # Fallback: CodeWarrior built-in disassembler `-dis`
@@ -426,7 +427,7 @@ def _compile_side(tc: tcm.Toolchain, source: str, flags: str, symbol: str, tag: 
 
     if tc.driver == "ido":
         # SGI IDO 5.3 MIPS: compile `.c` -> `.o` then disassemble with objdump/llvm-objdump `-d -r`
-        cmd = [*wrap, tc.compiler, "-c", *flag_tokens, "-o", str(obj_path), str(src_path)]
+        cmd = [*wrap, tc.compiler, "-c", *flag_tokens, "-o", obj_path.name, src_path.name]
         p = subprocess.run(cmd, cwd=str(work), env=env, capture_output=True, text=True, timeout=COMPILE_TIMEOUT)
         if p.returncode != 0 or not obj_path.is_file():
             msg = ((p.stdout or "") + "\n" + (p.stderr or "")).strip()
@@ -434,7 +435,7 @@ def _compile_side(tc: tcm.Toolchain, source: str, flags: str, symbol: str, tag: 
         dis = _find_disassembler(tc)
         if not dis:
             raise ProbeError("IDO driver requires objdump or llvm-objdump (set toolchain.disassembler or install binutils/llvm)")
-        dp = subprocess.run([*dis, "-d", "-r", str(obj_path)], cwd=str(work), env=env, capture_output=True, text=True, timeout=COMPILE_TIMEOUT)
+        dp = subprocess.run([*dis, "-d", "-r", obj_path.name], cwd=str(work), env=env, capture_output=True, text=True, timeout=COMPILE_TIMEOUT)
         if dp.returncode != 0 or not dp.stdout.strip():
             raise ProbeError(f"IDO disassemble failed for {tag}: {(dp.stderr or dp.stdout)[:400]}")
         return extract_objdump_proc(dp.stdout, symbol)
@@ -561,7 +562,7 @@ def verify_probe(doc: dict[str, Any], registry: dict[str, tcm.Toolchain]) -> Pro
     symbol = str(pr["symbol"]).strip()
 
     try:
-        with tempfile.TemporaryDirectory(prefix="odl_probe_") as td:
+        with tempfile.TemporaryDirectory(prefix="odl_probe_", ignore_cleanup_errors=True) as td:
             work = pathlib.Path(td)
             a_asm = _compile_side(tc, src_a, flags_a, symbol, "side_a", work)
             b_asm = _compile_side(tc, src_b, flags_b, symbol, "side_b", work)

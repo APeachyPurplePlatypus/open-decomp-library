@@ -8,13 +8,13 @@
   "symptoms": ["flags", "frame-size"],
   "patterns": ["epilogue-restore"],
   "fix": "Switch between -O4,p (speed) and -O4,s (size) when _savegpr/_restgpr helpers appear on one side only.",
-  "notes": "Clean-room PowerPC MWCC prologue/epilogue helper contrast.",
+  "notes": "Clean-room PowerPC MWCC 2.4.7 prologue/epilogue helper contrast: with 3 callee-saved GPRs, -O4,s emits _savegpr_29/_restgpr_29 while -O4,p saves r29..r31 inline (5+ GPRs use helpers under both unless -use_lmw_stmw on).",
   "probe": {
     "toolchain": "ppc/mwcc-2.4.7",
     "flags": "-O4,s",
     "flags_b": "-O4,p",
     "symbol": "call_chain",
-    "source_a": "extern int ext_fn(int);\nint call_chain(int a, int b, int c, int d) {\n    int s = ext_fn(a);\n    s += ext_fn(b);\n    s += ext_fn(c);\n    return s + ext_fn(d) + a + b + c + d;\n}\n",
+    "source_a": "extern int ext_fn(int);\nint call_chain(int a, int b) {\n    int s = ext_fn(a);\n    return s + ext_fn(b) + a + b;\n}\n",
     "oracle": "asm-contrast",
     "expect": {
       "asm_differs": true,

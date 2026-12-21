@@ -8,13 +8,13 @@
   "symptoms": ["x87-fpu-stack", "flags"],
   "patterns": ["simd-move"],
   "fix": "Toggle /arch:SSE vs default x87 on VS2003 (cl 13.10) units when SSE scalar ops disagree with x87 FPU stack ops.",
-  "notes": "Clean-room VS2003 (cl 13.10) probe shared by TES IV: Oblivion and Spore's VS2003-built Havok/RenderWare libraries.",
+  "notes": "Clean-room VS2003 (cl 13.10) probe shared by TES IV: Oblivion and Spore's VS2003-built Havok/RenderWare libraries. Writes via float* out because Win32 x86 float returns still pass through x87 st(0) under /arch:SSE.",
   "probe": {
     "toolchain": "x86/msvc-2003",
     "flags": "/O2 /GS- /Oy /GR-",
     "flags_b": "/O2 /GS- /Oy /GR- /arch:SSE",
     "symbol": "mad_vs2003",
-    "source_a": "extern \"C\" float mad_vs2003(float a, float b, float c) {\n    return a * b + c;\n}\n",
+    "source_a": "extern \"C\" void mad_vs2003(float* out, float a, float b, float c) {\n    *out = a * b + c;\n}\n",
     "oracle": "asm-contrast",
     "expect": {
       "asm_differs": true,
