@@ -119,7 +119,7 @@ def cover_svg(
         f'<text x="{306 - ver_w / 2:.0f}" y="27.5" text-anchor="middle" fill="{acc1}" '
         f'font-family="Ioskeley Mono, monospace" font-size="9.5" font-weight="600">{vtag}</text>'
     ) if vtag else ""
-    fsz = 20 if len(headline or def_head) > 16 else 23
+    fsz = 17.5 if len(headline or def_head) > 18 else (19.5 if len(headline or def_head) > 13 else 22.5)
     return (
         f'<svg viewBox="0 0 320 {h}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="{head}">'
         f'<defs><linearGradient id="{gid}" x1="0" y1="0" x2="1" y2="1">'

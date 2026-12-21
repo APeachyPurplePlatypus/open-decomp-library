@@ -369,8 +369,8 @@ main { max-width: 1380px; margin: 0 auto; padding: 1.25rem 1.75rem 3rem; }
 .shelf-cards {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 1.05rem;
-  padding: 0.75rem 0.9rem 0;
+  gap: 0.9rem;
+  padding: 0.75rem 0.75rem 0;
   align-items: stretch;
   position: relative;
   z-index: 2;
@@ -378,9 +378,8 @@ main { max-width: 1380px; margin: 0 auto; padding: 1.25rem 1.75rem 3rem; }
   border-radius: 8px 8px 0 0;
   background: linear-gradient(180deg, color-mix(in oklab, var(--panel) 55%, transparent) 0%, transparent 100%);
 }
-@media (max-width: 1180px) { .shelf-cards { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
-@media (max-width: 900px)  { .shelf-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-@media (max-width: 640px)  { .shelf-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem; padding: 0 0.35rem; } }
+@media (max-width: 920px)  { .shelf-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 640px)  { .shelf-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem; padding: 0.5rem 0.35rem 0; } }
 @media (max-width: 420px)  { .shelf-cards { grid-template-columns: 1fr; } }
 
 /* The physical wood plank sitting directly underneath each row of volumes */

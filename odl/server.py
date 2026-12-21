@@ -996,6 +996,7 @@ class LibraryApp:
             sh_text = " · ".join(sh_projs[:3]) if sh_projs else "General ABI reference"
             ver_eyebrow = f"{s['compiler'].upper()} {s['version']}".strip()
             cov_title = re.sub(r"\s*\([^)]*\)\s*", " ", s["title"]).strip()
+            cov_title = cov_title.replace("Metrowerks CodeWarrior", "CodeWarrior").replace("Visual C++ .NET", "VC .NET")
             cov = ui.cover_svg(arch, ver_eyebrow, cov_title, arch.upper(), version_tag=f"{ct} CLAIMS", compact=True)
             bar = ui.hbar(ct, max(5, len(claims)), label=f"{ct} claims", tone=tone, small=True)
             flt_txt = f"{s['title']} {s['slug']} {s['isa_pack']} {sh_text}"
@@ -1026,7 +1027,11 @@ class LibraryApp:
             sh_projs = sec_proj_map.get(s["slug"]) or []
             sh_label = (f"Shared by {len(sh_projs)} projects" if len(sh_projs) > 1
                         else (f"Used in {sh_projs[0]}" if len(sh_projs) == 1 else "Cross-project volume"))
-            short_mw = s["title"].split(" ")[0] if s["slug"] in ("mw/havok", "mw/gamebryo", "mw/scaleform", "mw/umbra", "mw/eastl") else s["title"].split("(")[0].strip()
+            short_mw_map = {
+                "mw/havok": "Havok", "mw/gamebryo": "Gamebryo", "mw/scaleform": "Scaleform",
+                "mw/umbra": "Umbra", "mw/renderware": "RenderWare 4", "mw/eastl": "EASTL",
+            }
+            short_mw = short_mw_map.get(s["slug"], s["title"].split("(")[0].strip()[:18])
             role_txt = mw_roles.get(s["slug"], s["title"])
             cov = ui.cover_svg("mw", "MIDDLEWARE SDK", short_mw, "MW", version_tag=f"{ct} CLAIMS", compact=True)
             flt_txt = f"{s['title']} {s['slug']} {role_txt} {' '.join(sh_projs)}"
