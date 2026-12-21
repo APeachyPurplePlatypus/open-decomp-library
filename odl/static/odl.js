@@ -11,10 +11,12 @@
     doc.cookie = name + "=" + encodeURIComponent(val) + "; path=/; max-age=31536000; SameSite=Lax";
   }
 
-  // ------------------------------------------------------------------ Theme & Density switches (Enclave / RobCo / Daylight)
+  // ------------------------------------------------------------------ Theme & Density switches (Amber / Green / Paper)
   function normTheme(t) {
-    if (t === "dark") return "enclave";
-    return (t === "enclave" || t === "robco" || t === "light") ? t : "enclave";
+    if (t === "dark" || t === "enclave") return "amber";
+    if (t === "robco") return "green";
+    if (t === "light") return "paper";
+    return (t === "amber" || t === "green" || t === "paper") ? t : "amber";
   }
   function applyTheme(t) {
     var nt = normTheme(t);
@@ -359,15 +361,74 @@
     if (spines.length) selectSpine(spines[0], false);
   }
 
-  // ------------------------------------------------------------------ Live Enclave Console Shelf Quick-Filter
+  // ------------------------------------------------------------------ Pip-Boy Split-Pane Project Archive Selector
+  var projList = doc.getElementById("odl-proj-list");
+  if (projList) {
+    var projItems = Array.prototype.slice.call(projList.querySelectorAll("[data-proj-item]"));
+    var dTitle = doc.getElementById("odl-dos-title");
+    var dVer = doc.getElementById("odl-dos-ver");
+    var dAcc = doc.getElementById("odl-dos-access");
+    var dTc = doc.getElementById("odl-dos-tc");
+    var dIsa = doc.getElementById("odl-dos-isa");
+    var dMw = doc.getElementById("odl-dos-mw");
+    var dOr = doc.getElementById("odl-dos-oracles");
+    var dPid = doc.getElementById("odl-dos-pid");
+    var dCl = doc.getElementById("odl-dos-claims");
+    var dBar = doc.getElementById("odl-dos-bar");
+    var dOpen = doc.getElementById("odl-dos-open");
+
+    function selectProj(el) {
+      if (!el) return;
+      projItems.forEach(function (x) { x.setAttribute("aria-selected", String(x === el)); });
+      var acc = el.getAttribute("data-access") || "OPEN";
+      var pct = el.getAttribute("data-pct") || "0";
+      var claimsN = el.getAttribute("data-claims") || "0";
+      if (dTitle) dTitle.textContent = el.getAttribute("data-name") || "";
+      if (dVer) dVer.textContent = el.getAttribute("data-ver") || "PC";
+      if (dAcc) {
+        dAcc.textContent = acc;
+        dAcc.className = "pill " + (acc === "OPEN" ? "ok" : "warn");
+      }
+      if (dTc) dTc.textContent = el.getAttribute("data-tc") || "";
+      if (dIsa) dIsa.textContent = el.getAttribute("data-isa") || "";
+      if (dMw) dMw.textContent = el.getAttribute("data-mw") || "";
+      if (dOr) dOr.textContent = el.getAttribute("data-oracles") || "";
+      if (dPid) dPid.textContent = el.getAttribute("data-pid") || "";
+      if (dCl) dCl.textContent = claimsN + " CLAIMS (" + pct + "%)";
+      if (dOpen) dOpen.setAttribute("href", el.getAttribute("href") || "/catalog");
+      if (dBar) {
+        dBar.querySelectorAll("rect.fill, rect.stripes").forEach(function (r) {
+          r.setAttribute("width", pct + "%");
+        });
+      }
+    }
+
+    projItems.forEach(function (el, idx) {
+      el.addEventListener("mouseenter", function () { selectProj(el); });
+      el.addEventListener("focus", function () { selectProj(el); });
+      el.addEventListener("keydown", function (e) {
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          e.preventDefault();
+          var vis = projItems.filter(function (x) { return x.getAttribute("data-filtered") !== "hide"; });
+          if (!vis.length) return;
+          var ci = vis.indexOf(el);
+          var ni = (ci + (e.key === "ArrowDown" ? 1 : -1) + vis.length) % vis.length;
+          selectProj(vis[ni]);
+          vis[ni].focus();
+        }
+      });
+    });
+  }
+
+  // ------------------------------------------------------------------ Live RobCo Terminal Archive Filter
   var shelfFilter = doc.getElementById("odl-shelf-filter");
   if (shelfFilter) {
-    var volCards = Array.prototype.slice.call(doc.querySelectorAll(".volume[data-filter]"));
+    var filterRows = Array.prototype.slice.call(doc.querySelectorAll("[data-filter]"));
     shelfFilter.addEventListener("input", function () {
       var q = shelfFilter.value.trim().toLowerCase();
-      volCards.forEach(function (vc) {
-        var hay = (vc.getAttribute("data-filter") || "").toLowerCase();
-        vc.setAttribute("data-filtered", (!q || hay.indexOf(q) !== -1) ? "show" : "hide");
+      filterRows.forEach(function (row) {
+        var hay = (row.getAttribute("data-filter") || "").toLowerCase();
+        row.setAttribute("data-filtered", (!q || hay.indexOf(q) !== -1) ? "show" : "hide");
       });
       var bc = doc.getElementById("odl-bookcase");
       if (bc) {

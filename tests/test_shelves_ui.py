@@ -1,5 +1,5 @@
-"""Tests for Tag 12: Enclave Archive Console, deduplicated Project/Manual/Middleware shelves,
-interactive physical book-spine stacks + CRT reading desk, and Enclave / RobCo / Light themes."""
+"""Tests for Tag 14: RobCo / Pip-Boy Terminal OS UI, split-pane archive selector + dossier,
+preserved mahogany physical book-spine bookcase, bottom Pip-Boy status HUD, and Amber/Green/Paper themes."""
 from __future__ import annotations
 
 import pathlib
@@ -20,8 +20,8 @@ def _get(url: str, headers: dict[str, str] | None = None):
         return r.status, dict(r.headers.items()), r.read().decode("utf-8")
 
 
-class ShelvesAndStacksUITests(unittest.TestCase):
-    def test_enclave_shelves_deduplicated_titles_and_interactive_bookcase(self):
+class PipBoyTerminalUITests(unittest.TestCase):
+    def test_robco_pipboy_home_directory_bookcase_and_themes(self):
         with tempfile.TemporaryDirectory() as td:
             db = pathlib.Path(td) / "odl.sqlite3"
             prof = profiles.load_profile("commons")
@@ -42,30 +42,40 @@ class ShelvesAndStacksUITests(unittest.TestCase):
                 base = app.base_url
                 st, _, html = _get(f"{base}/")
                 self.assertEqual(st, 200)
-                self.assertIn('data-theme="enclave"', html)
+                # Default Pip-Boy Amber phosphor theme + RobCo banner + bottom Pip-Boy HUD bar
+                self.assertIn('data-theme="amber"', html)
+                self.assertIn("ROBCO ARCHIVE TERMLINK", html)
+                self.assertIn('class="pip-status"', html)
+                # Split-pane archive directory + live dossier (ZERO SaaS KPI statcards on /!)
+                self.assertIn('id="odl-proj-list"', html)
+                self.assertIn('id="odl-proj-dossier"', html)
+                self.assertNotIn("fluid-stats", html)
+                self.assertNotIn("(1.10.163) Shelf", html)
+                # Preserved mahogany physical book-spine bookcase + reading desk
                 self.assertIn('id="odl-bookcase"', html)
-                self.assertIn('id="odl-shelf-filter"', html)
+                self.assertIn("shelf-plank", html)
                 self.assertIn('class="reading-desk"', html)
                 self.assertIn('data-id="L0001"', html)
-                # Deduplicated card titles: no awkward "(1.10.163) Shelf" duplication!
-                self.assertNotIn("(1.10.163) Shelf", html)
-                self.assertNotIn("The Open Decompilation Library — Fallout 4", html)
                 # Strict CSP: zero inline styles or scripts
                 self.assertNotIn(" style=", html)
                 self.assertNotRegex(html, re.compile(r"<script(?![^>]*\bsrc=)", re.I))
 
-                # Themes: robco, light, and legacy dark -> enclave
-                _, _, robco_html = _get(f"{base}/", {"Cookie": "odl_theme=robco"})
-                self.assertIn('data-theme="robco"', robco_html)
-                _, _, light_html = _get(f"{base}/", {"Cookie": "odl_theme=light"})
-                self.assertIn('data-theme="light"', light_html)
-                _, _, legacy_html = _get(f"{base}/", {"Cookie": "odl_theme=dark"})
-                self.assertIn('data-theme="enclave"', legacy_html)
+                # Themes + legacy cookie mapping
+                for ck, want in (
+                    ("odl_theme=green", 'data-theme="green"'),
+                    ("odl_theme=paper", 'data-theme="paper"'),
+                    ("odl_theme=robco", 'data-theme="green"'),
+                    ("odl_theme=light", 'data-theme="paper"'),
+                    ("odl_theme=enclave", 'data-theme="amber"'),
+                    ("odl_theme=dark", 'data-theme="amber"'),
+                ):
+                    _, _, thtml = _get(f"{base}/", {"Cookie": ck})
+                    self.assertIn(want, thtml, ck)
 
-                # /shelves aliases cleanly to the same shelf hall
+                # /shelves aliases cleanly to /
                 st_s, _, sh_html = _get(f"{base}/shelves")
                 self.assertEqual(st_s, 200)
-                self.assertIn('id="odl-bookcase"', sh_html)
+                self.assertIn('id="odl-proj-list"', sh_html)
             finally:
                 srv.shutdown()
                 srv.server_close()
