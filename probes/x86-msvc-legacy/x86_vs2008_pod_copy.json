@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x86-msvc-2008-sp1-pod-copy-vs-user-op",
+  "title": "On MSVC 2008 SP1 (Spore / FNV), POD Vector3 copy uses integer moves while user-defined operator= uses float moves",
+  "sections": ["x86/msvc-2008-sp1", "x86/msvc", "mw/eastl", "mw/renderware"],
+  "isa": "x86-msvc",
+  "symptoms": ["x87-fpu-stack", "store-order"],
+  "patterns": [],
+  "fix": "Check whether the original math type had a user-declared copy constructor or operator= when integer movs disagree with fld/fstp.",
+  "notes": "Clean-room VS2008 SP1 aggregate copy probe (ready for automated verification on any host with cl 15.00).",
+  "probe": {
+    "toolchain": "x86/msvc-2008-sp1",
+    "flags": "/O2 /GS- /Oy /GR-",
+    "symbol": "copy_v3_2008",
+    "source_a": "struct Vec3 { float x, y, z; };\nextern \"C\" void copy_v3_2008(Vec3* d, const Vec3* s) { *d = *s; }\n",
+    "source_b": "struct Vec3 { float x, y, z; Vec3& operator=(const Vec3& o) { x = o.x; y = o.y; z = o.z; return *this; } };\nextern \"C\" void copy_v3_2008(Vec3* d, const Vec3* s) { *d = *s; }\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_absent": ["^fld\\s+"],
+      "b_contains": ["^fld\\s+", "^fstp\\s+"],
+      "summary": "Implicit POD copy uses integer moves; user operator= lowers to per-component x87 fld/fstp."
+    }
+  }
+}

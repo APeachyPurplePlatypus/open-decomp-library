@@ -1,0 +1,27 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x86-msvc-2005-x87-vs-sse2-float",
+  "title": "On MSVC 2005 SP1 (Fallout 3) with /fp:fast, default float math emits x87 fld/fmul/fadd while /arch:SSE2 emits scalar mulss/addss",
+  "sections": ["x86/msvc-2005", "x86/msvc", "mw/havok", "mw/gamebryo"],
+  "isa": "x86-msvc",
+  "symptoms": ["x87-fpu-stack", "flags"],
+  "patterns": ["simd-move"],
+  "fix": "Toggle /arch:SSE2 vs default x87 on VS2005 units when fld/fmul disagrees with mulss/addss (and check /fp:fast if cvtps2pd/mulsd appears).",
+  "notes": "Clean-room VS2005 (cl 14.00) x87 vs SSE2 probe for Fallout 3. Note: without /fp:fast, VS2005 /arch:SSE2 widens float math through double via cvtps2pd/mulsd/cvtpd2ps.",
+  "probe": {
+    "toolchain": "x86/msvc-2005",
+    "flags": "/O2 /GS- /Oy /GR- /fp:fast",
+    "flags_b": "/O2 /GS- /Oy /GR- /arch:SSE2 /fp:fast",
+    "symbol": "mad_f3",
+    "source_a": "extern \"C\" void mad_f3(float* out, float a, float b, float c) { *out = a * b + c; }\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["^fld\\s+", "^fmul\\s+", "^fadd\\s+"],
+      "b_contains": ["^mulss\\s+", "^addss\\s+"],
+      "b_absent": ["^fld\\s+", "^fmul\\s+"],
+      "summary": "Default VS2005 /fp:fast emits x87 fld/fmul/fadd/fstp; /arch:SSE2 /fp:fast lowers float stores to movss/mulss/addss."
+    }
+  }
+}

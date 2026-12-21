@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x86-msvc-17-stride12-ptr-walk-vs-indexed",
+  "title": "Strength reduction turns a 12-byte struct stride loop into an additive pointer walk (add reg, 12), while 4-byte int arrays stay scaled-indexed",
+  "sections": ["x86/msvc-17.00", "x86/msvc", "mw/havok"],
+  "isa": "x86-msvc",
+  "symptoms": ["loop-rotation", "extent"],
+  "patterns": ["lea-arith"],
+  "fix": "Match exact element struct stride rather than hand-converting an indexed for-loop into pointer arithmetic.",
+  "notes": "Clean-room Win32 MSVC C2 strength-reduction contrast.",
+  "probe": {
+    "toolchain": "x86/msvc-17.00",
+    "flags": "/O2 /GS- /Oy /GR-",
+    "symbol": "sum_items",
+    "source_a": "struct Item { int a, b, c; };\nextern \"C\" int sum_items(const Item* arr, int n) {\n    int s = 0;\n    for (int i = 0; i < n; ++i) s += arr[i].a;\n    return s;\n}\n",
+    "source_b": "extern \"C\" int sum_items(const int* arr, int n) {\n    int s = 0;\n    for (int i = 0; i < n; ++i) s += arr[i];\n    return s;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["12"],
+      "b_absent": ["12"],
+      "summary": "12-byte struct stride triggers C2 strength reduction into a pointer walk advancing by 12; 4-byte int array stays scaled-indexed."
+    }
+  }
+}

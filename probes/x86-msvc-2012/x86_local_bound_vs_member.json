@@ -1,0 +1,25 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x86-msvc-17-local-bound-vs-member-reload",
+  "title": "Caching a struct loop bound in a local variable prevents per-iteration memory reloads across external calls",
+  "sections": ["x86/msvc-17.00", "x86/msvc", "mw/havok", "mw/eastl"],
+  "isa": "x86-msvc",
+  "symptoms": ["load-order", "frame-size"],
+  "patterns": ["compare-form"],
+  "fix": "Copy obj->count into a local `int n = obj->count;` before the loop if the target compares against a register instead of reloading the member each iteration.",
+  "notes": "Clean-room Win32 MSVC aliasing across calls contrast.",
+  "probe": {
+    "toolchain": "x86/msvc-17.00",
+    "flags": "/O2 /GS- /Oy /GR-",
+    "symbol": "run_steps",
+    "source_a": "struct List { int count; int* data; };\nextern \"C\" void visit(int x);\nextern \"C\" void run_steps(List* p) {\n    int n = p->count;\n    for (int i = 0; i < n; ++i) visit(p->data[i]);\n}\n",
+    "source_b": "struct List { int count; int* data; };\nextern \"C\" void visit(int x);\nextern \"C\" void run_steps(List* p) {\n    for (int i = 0; i < p->count; ++i) visit(p->data[i]);\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "b_contains": ["^cmp\\s+.*DWORD PTR"],
+      "summary": "Caching p->count in a local keeps the trip count in a register across calls; reading p->count in the loop condition reloads it from memory every iteration."
+    }
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x86-msvc-2005-thiscall-vs-cdecl",
+  "title": "On MSVC 2005 SP1 (Fallout 3), __thiscall passes this in ecx with ret N callee cleanup while __cdecl returns ret 0",
+  "sections": ["x86/msvc-2005", "x86/msvc", "mw/gamebryo"],
+  "isa": "x86-msvc",
+  "symptoms": ["calling-conv"],
+  "patterns": ["return-shape"],
+  "fix": "Match member __thiscall (ecx + ret N) vs free __cdecl (ret 0) on VS2005 Fallout 3 functions.",
+  "notes": "Clean-room VS2005 (cl 14.00) calling-convention probe verified on the Fallout 3 compiler.",
+  "probe": {
+    "toolchain": "x86/msvc-2005",
+    "flags": "/O2 /GS- /Oy /GR-",
+    "symbol": "step_f3",
+    "source_a": "struct Counter { int total; __declspec(noinline) int step_f3(int a, int b) { total += a + b; return total; } };\nint call_f3(Counter* c, int a, int b) { return c->step_f3(a, b); }\n",
+    "source_b": "struct Counter { int total; };\nextern \"C\" __declspec(noinline) int __cdecl step_f3(Counter* c, int a, int b) { c->total += a + b; return c->total; }\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["^ret\\s+8$"],
+      "b_contains": ["^ret\\s+0$"],
+      "summary": "__thiscall passes this in ecx and cleans 8 bytes via ret 8; __cdecl reads all args on stack and emits ret 0."
+    }
+  }
+}

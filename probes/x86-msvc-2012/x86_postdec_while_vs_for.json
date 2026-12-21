@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x86-msvc-17-postdec-while-vs-for-loop",
+  "title": "Countdown while (n--) *dst++ = *src++ lowers to a tight dec/jne latch, distinct from an indexed for-loop",
+  "sections": ["x86/msvc-17.00", "x86/msvc"],
+  "isa": "x86-msvc",
+  "symptoms": ["loop-rotation", "branch-layout"],
+  "patterns": ["compare-form"],
+  "fix": "Compare `while (n--)` against `for (int i = 0; i < n; ++i)` when latch instructions (dec/jne vs cmp/jl) and entry guards differ.",
+  "notes": "Clean-room Win32 MSVC loop latch shape contrast.",
+  "probe": {
+    "toolchain": "x86/msvc-17.00",
+    "flags": "/O2 /GS- /Oy /GR-",
+    "symbol": "hash_bytes",
+    "source_a": "extern \"C\" unsigned int hash_bytes(const unsigned char* s, int n) {\n    unsigned int h = 2166136261u;\n    while (n--) { h = (h ^ *s++) * 16777619u; }\n    return h;\n}\n",
+    "source_b": "extern \"C\" unsigned int hash_bytes(const unsigned char* s, int n) {\n    unsigned int h = 2166136261u;\n    for (int i = 0; i < n; ++i) { h = (h ^ s[i]) * 16777619u; }\n    return h;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["^test\\s+"],
+      "b_contains": ["^test\\s+"],
+      "summary": "while (n--) enters via test/je (zero-check, allowing negative wrap) whereas for (i < n) enters via test/jle (signed guard)."
+    }
+  }
+}

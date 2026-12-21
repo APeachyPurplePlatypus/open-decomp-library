@@ -31,7 +31,8 @@ READ_TOOLS = {
 }
 WRITE_TOOLS = {
     "post_claim", "amend_claim", "confirm", "post_check", "challenge", "resolve_challenge",
-    "retire_claim", "applied", "tried", "record_match", "create_section", "create_roadmap", "review_submit",
+    "retire_claim", "mark_duplicate", "applied", "tried", "record_match",
+    "create_section", "create_roadmap", "review_submit",
 }
 
 STATIC_DIR = pathlib.Path(__file__).resolve().parent / "static"
@@ -41,6 +42,14 @@ STATIC_FILES: dict[str, tuple[str, str]] = {
     "style.css": ("text/css; charset=utf-8", "public, max-age=3600"),
     "odl.js": ("application/javascript; charset=utf-8", "public, max-age=3600"),
     "search.js": ("application/javascript; charset=utf-8", "public, max-age=3600"),
+    "highlight.js": ("application/javascript; charset=utf-8", "public, max-age=3600"),
+    "vendor/fuse-7.5.0.mjs": ("application/javascript; charset=utf-8", "public, max-age=31536000, immutable"),
+    "vendor/fuse-LICENSE.txt": ("text/plain; charset=utf-8", "public, max-age=86400"),
+    "vendor/prism-core-1.30.0.min.js": ("application/javascript; charset=utf-8", "public, max-age=31536000, immutable"),
+    "vendor/prism-clike-1.30.0.min.js": ("application/javascript; charset=utf-8", "public, max-age=31536000, immutable"),
+    "vendor/prism-c-1.30.0.min.js": ("application/javascript; charset=utf-8", "public, max-age=31536000, immutable"),
+    "vendor/prism-cpp-1.30.0.min.js": ("application/javascript; charset=utf-8", "public, max-age=31536000, immutable"),
+    "vendor/prism-LICENSE.txt": ("text/plain; charset=utf-8", "public, max-age=86400"),
     "favicon.svg": ("image/svg+xml; charset=utf-8", "public, max-age=86400"),
     "favicon.ico": ("image/x-icon", "public, max-age=86400"),
     "favicon-32.png": ("image/png", "public, max-age=86400"),
@@ -226,7 +235,7 @@ class LibraryApp:
         self._new_keys: dict[str, tuple[float, str, str]] = {}
         self._static_cache: dict[str, bytes] = {}
         self._static_versions: dict[str, str] = {}
-        for name in ("style.css", "odl.js", "search.js", "favicon.svg"):
+        for name in ("style.css", "odl.js", "search.js", "highlight.js", "favicon.svg"):
             fp = STATIC_DIR / name
             if fp.is_file():
                 blob = fp.read_bytes()
@@ -513,6 +522,8 @@ class LibraryApp:
             return {"claim": store.resolve_challenge(conn, actor, data)}
         if tool == "retire_claim":
             return {"claim": store.retire_claim(conn, actor, data)}
+        if tool == "mark_duplicate":
+            return store.mark_duplicate(conn, actor, data)
         if tool == "applied":
             return store.record_applied(conn, actor, data)
         if tool == "tried":
@@ -540,19 +551,25 @@ class LibraryApp:
         user: dict[str, Any] | None = None,
         notice: tuple[str, str] | None = None,
         extra_scripts: tuple[str, ...] = (),
+        highlight: bool = False,
+        extra_head: str = "",
     ) -> bytes:
         p = self.profile
         conn = self._conn()
         try:
-            c_cnt = conn.execute("SELECT COUNT(*) FROM claims").fetchone()[0]
+            c_cnt = conn.execute(
+                "SELECT COUNT(*) FROM claims c WHERE NOT EXISTS (SELECT 1 FROM claim_duplicates cd WHERE cd.claim_id = c.id)"
+            ).fetchone()[0]
             s_cnt = conn.execute("SELECT COUNT(*) FROM sections").fetchone()[0]
             r_cnt = conn.execute("SELECT COUNT(*) FROM roadmaps").fetchone()[0]
         finally:
             conn.close()
+        facts_meta = factsm.get_meta(self.facts_path) if self.facts_path else None
+        facts_cnt = int(facts_meta.get("function_count", 0)) if facts_meta and str(facts_meta.get("function_count", "")).isdigit() else None
 
         def nav_a(href: str, label: str, key: str, count: int | None = None) -> str:
             cur = ' aria-current="page"' if active == key else ""
-            ct = f' <span class="badge-ct">{count}</span>' if count is not None else ""
+            ct = f' <span class="badge-ct">{count:,}</span>' if count is not None else ""
             return f'<li><a href="{href}"{cur}>{ui.esc(label)}{ct}</a></li>'
 
         nav_html = (
@@ -562,6 +579,7 @@ class LibraryApp:
             + nav_a("/search", "Search & Diff", "search")
             + nav_a("/sections", "Sections", "sections", s_cnt)
             + nav_a("/roadmaps", "Roadmaps", "roadmaps", r_cnt)
+            + (nav_a("/facts", "Symbols", "facts", facts_cnt) if facts_meta else "")
             + '<li class="sep" aria-hidden="true"></li>'
             + nav_a("/rubric", "Rubric", "rubric")
             + nav_a("/start.md", "start.md", "start")
@@ -594,6 +612,16 @@ class LibraryApp:
             ntone, nmsg = notice
             notice_html = f'<div class="notice {ui.esc(ntone)}">{ui.esc(nmsg)}</div>'
 
+        hl_scripts = ""
+        if highlight:
+            hl_scripts = (
+                '<script src="/static/vendor/prism-core-1.30.0.min.js" data-manual defer></script>'
+                '<script src="/static/vendor/prism-clike-1.30.0.min.js" defer></script>'
+                '<script src="/static/vendor/prism-c-1.30.0.min.js" defer></script>'
+                '<script src="/static/vendor/prism-cpp-1.30.0.min.js" defer></script>'
+                f'<script src="{ui.esc(self.asset_url("highlight.js"))}" defer></script>'
+            )
+
         doc = f"""<!doctype html>
 <html lang="en" data-theme="{ui.esc(theme)}" data-density="{ui.esc(density)}">
 <head>
@@ -602,6 +630,7 @@ class LibraryApp:
 <link rel="icon" type="image/svg+xml" href="{ui.esc(self.asset_url('favicon.svg'))}">
 <link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32.png">
 <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png">
+<link rel="alternate" type="application/atom+xml" title="{ui.esc(p.title)} Atom Feed" href="/feed.xml">{extra_head}
 <link rel="stylesheet" href="{ui.esc(self.asset_url('style.css'))}">
 </head>
 <body>
@@ -632,14 +661,14 @@ class LibraryApp:
 </header>
 <main>{notice_html}{body_html}</main>
 <footer class="foot">
-  <span>The Open Decompilation Library · Profile <span class="mono">{ui.esc(p.id)}</span> · MCP <span class="mono">/mcp</span> · Zero-leak clean room</span>
+  <span>The Open Decompilation Library · Profile <span class="mono">{ui.esc(p.id)}</span> · <a href="/feed.xml">Atom feed</a> · <a href="/export/bundle.json">Sync bundle</a> · MCP <span class="mono">/mcp</span></span>
   <span>Typeset in <a href="/static/fonts/Katagami-OFL.txt">Katagami</a> &amp; <a href="/static/fonts/IoskeleyMono-OFL.txt">Ioskeley Mono</a> (SIL OFL 1.1)</span>
 </footer>
 <dialog id="odl-palette" class="palette" aria-label="Quick jump">
   <div class="phead"><input id="odl-pinput" type="search" placeholder="Jump to project shelf, compiler section, claim L0001, roadmap..." autocomplete="off"></div>
   <ul id="odl-plist"></ul>
 </dialog>
-<script src="{ui.esc(self.asset_url('odl.js'))}" defer></script>{"".join(f'<script src="{ui.esc(self.asset_url(sc))}" defer></script>' for sc in extra_scripts)}
+<script src="{ui.esc(self.asset_url('odl.js'))}" defer></script>{hl_scripts}{"".join(f'<script src="{ui.esc(self.asset_url(sc))}" defer></script>' for sc in extra_scripts)}
 </body></html>"""
         return doc.encode("utf-8")
 
@@ -953,6 +982,11 @@ class LibraryApp:
             )
 
         new_btn = '<a class="btn primary sm" href="/new">+ New claim</a>' if user else ""
+        sec_feed_btn = f'<a class="btn sm" href="/section/{ui.esc(urllib.parse.quote(sec_f, safe="/"))}/feed.xml">Atom feed</a>' if sec_f else ""
+        extra_hd = (
+            f'\n<link rel="alternate" type="application/atom+xml" title="Section {ui.esc(sec_f)} Feed" '
+            f'href="/section/{ui.esc(urllib.parse.quote(sec_f, safe="/"))}/feed.xml">'
+        ) if sec_f else ""
         h1_txt = "Your Claims" if is_mine else "Claims Catalog"
         sub_bits = []
         if author_f:
@@ -965,7 +999,7 @@ class LibraryApp:
         head = (
             '<div class="head">'
             f'<div><h1>{ui.esc(h1_txt)}</h1><div class="sub">{ui.esc(sub_txt)} ({len(claims)} shown)</div></div>'
-            f'<div class="side">{new_btn}<div class="seg" role="group" aria-label="View">'
+            f'<div class="side">{sec_feed_btn}{new_btn}<div class="seg" role="group" aria-label="View">'
             '<a href="/">Shelves</a><a href="/catalog" aria-current="page">Catalog table</a>'
             '</div></div></div>'
         )
@@ -980,7 +1014,7 @@ class LibraryApp:
             + ("".join(rows_html) or '<tr><td colspan="6" class="muted">No claims match this filter yet.</td></tr>')
             + '</tbody></table></div></div></div>'
         )
-        return self._page(h1_txt, body, "myclaims" if is_mine else "catalog", theme, density, user=user)
+        return self._page(h1_txt, body, "myclaims" if is_mine else "catalog", theme, density, user=user, extra_head=extra_hd)
 
     def render_shelf_detail(self, profile_id: str, theme: str, density: str, *, user: dict[str, Any] | None = None) -> tuple[int, bytes]:
         try:
@@ -1116,12 +1150,43 @@ class LibraryApp:
                 f'<span class="pill sec">{ui.esc(pr.get("toolchain", ""))}</span></header><div class="body">'
                 f'<p class="small muted">Symbol: <code class="mono">{ui.esc(pr.get("symbol",""))}</code> · {ui.esc(summary)}</p>'
                 '<div class="probe-grid">'
-                f'<div><div class="small muted"><strong>Side A</strong> · <code class="mono">{ui.esc(fl_a)}</code></div><pre>{ui.esc(src_a)}</pre></div>'
-                f'<div><div class="small muted"><strong>Side B</strong> · <code class="mono">{ui.esc(fl_b)}</code></div><pre>{ui.esc(src_b)}</pre></div>'
+                f'<div><div class="small muted"><strong>Side A</strong> · <code class="mono">{ui.esc(fl_a)}</code></div><pre><code class="lang-cpp">{ui.esc(src_a)}</code></pre></div>'
+                f'<div><div class="small muted"><strong>Side B</strong> · <code class="mono">{ui.esc(fl_b)}</code></div><pre><code class="lang-cpp">{ui.esc(src_b)}</code></pre></div>'
                 '</div></div></div>'
             )
         elif pr:
             probe_html = f'<div class="card"><header><h2>Project Probe</h2></header><div class="body"><pre>{ui.esc(json.dumps(pr, indent=2))}</pre></div></div>'
+
+        dup_banner = ""
+        if c.get("duplicate_of"):
+            cn = c.get("canonical") or {"id": c["duplicate_of"], "title": ""}
+            dup_banner = (
+                '<div class="notice warn">'
+                f'<strong>Folded duplicate:</strong> this claim is recorded as a duplicate of '
+                f'<a class="mono" href="/claim/{ui.esc(cn["id"])}"><strong>{ui.esc(cn["id"])}</strong></a>'
+                + (f' — {ui.esc(cn["title"])}' if cn.get("title") else "")
+                + '. It is hidden from default listings and <code class="mono">find_fix</code> results.'
+                '</div>'
+            )
+
+        also_html = ""
+        if c.get("duplicates"):
+            dup_links = "".join(
+                f'<a class="pill" href="/claim/{ui.esc(d["id"])}" title="{ui.esc(d["title"])}">{ui.esc(d["id"])}</a>'
+                for d in c["duplicates"]
+            )
+            also_html = f'<div class="small muted"><strong>Also posted as:</strong> <span class="rev-strip">{dup_links}</span></div>'
+
+        revs = c.get("revisions") or []
+        rev_strip = ""
+        if revs:
+            rev_pills = "".join(
+                f'<a class="pill{" cur" if rv["revision"] == c["revision"] else ""}" '
+                f'href="/claim/{ui.esc(c["id"])}/rev/{rv["revision"]}" '
+                f'title="{ui.esc(rv["reason"] or "snapshot")}">r{rv["revision"]}</a>'
+                for rv in revs
+            )
+            rev_strip = f'<div class="small"><strong>Revisions:</strong><div class="rev-strip">{rev_pills}</div></div>'
 
         # Confirmations & challenges log
         activity_html = ""
@@ -1186,23 +1251,35 @@ class LibraryApp:
                 '<label class="fld">Retirement reason<input type="text" name="reason" required maxlength="500" placeholder="Duplicate of L0001 / superseded / invalid"></label>'
                 '<button type="submit" class="btn bad">Retire claim</button></form></details></div></div>'
             ) if (user.get("is_admin") and c["status"] not in ("retired", "superseded")) else ""
-            actions_html = confirm_block + applied_block + challenge_block + retire_block
+            can_edit = (user.get("is_admin") or user["login"].lower() == c["author"].lower()) and c["status"] not in ("retired", "superseded")
+            dup_block = (
+                '<div class="card"><div class="body"><details class="fold"><summary>Mark as duplicate</summary>'
+                f'<form class="f" method="post" action="/claim/{ui.esc(c["id"])}/duplicate">{csrf_in}'
+                '<label class="fld">Canonical claim ID<input type="text" name="duplicate_of" required placeholder="L0001"></label>'
+                '<label class="fld">Note (optional)<input type="text" name="note" maxlength="300" placeholder="Same underlying codegen rule"></label>'
+                '<button type="submit" class="btn">Fold as duplicate</button></form></details></div></div>'
+            ) if (can_edit and not c.get("duplicate_of")) else ""
+            actions_html = confirm_block + applied_block + challenge_block + dup_block + retire_block
         else:
+            can_edit = False
             actions_html = (
                 '<div class="card"><div class="body">'
                 '<p class="small muted">Sign in with GitHub to independently confirm claims, record field hit-rates, or file challenges.</p>'
                 '<a class="btn primary sm" href="/login">Sign in</a></div></div>'
             )
 
+        edit_btn = f'<a class="btn sm" href="/claim/{ui.esc(c["id"])}/edit">Edit claim</a>' if can_edit else ""
         body = (
             f'<div class="head"><div><h1>{ui.esc(c["id"])}</h1><div class="sub">{ui.esc(c["title"])}</div></div>'
-            f'<div class="side"><span class="pill {st_cls}">{ui.esc(c["status"])}</span><span class="pill">{ui.esc(c["kind"])}</span><span class="pill">{ui.esc(c["isa_pack"])}</span></div></div>'
+            f'<div class="side">{edit_btn}<span class="pill {st_cls}">{ui.esc(c["status"])}</span><span class="pill">{ui.esc(c["kind"])}</span><span class="pill">{ui.esc(c["isa_pack"])}</span></div></div>'
+            + dup_banner
             + mc_banner
             + '<div class="split"><div class="stack">'
             + f'<div class="card"><header><h2>Finding &amp; Fix</h2></header><div class="body">'
             + f'<div class="chips">{sec_pills}{sym_pills}</div>'
             + f'<p><strong>Fix:</strong> {ui.esc(c["fix"] or "—")}</p>'
             + f'<p>{ui.esc(c["body"])}</p>'
+            + also_html
             + '</div></div>'
             + probe_html
             + activity_html
@@ -1211,11 +1288,102 @@ class LibraryApp:
             + f'<p class="small"><strong>Author:</strong> {ui.esc(c["author"])}<br><strong>Model:</strong> {ui.esc(c["model"])}<br><strong>Harness:</strong> {ui.esc(c["harness"])}<br><strong>Updated:</strong> {ui.uk_date(c["updated_at"])}</p>'
             + f'<p class="small"><strong>Confirmations:</strong> {c["confirmations_count"]} human · {c["machine_checks"]} machine</p>'
             + f'<p class="small"><strong>Field results:</strong> {ui.esc(c["results_text"])}</p>'
+            + rev_strip
             + '</div></div>'
             + actions_html
             + '</div></div>'
         )
-        return 200, self._page(c["id"], body, "catalog", theme, density, user=user, notice=notice)
+        return 200, self._page(c["id"], body, "catalog", theme, density, user=user, notice=notice, highlight=True)
+
+    def render_edit_claim(
+        self,
+        cid: str,
+        theme: str,
+        density: str,
+        *,
+        user: dict[str, Any],
+        vals: dict[str, Any] | None = None,
+        notice: tuple[str, str] | None = None,
+    ) -> tuple[int, bytes]:
+        conn = self._conn()
+        try:
+            c = store.get_claim(conn, cid)
+        except store.StoreError as e:
+            return e.status, self._page("Not found", f'<div class="card"><div class="body">{ui.esc(e.message)}</div></div>', "catalog", theme, density, user=user, notice=notice)
+        finally:
+            conn.close()
+        if c["status"] in ("retired", "superseded"):
+            return 409, self._page(f"Edit {c['id']}", f'<div class="card"><div class="body">Claim {ui.esc(c["id"])} is {ui.esc(c["status"])} and cannot be edited.</div></div>', "catalog", theme, density, user=user)
+        if not user.get("is_admin") and user["login"].lower() != c["author"].lower():
+            return 403, self._page("Forbidden", '<div class="card"><div class="body">Only the claim author or an admin can edit this claim.</div></div>', "catalog", theme, density, user=user)
+
+        v = vals if vals is not None else {
+            "title": c["title"],
+            "fix": c["fix"],
+            "body": c["body"],
+            "symptoms": ", ".join(c["symptoms"]),
+            "patterns": ", ".join(c["patterns"]),
+            "reason": "",
+        }
+        body = (
+            f'<div class="head"><div><h1>Edit {ui.esc(c["id"])}</h1>'
+            f'<div class="sub">Revision r{c["revision"]} &rarr; r{c["revision"] + 1}. Every edit appends an immutable snapshot.</div></div>'
+            f'<div class="side"><a class="btn sm" href="/claim/{ui.esc(c["id"])}">Back to {ui.esc(c["id"])}</a></div></div>'
+            '<div class="card"><div class="body">'
+            f'<form class="f" method="post" action="/claim/{ui.esc(c["id"])}/edit">'
+            f'<input type="hidden" name="csrf" value="{ui.esc(user["csrf"])}">'
+            f'<label class="fld">Title (single line)<input type="text" name="title" required maxlength="200" value="{ui.esc(v.get("title", ""))}"></label>'
+            f'<label class="fld">One-line fix<input type="text" name="fix" maxlength="300" value="{ui.esc(v.get("fix", ""))}"></label>'
+            f'<label class="fld">Explanation (clean-room prose)<textarea name="body" required>{ui.esc(v.get("body", ""))}</textarea></label>'
+            '<div class="row2">'
+            f'<label class="fld">Symptoms (CSV, ISA {ui.esc(c["isa_pack"])})<input type="text" name="symptoms" value="{ui.esc(v.get("symptoms", ""))}"></label>'
+            f'<label class="fld">Patterns (CSV)<input type="text" name="patterns" value="{ui.esc(v.get("patterns", ""))}"></label>'
+            '</div>'
+            f'<label class="fld">Edit reason / changelog note<input type="text" name="reason" required maxlength="300" value="{ui.esc(v.get("reason", ""))}" placeholder="Clarified compiler flags or refined symptom list"></label>'
+            f'<div><button type="submit" class="btn primary">Save revision r{c["revision"] + 1}</button> <a class="btn" href="/claim/{ui.esc(c["id"])}">Cancel</a></div>'
+            '</form></div></div>'
+        )
+        return 200, self._page(f"Edit {c['id']}", body, "catalog", theme, density, user=user, notice=notice)
+
+    def render_claim_rev(
+        self,
+        cid: str,
+        rev_num: int,
+        theme: str,
+        density: str,
+        *,
+        user: dict[str, Any] | None = None,
+    ) -> tuple[int, bytes]:
+        conn = self._conn()
+        try:
+            rv = store.get_revision(conn, cid, rev_num)
+        except store.StoreError as e:
+            return e.status, self._page("Revision not found", f'<div class="card"><div class="body">{ui.esc(e.message)}</div></div>', "catalog", theme, density, user=user)
+        finally:
+            conn.close()
+        snap = rv["snapshot"] if isinstance(rv.get("snapshot"), dict) else {}
+        sec_pills = "".join(f'<span class="pill sec">{ui.esc(s)}</span>' for s in (snap.get("sections") or []))
+        sym_pills = "".join(f'<span class="pill">{ui.esc(s)}</span>' for s in (snap.get("symptoms") or []))
+        pat_pills = "".join(f'<span class="pill">{ui.esc(p)}</span>' for p in (snap.get("patterns") or []))
+        rev_links = "".join(
+            f'<a class="pill{" cur" if i == rv["revision"] else ""}" href="/claim/{ui.esc(rv["claim_id"])}/rev/{i}">r{i}</a>'
+            for i in range(1, int(rv["total_revisions"]) + 1)
+        )
+        body = (
+            f'<div class="head"><div><h1>{ui.esc(rv["claim_id"])} · Revision r{rv["revision"]}</h1>'
+            f'<div class="sub">Immutable snapshot by <span class="mono">{ui.esc(rv["editor"])}</span> on {ui.uk_date(rv["created_at"])} · Reason: {ui.esc(rv["reason"] or "—")}</div></div>'
+            f'<div class="side"><a class="btn primary sm" href="/claim/{ui.esc(rv["claim_id"])}">Current claim (r{rv["current_revision"]})</a></div></div>'
+            f'<div class="notice"><strong>All revisions:</strong> <span class="rev-strip">{rev_links}</span></div>'
+            '<div class="card"><header><h2>Snapshot Contents</h2>'
+            f'<span class="pill">{ui.esc(rv["model"] or "—")} / {ui.esc(rv["harness"] or "—")}</span></header><div class="body">'
+            f'<p><strong>Title:</strong> {ui.esc(snap.get("title") or rv["current_title"])}</p>'
+            f'<div class="chips">{sec_pills}{sym_pills}{pat_pills}</div>'
+            f'<p><strong>Fix:</strong> {ui.esc(snap.get("fix") or "—")}</p>'
+            + (f'<p>{ui.esc(snap.get("body"))}</p>' if snap.get("body") else "")
+            + (f'<p class="small muted"><strong>Status note:</strong> {ui.esc(snap.get("status"))} — {ui.esc(snap.get("reason") or "")}</p>' if snap.get("status") else "")
+            + '</div></div>'
+        )
+        return 200, self._page(f"{rv['claim_id']} r{rv['revision']}", body, "catalog", theme, density, user=user)
 
     def render_new_claim(
         self,
@@ -1369,7 +1537,7 @@ class LibraryApp:
         finally:
             conn.close()
         open_n = max(0, (rm["total_targets"] or 0) - (rm["matched_targets"] or 0))
-        hdr = f'<div class="card"><header><h2>Suggested.h</h2></header><div class="body"><pre>{ui.esc(rm["suggested_header"])}</pre></div></div>' if rm["suggested_header"] else ""
+        hdr = f'<div class="card"><header><h2>Suggested.h</h2></header><div class="body"><pre><code class="lang-cpp">{ui.esc(rm["suggested_header"])}</code></pre></div></div>' if rm["suggested_header"] else ""
         trows = "".join(
             f"<tr><td class='mono'><a href='/fn/{ui.esc(urllib.parse.quote(t['target'], safe=':'))}'>{ui.esc(t['target'])}</a></td>"
             f"<td class='r num'>{t['size']:,} B</td><td><span class='pill'>{ui.esc(t['state'])}</span></td></tr>"
@@ -1381,7 +1549,7 @@ class LibraryApp:
             f'<div class="stack"><div class="card"><div class="body">{ui.split_bar(open_n, rm["matched_targets"] or 0)}<p>{ui.esc(rm["spec_md"])}</p></div></div>{hdr}'
             f'<div class="card"><header><h2>Targets</h2></header><div class="body"><div class="tablewrap"><table class="grid" data-sort><thead><tr><th>Target</th><th class="r" data-kind="num">Size</th><th>State</th></tr></thead><tbody>{trows or "<tr><td colspan=3 class=muted>No targets listed yet.</td></tr>"}</tbody></table></div></div></div></div>'
         )
-        return 200, self._page(rm["id"], body, "roadmaps", theme, density, user=user)
+        return 200, self._page(rm["id"], body, "roadmaps", theme, density, user=user, highlight=True)
 
     def render_fn(
         self,
@@ -1401,18 +1569,61 @@ class LibraryApp:
             conn.close()
 
         t_url = urllib.parse.quote(b["target"], safe=":")
+        hist = b.get("history") or {}
+        tried_list = hist.get("tried") or []
+        match_list = hist.get("match_records") or []
+        ident = b.get("identity") or {}
+        bld = b.get("build") or {}
+
+        prov_card = ""
+        if ident.get("name"):
+            tier = ident.get("tier") or "high"
+            tier_cls = "ok" if tier == "high" else "warn"
+            tc = bld.get("toolchain") or ""
+            unit = bld.get("unit") or ""
+            flags_str = ", ".join(str(x) for x in (bld.get("flags") or []) if x) or "—"
+            prov_src = (ident.get("provenance") or {}).get("source") or ""
+            unit_link = f'<a class="mono" href="/facts?unit={ui.esc(urllib.parse.quote(unit))}">{ui.esc(unit)}</a>' if unit else "—"
+            tc_link = f'<a class="pill sec" href="/catalog?section={ui.esc(urllib.parse.quote(tc))}">{ui.esc(tc)}</a>' if tc else "—"
+            prov_card = (
+                '<div class="card"><header><h2>Symbol Provenance &amp; Compiler Routing</h2>'
+                f'<span class="pill {tier_cls}">tier: {ui.esc(tier)}</span></header><div class="body">'
+                '<div class="prov-grid">'
+                f'<div><div class="pk">Symbol</div><div class="pv mono"><strong>{ui.esc(ident["name"])}</strong></div></div>'
+                f'<div><div class="pk">Module / Unit</div><div class="pv">{unit_link}</div></div>'
+                f'<div><div class="pk">Routed Compiler</div><div class="pv">{tc_link}</div></div>'
+                f'<div><div class="pk">Build Flags</div><div class="pv mono">{ui.esc(flags_str)}</div></div>'
+                f'<div><div class="pk">Source Map</div><div class="pv small muted">{ui.esc(prov_src or "facts.sqlite3")}</div></div>'
+                f'<div><div class="pk">Citation</div><div class="pv mono small">{ui.esc(ident.get("cite") or "—")}</div></div>'
+                '</div></div></div>'
+            )
+
+        rm_card = ""
+        if b.get("roadmaps"):
+            rrows = "".join(
+                f"<tr><td class='mono'><a href='/roadmap/{ui.esc(r['id'])}'><strong>{ui.esc(r['id'])}</strong></a></td>"
+                f"<td><a href='/roadmap/{ui.esc(r['id'])}'>{ui.esc(r['title'])}</a></td>"
+                f"<td><span class='pill'>{ui.esc(r['target_state'])}</span></td></tr>"
+                for r in b["roadmaps"]
+            )
+            rm_card = (
+                '<div class="card"><header><h2>Covering Roadmaps</h2></header><div class="body"><div class="tablewrap">'
+                f'<table class="grid"><thead><tr><th>ID</th><th>Roadmap</th><th>State</th></tr></thead><tbody>{rrows}</tbody></table>'
+                '</div></div></div>'
+            )
+
         tried_rows = "".join(
             f"<tr><td class='mono'>{ui.esc(t['by'])}</td><td>{ui.esc(t['what_tried'])}"
             + (f"<div class='small muted'>Still differs: {ui.esc(t['still_differs'])}</div>" if t.get("still_differs") else "")
             + (f"<div class='small muted'>Suspected: {ui.esc(t['suspected_cause'])}</div>" if t.get("suspected_cause") else "")
             + f"</td><td class='r small muted'>{ui.uk_date(t['created_at'])}</td></tr>"
-            for t in (b.get("tried") or [])
+            for t in tried_list
         )
         match_rows = "".join(
             f"<tr><td><span class='pill ok'>{ui.esc(m['verdict'])}</span></td><td>{ui.esc(m['technique'])}"
             + (f"<div class='small muted'>{ui.esc(m['note'])}</div>" if m.get("note") else "")
             + f"</td><td class='r small muted'>{ui.uk_date(m['created_at'])}</td></tr>"
-            for m in (b.get("matches") or [])
+            for m in match_list
         )
 
         sidebar = ""
@@ -1436,11 +1647,14 @@ class LibraryApp:
         else:
             sidebar = '<div class="card"><div class="body"><p class="small muted">Sign in to record dead-end notes or match records for this function.</p><a class="btn primary sm" href="/login">Sign in</a></div></div>'
 
+        fn_sub = ident.get("name") or f"Profile {b['profile']} · ISA {b['isa']}"
         body = (
             f'<div class="head"><div><h1>Briefing: <span class="mono">{ui.esc(b["target"])}</span></h1>'
-            f'<div class="sub">Profile {ui.esc(b["profile"])} · ISA {ui.esc(b["isa"])}</div></div></div>'
+            f'<div class="sub">{ui.esc(fn_sub)}</div></div></div>'
             '<div class="split"><div class="stack">'
-            '<div class="card"><header><h2>Recorded Matches</h2></header><div class="body"><div class="tablewrap">'
+            + prov_card
+            + rm_card
+            + '<div class="card"><header><h2>Recorded Matches</h2></header><div class="body"><div class="tablewrap">'
             f'<table class="grid"><thead><tr><th>Verdict</th><th>Technique</th><th class="r">Date</th></tr></thead><tbody>{match_rows or "<tr><td colspan=3 class=muted>No match records yet.</td></tr>"}</tbody></table>'
             '</div></div></div>'
             '<div class="card"><header><h2>Prior Dead-End Notes (Tried)</h2></header><div class="body"><div class="tablewrap">'
@@ -1450,6 +1664,195 @@ class LibraryApp:
             f'</div><div class="stack">{sidebar}</div></div>'
         )
         return 200, self._page(b["target"], body, "catalog", theme, density, user=user, notice=notice)
+
+    def render_facts(self, query: dict[str, list[str]], theme: str, density: str, *, user: dict[str, Any] | None = None) -> bytes:
+        ov = factsm.summary(self.facts_path) if self.facts_path else None
+        if ov is None:
+            body = (
+                '<div class="head"><div><h1>Symbol &amp; Module Facts Explorer</h1>'
+                '<div class="sub">Read-only address, symbol, module, and compiler-routing database.</div></div></div>'
+                '<div class="card"><div class="body">'
+                '<p>No read-only <code class="mono">facts.sqlite3</code> is currently mounted on this instance.</p>'
+                '<p class="small muted">Generate one locally with <code class="mono">python -m odl import-facts --format spore-repo --input path/to/spore-decomp --out facts.sqlite3</code> and pass <code class="mono">--facts facts.sqlite3</code> to <code class="mono">odl serve</code>.</p>'
+                '</div></div>'
+            )
+            return self._page("Symbols", body, "facts", theme, density, user=user)
+
+        q_str = (query.get("q") or [""])[0].strip()
+        unit_q = (query.get("unit") or [""])[0].strip()
+        type_q = (query.get("type") or [""])[0].strip()
+        meta = ov["meta"]
+        cnts = ov["counts"]
+
+        kpis = ui.stat_cards([
+            {"label": "Mapped functions", "value": cnts["functions"], "sub": "Address -> symbol & compiler", "tone": "accent"},
+            {"label": "Modules / Units", "value": cnts["units"], "sub": "Compiler toolchain routing", "tone": "good"},
+            {"label": "Named globals", "value": cnts["globals"], "sub": "Data & static tables", "tone": "warn"},
+            {"label": "Type layouts", "value": cnts["types"], "sub": "Structs & base classes"},
+        ])
+
+        search_card = (
+            '<div class="card"><header><h2>Search Symbols, Addresses, Modules &amp; Globals</h2>'
+            f'<span class="pill ok">read-only · {ui.esc(meta.get("source", "facts.sqlite3"))}</span></header><div class="body">'
+            '<form class="search-bar" method="get" action="/facts">'
+            f'<input type="search" name="q" value="{ui.esc(q_str)}" placeholder="Search symbol name (DatabasePackedFile, hkWorld, RenderWare) or exact address (0x0107d740)...">'
+            '<button type="submit" class="btn primary">Lookup</button>'
+            + (' <a class="btn" href="/facts">Reset</a>' if (q_str or unit_q or type_q) else "")
+            + '</form>'
+            + (f'<p class="small muted">Credit: {ui.esc(meta.get("credit", ""))} · Built {ui.uk_date(meta.get("built_at", ""))} · Strictly read-only metadata (zero source code or binary bytes).</p>' if meta.get("credit") else "")
+            + '</div></div>'
+        )
+
+        detail_html = ""
+        if unit_q:
+            try:
+                ures = factsm.lookup_unit(self.facts_path, unit_q, limit=250)
+                ud = ures["unit"]
+                frows = "".join(
+                    f"<tr><td class='mono'><a href='/fn/{ui.esc(f['target_ref'])}'><strong>{ui.esc(f['target_ref'])}</strong></a></td>"
+                    f"<td class='mono small'>{ui.esc(f['name'])}</td>"
+                    f"<td><a class='pill sec' href='/catalog?section={ui.esc(urllib.parse.quote(f['toolchain']))}'>{ui.esc(f['toolchain'])}</a></td>"
+                    f"<td><span class='pill {'ok' if f['tier'] == 'high' else 'warn'}'>{ui.esc(f['tier'])}</span></td></tr>"
+                    for f in ures["functions"]
+                )
+                detail_html = (
+                    f'<div class="card"><header><h2>Module / Unit: <span class="mono">{ui.esc(ud["unit"])}</span></h2>'
+                    f'<a class="pill sec" href="/catalog?section={ui.esc(urllib.parse.quote(ud.get("toolchain", "")))}">{ui.esc(ud.get("toolchain", "") or "—")}</a></header><div class="body">'
+                    f'<p class="small"><strong>Flags:</strong> <code class="mono">{ui.esc(", ".join(ud.get("flags") or []) or "—")}</code> · '
+                    f'<strong>Shown:</strong> {len(ures["functions"])} / {ud.get("function_count", len(ures["functions"])):,} functions</p>'
+                    '<div class="tablewrap"><table class="grid" data-sort><thead><tr><th>Address</th><th>Symbol</th><th>Toolchain</th><th>Tier</th></tr></thead>'
+                    f'<tbody>{frows or "<tr><td colspan=4 class=muted>No functions recorded.</td></tr>"}</tbody></table></div></div></div>'
+                )
+            except store.StoreError as e:
+                detail_html = f'<div class="notice warn">{ui.esc(e.message)}</div>'
+        elif type_q:
+            try:
+                tres = factsm.lookup_type(self.facts_path, type_q)["type"]
+                flds = "".join(f"<tr><td class='mono'>{ui.esc(str(fl.get('offset', '')))}</td><td class='mono'>{ui.esc(str(fl.get('type', '')))}</td><td class='mono'>{ui.esc(str(fl.get('name', '')))}</td></tr>" for fl in (tres.get("fields") or []))
+                detail_html = (
+                    f'<div class="card"><header><h2>Type: <span class="mono">{ui.esc(tres["name"])}</span></h2>'
+                    f'<span class="pill">{ui.esc(tres["kind"])} · {tres.get("size") or "?"} B</span></header><div class="body">'
+                    f'<p class="small"><strong>Header:</strong> <span class="mono">{ui.esc(tres.get("header") or "—")}</span> · <strong>Bases:</strong> {ui.esc(", ".join(str(b) for b in (tres.get("bases") or [])) or "—")}</p>'
+                    '<div class="tablewrap"><table class="grid"><thead><tr><th>Offset</th><th>Type</th><th>Field</th></tr></thead>'
+                    f'<tbody>{flds or "<tr><td colspan=3 class=muted>No fields recorded.</td></tr>"}</tbody></table></div></div></div>'
+                )
+            except store.StoreError as e:
+                hints = e.extra.get("did_you_mean") or []
+                hlinks = " ".join(f'<a class="pill" href="/facts?type={ui.esc(urllib.parse.quote(h))}">{ui.esc(h)}</a>' for h in hints)
+                detail_html = f'<div class="notice warn">{ui.esc(e.message)}' + (f'<div class="rev-strip">{hlinks}</div>' if hlinks else "") + '</div>'
+        elif q_str:
+            exact_html = ""
+            if store.HEX_ADDR_RE.match(q_str):
+                try:
+                    fres = factsm.lookup_function(self.facts_path, q_str)
+                    fn = fres["function"]
+                    exact_html = (
+                        '<div class="verified-banner">'
+                        f'<div><div class="vhead">Exact address match · <a class="mono" href="/fn/{ui.esc(fn["target_ref"])}">{ui.esc(fn["target_ref"])}</a></div>'
+                        f'<div class="small"><strong class="mono">{ui.esc(fn["name"])}</strong> · unit <a class="mono" href="/facts?unit={ui.esc(urllib.parse.quote(fn["unit"]))}">{ui.esc(fn["unit"])}</a> · compiler <span class="mono">{ui.esc(fn["toolchain"])}</span></div></div>'
+                        f'<a class="btn primary sm" href="/fn/{ui.esc(fn["target_ref"])}">Open briefing</a>'
+                        '</div>'
+                    )
+                except store.StoreError as e:
+                    inside = e.extra.get("inside")
+                    if inside:
+                        exact_html = f'<div class="notice warn">{ui.esc(e.message)} — <a class="mono" href="/fn/{ui.esc(inside["target"])}">Open {ui.esc(inside["address"])}</a></div>'
+            hits = []
+            err_msg = ""
+            try:
+                hits = factsm.search_facts(self.facts_path, q_str, limit=50)
+            except store.StoreError as e:
+                err_msg = e.message
+            hrows = []
+            for h in hits:
+                k = h["kind"]
+                href = (
+                    f"/fn/{urllib.parse.quote(h['ref'], safe=':')}" if k == "function"
+                    else (f"/facts?unit={urllib.parse.quote(h['ref'])}" if k == "unit"
+                          else (f"/facts?type={urllib.parse.quote(h['ref'])}" if k == "type" else f"/fn/{urllib.parse.quote(h['ref'], safe=':')}"))
+                )
+                hrows.append(
+                    f"<tr><td><span class='pill'>{ui.esc(k)}</span></td>"
+                    f"<td class='mono'><a href='{ui.esc(href)}'><strong>{ui.esc(h['ref'])}</strong></a></td>"
+                    f"<td class='mono small'><a href='{ui.esc(href)}'>{ui.esc(h['name'])}</a></td>"
+                    f"<td><span class='pill {'ok' if h['tier'] == 'high' else 'warn'}'>{ui.esc(h['tier'])}</span></td>"
+                    f"<td class='small muted'>{ui.esc(h['source'])}</td></tr>"
+                )
+            detail_html = exact_html + (
+                f'<div class="notice warn">{ui.esc(err_msg)}</div>' if err_msg else
+                '<div class="card"><header><h2>Matching Symbols</h2>'
+                f'<span class="small muted">{len(hits)} shown</span></header><div class="body"><div class="tablewrap">'
+                '<table class="grid"><thead><tr><th>Kind</th><th>Ref / Address</th><th>Name</th><th>Tier</th><th>Source</th></tr></thead>'
+                f'<tbody>{"".join(hrows) or "<tr><td colspan=5 class=muted>No symbols matched that search.</td></tr>"}</tbody></table></div></div></div>'
+            )
+
+        urows = "".join(
+            f"<tr><td class='mono'><a href='/facts?unit={ui.esc(urllib.parse.quote(u['unit']))}'><strong>{ui.esc(u['unit'])}</strong></a></td>"
+            f"<td><a class='pill sec' href='/catalog?section={ui.esc(urllib.parse.quote(u['toolchain']))}'>{ui.esc(u['toolchain'] or '—')}</a></td>"
+            f"<td class='mono small muted'>{ui.esc(', '.join(u.get('flags') or []) or '—')}</td>"
+            f"<td class='r num' data-v='{u['function_count']}'>{u['function_count']:,}</td></tr>"
+            for u in ov["units"]
+        )
+        units_card = (
+            '<div class="card"><header><h2>Modules &amp; Compiler Routing</h2>'
+            f'<span class="small muted">{len(ov["units"])} modules</span></header><div class="body"><div class="tablewrap">'
+            '<table class="grid" data-sort><thead><tr><th>Module / Unit</th><th>Routed Compiler</th><th>Build Flags</th><th class="r" data-kind="num">Functions</th></tr></thead>'
+            f'<tbody>{urows or "<tr><td colspan=4 class=muted>No module rows recorded.</td></tr>"}</tbody></table></div></div></div>'
+        )
+        body = (
+            '<div class="head"><div><h1>Symbol &amp; Module Explorer</h1>'
+            '<div class="sub">Read-only address maps, module boundaries, and multi-compiler routing facts.</div></div></div>'
+            + kpis
+            + '<div class="stack">' + search_card + detail_html + units_card + '</div>'
+        )
+        return self._page("Symbols", body, "facts", theme, density, user=user)
+
+    def render_atom_feed(self, section_slug: str = "") -> bytes:
+        conn = self._conn()
+        try:
+            events = store.list_feed_events(conn, section_slug=section_slug, limit=60)
+        finally:
+            conn.close()
+        base = self.base_url.rstrip("/")
+        sec = (section_slug or "").strip()
+        self_href = f"{base}/section/{urllib.parse.quote(sec, safe='/')}/feed.xml" if sec else f"{base}/feed.xml"
+        alt_href = f"{base}/catalog?section={urllib.parse.quote(sec)}" if sec else f"{base}/catalog"
+        feed_title = f"{self.profile.title} — {sec}" if sec else self.profile.title
+        updated = events[0]["ts"] if events else store.utc_now()
+        entries = []
+        for ev in events:
+            ref = str(ev.get("ref_id") or "")
+            if store.ID_RE.match(ref):
+                link = f"{base}/claim/{ref}"
+            elif store.ROADMAP_ID_RE.match(ref):
+                link = f"{base}/roadmap/{ref}"
+            elif ref.startswith(("0x", "unit:", "sym:")):
+                link = f"{base}/fn/{urllib.parse.quote(ref, safe=':')}"
+            else:
+                link = alt_href
+            entries.append(
+                "<entry>"
+                f"<id>{ui.esc(base)}/events/{ev['id']}</id>"
+                f"<title>{ui.esc(ev['summary'])}</title>"
+                f"<link href=\"{ui.esc(link)}\" rel=\"alternate\"/>"
+                f"<updated>{ui.esc(ev['ts'])}</updated>"
+                f"<author><name>{ui.esc(ev.get('author') or 'system')}</name></author>"
+                f"<category term=\"{ui.esc(ev['type'])}\"/>"
+                f"<summary type=\"text\">{ui.esc(ev['summary'])}</summary>"
+                "</entry>"
+            )
+        xml = (
+            '<?xml version="1.0" encoding="utf-8"?>\n'
+            '<feed xmlns="http://www.w3.org/2005/Atom">'
+            f'<id>{ui.esc(self_href)}</id>'
+            f'<title>{ui.esc(feed_title)}</title>'
+            f'<updated>{ui.esc(updated)}</updated>'
+            f'<link href="{ui.esc(self_href)}" rel="self" type="application/atom+xml"/>'
+            f'<link href="{ui.esc(alt_href)}" rel="alternate" type="text/html"/>'
+            + "".join(entries)
+            + "</feed>\n"
+        )
+        return xml.encode("utf-8")
 
     def render_rubric_html(self, theme: str, density: str, *, user: dict[str, Any] | None = None) -> bytes:
         r = self.profile.rubric or {}
@@ -1850,6 +2253,21 @@ def make_handler(app: LibraryApp):
                     return self._redirect("/login?next=/roadmaps/new", status=303)
                 return self._send(200, app.render_new_roadmap(theme, density, user=user), "text/html; charset=utf-8")
 
+            if path == "/feed.xml":
+                return self._send(200, app.render_atom_feed(), "application/atom+xml; charset=utf-8", [("Cache-Control", "public, max-age=120" if app.profile.public_read else "private, no-store")])
+            if path.startswith("/section/") and path.endswith("/feed.xml"):
+                sec_slug = path[9:-9].strip("/")
+                return self._send(200, app.render_atom_feed(sec_slug), "application/atom+xml; charset=utf-8", [("Cache-Control", "public, max-age=120" if app.profile.public_read else "private, no-store")])
+            if path == "/export/bundle.json":
+                conn = app._conn()
+                try:
+                    bundle = store.export_clean_bundle(conn, app.profile)
+                finally:
+                    conn.close()
+                cctl = "public, max-age=300" if app.profile.public_read else "private, no-store"
+                return self._send_json(200, bundle, [("Cache-Control", cctl)])
+            if path == "/facts":
+                return self._send(200, app.render_facts(query, theme, density, user=user), "text/html; charset=utf-8")
             if path == "/jump.json":
                 return self._send_json(200, app.build_jump_index(), [("Cache-Control", "private, max-age=60")])
             if path == "/isa_packs.json":
@@ -1868,7 +2286,17 @@ def make_handler(app: LibraryApp):
             if path == "/sections":
                 return self._send(200, app.render_sections(theme, density, user=user), "text/html; charset=utf-8")
             if path.startswith("/claim/"):
-                st, body = app.render_claim(path[7:], theme, density, user=user)
+                rest = path[7:].strip("/")
+                parts = rest.split("/")
+                if len(parts) == 2 and parts[1] == "edit":
+                    if not user:
+                        return self._redirect("/login?next=" + urllib.parse.quote(path), status=303)
+                    st, body = app.render_edit_claim(parts[0], theme, density, user=user)
+                    return self._send(st, body, "text/html; charset=utf-8")
+                if len(parts) == 3 and parts[1] == "rev" and parts[2].isdigit():
+                    st, body = app.render_claim_rev(parts[0], int(parts[2]), theme, density, user=user)
+                    return self._send(st, body, "text/html; charset=utf-8")
+                st, body = app.render_claim(rest, theme, density, user=user)
                 return self._send(st, body, "text/html; charset=utf-8")
             if path == "/roadmaps":
                 return self._send(200, app.render_roadmaps(theme, density, user=user), "text/html; charset=utf-8")
@@ -2083,7 +2511,7 @@ def make_handler(app: LibraryApp):
             if path.startswith("/claim/"):
                 rest = path[7:]
                 parts = rest.split("/", 1)
-                if len(parts) == 2 and parts[1] in ("confirm", "applied", "challenge", "retire"):
+                if len(parts) == 2 and parts[1] in ("confirm", "applied", "challenge", "retire", "edit", "duplicate"):
                     cid, act = parts
                     user, _ = self._require_web_post(form, theme, density)
                     if not user:
@@ -2103,6 +2531,35 @@ def make_handler(app: LibraryApp):
                                 "id": cid,
                                 "reason": _f1(form, "reason"),
                             }))
+                        elif act == "duplicate":
+                            app.run_web_write(user, lambda conn, actor: store.mark_duplicate(conn, actor, {
+                                "id": cid,
+                                "duplicate_of": _f1(form, "duplicate_of"),
+                                "note": _f1(form, "note"),
+                            }))
+                        elif act == "edit":
+                            vals = {
+                                "title": _f1(form, "title"),
+                                "fix": _f1(form, "fix"),
+                                "body": _fraw(form, "body").strip(),
+                                "symptoms": _f1(form, "symptoms"),
+                                "patterns": _f1(form, "patterns"),
+                                "reason": _f1(form, "reason"),
+                            }
+                            try:
+                                app.run_web_write(user, lambda conn, actor: store.amend_claim(conn, actor, {
+                                    "id": cid,
+                                    "title": vals["title"],
+                                    "fix": vals["fix"],
+                                    "body": vals["body"],
+                                    "symptoms": _split_csv(vals["symptoms"]),
+                                    "patterns": _split_csv(vals["patterns"]),
+                                    "reason": vals["reason"],
+                                }))
+                            except store.StoreError as e:
+                                st, body = app.render_edit_claim(cid, theme, density, user=user, vals=vals, notice=("bad", e.message))
+                                return self._send(e.status if st == 200 else st, body, "text/html; charset=utf-8")
+                            return self._redirect(f"/claim/{cid}", status=303)
                         elif act == "challenge":
                             cp_raw = _fraw(form, "counter_probe_json").strip()
                             cp_obj = None

@@ -11,15 +11,17 @@ import json
 import pathlib
 import re
 import sqlite3
+import urllib.request
 from typing import Any
 
 from . import facts as factsm, probe as probem, profiles as profm, store
 
 # Flexible parser for symbols/names.txt formats:
 #   0x00401230 cCreature::Update // Spore ModAPI
+#   008d9990 Resource::DatabasePackedFile::Open # vt 18h
 #   cCreature::Update = 0x00401230; // size:0x120 unit:game/Creature.obj
-_ADDR_FIRST = re.compile(r"^(0x[0-9a-fA-F]{4,16})\s+([^\s;/#]+)(.*)$")
-_NAME_EQ_ADDR = re.compile(r"^([^\s=;/#]+)\s*=\s*(0x[0-9a-fA-F]{4,16})\s*;?(.*)$")
+_ADDR_FIRST = re.compile(r"^(?:0x)?([0-9a-fA-F]{6,16})\s+([^\s;/#]+)(.*)$")
+_NAME_EQ_ADDR = re.compile(r"^([^\s=;/#]+)\s*=\s*(?:0x)?([0-9a-fA-F]{6,16})\s*;?(.*)$")
 _KV_META = re.compile(r"\b(size|unit|toolchain|tier)\s*[:=]\s*([^\s;,]+)", re.I)
 
 
@@ -63,6 +65,142 @@ def seed_synthetic_probes(
     return {"imported": imported, "skipped": skipped, "total": len(files)}
 
 
+def seed_roadmaps(
+    conn: sqlite3.Connection,
+    roadmaps_path: str | pathlib.Path,
+    actor: store.Actor,
+) -> dict[str, int]:
+    """Import clean-room starter roadmaps JSON idempotently by case-insensitive title."""
+    p = pathlib.Path(roadmaps_path)
+    if not p.is_file():
+        return {"imported": 0, "skipped": 0, "total": 0}
+    raw = json.loads(p.read_text(encoding="utf-8"))
+    items = raw.get("roadmaps") if isinstance(raw, dict) else raw
+    if not isinstance(items, list):
+        raise ValueError("roadmaps seed JSON must be a list or {\"roadmaps\": [...]}")
+    imported, skipped = 0, 0
+    for rm in items:
+        if not isinstance(rm, dict) or not rm.get("title"):
+            continue
+        title = str(rm["title"]).strip()
+        exists = conn.execute(
+            "SELECT id FROM roadmaps WHERE LOWER(TRIM(title)) = LOWER(TRIM(?)) LIMIT 1",
+            (title,),
+        ).fetchone()
+        if exists:
+            skipped += 1
+            continue
+        store.create_roadmap(conn, actor, rm)
+        imported += 1
+    return {"imported": imported, "skipped": skipped, "total": len(items)}
+
+
+def sync_from_upstream(
+    conn: sqlite3.Connection,
+    profile: profm.ProjectProfile,
+    upstream: str,
+    actor: store.Actor,
+    *,
+    opener=None,
+) -> dict[str, Any]:
+    """Pull clean-room sections, claims, and roadmaps from an upstream ODL server (`/export/bundle.json`)
+    or a local bundle JSON file (e.g. from a GitHub release/clone) without touching local keys, tried notes,
+    or local `facts.sqlite3`."""
+    src = (upstream or "").strip()
+    if not src:
+        raise ValueError("upstream URL or bundle file path is required")
+    if src.startswith(("http://", "https://")):
+        url = src if src.endswith(".json") else (src.rstrip("/") + "/export/bundle.json")
+        req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "odl-sync/0.2"})
+        fn = opener or urllib.request.urlopen
+        with fn(req, timeout=30) as resp:
+            bundle = json.loads(resp.read().decode("utf-8"))
+        source_label = url
+    else:
+        p = pathlib.Path(src)
+        bundle = json.loads(p.read_text(encoding="utf-8"))
+        source_label = str(p)
+
+    if not isinstance(bundle, dict) or bundle.get("schema") != "odl.bundle.v1":
+        raise ValueError(f"unsupported sync bundle schema {bundle.get('schema') if isinstance(bundle, dict) else None!r}; expected 'odl.bundle.v1'")
+
+    sec_added = 0
+    for s in bundle.get("sections") or []:
+        slug = str(s.get("slug") or "").strip().lower()
+        if not slug:
+            continue
+        exists = conn.execute("SELECT 1 FROM sections WHERE slug = ?", (slug,)).fetchone()
+        if exists:
+            continue
+        store.create_section(conn, actor, s)
+        sec_added += 1
+
+    c_imp, c_skip = 0, 0
+    for c in bundle.get("claims") or []:
+        if not isinstance(c, dict) or not c.get("title"):
+            continue
+        up_id = str(c.get("id") or "").strip()
+        up_lbl = f"up-{up_id.lower()}" if up_id else ""
+        title = str(c["title"]).strip()
+        # Check idempotency via upstream:<up-id>, any seed label, or exact title match
+        found = False
+        if up_lbl:
+            if conn.execute("SELECT 1 FROM claim_labels WHERE team = 'upstream' AND label = ?", (up_lbl,)).fetchone():
+                found = True
+        if not found:
+            for lb in c.get("labels") or []:
+                if isinstance(lb, dict) and lb.get("team") == "seed" and lb.get("label"):
+                    if conn.execute("SELECT 1 FROM claim_labels WHERE team = 'seed' AND label = ?", (lb["label"],)).fetchone():
+                        found = True
+                        break
+        if not found:
+            if conn.execute("SELECT 1 FROM claims WHERE LOWER(TRIM(title)) = LOWER(TRIM(?)) LIMIT 1", (title,)).fetchone():
+                found = True
+        if found:
+            c_skip += 1
+            continue
+        labels = [up_lbl] if up_lbl else []
+        payload: dict[str, Any] = {
+            "title": title,
+            "body": c.get("body") or title,
+            "kind": c.get("kind") or "inferred",
+            "isa": c.get("isa") or c.get("isa_pack") or profile.default_isa,
+            "sections": c.get("sections") or [],
+            "tags": c.get("tags") or [],
+            "symptoms": c.get("symptoms") or [],
+            "patterns": c.get("patterns") or [],
+            "fix": c.get("fix") or "",
+            "size_band": c.get("size_band") or "",
+            "team": "upstream",
+            "labels": labels,
+        }
+        if c.get("probe"):
+            payload["probe"] = c["probe"]
+        store.post_claim(conn, profile, actor, payload)
+        c_imp += 1
+
+    rm_imp, rm_skip = 0, 0
+    for rm in bundle.get("roadmaps") or []:
+        if not isinstance(rm, dict) or not rm.get("title"):
+            continue
+        title = str(rm["title"]).strip()
+        if conn.execute("SELECT 1 FROM roadmaps WHERE LOWER(TRIM(title)) = LOWER(TRIM(?)) LIMIT 1", (title,)).fetchone():
+            rm_skip += 1
+            continue
+        store.create_roadmap(conn, actor, rm)
+        rm_imp += 1
+
+    return {
+        "upstream": source_label,
+        "exported_at": bundle.get("exported_at", ""),
+        "sections_added": sec_added,
+        "claims_imported": c_imp,
+        "claims_skipped": c_skip,
+        "roadmaps_imported": rm_imp,
+        "roadmaps_skipped": rm_skip,
+    }
+
+
 def import_spore_names(
     names_path: str | pathlib.Path,
     dest_facts_db: str | pathlib.Path,
@@ -84,11 +222,11 @@ def import_spore_names(
         addr, name, tail = "", "", ""
         m = _ADDR_FIRST.match(line)
         if m:
-            addr, name, tail = m.group(1), m.group(2), m.group(3)
+            addr, name, tail = "0x" + m.group(1).lower(), m.group(2), m.group(3)
         else:
             m2 = _NAME_EQ_ADDR.match(line)
             if m2:
-                name, addr, tail = m2.group(1), m2.group(2), m2.group(3)
+                name, addr, tail = m2.group(1), "0x" + m2.group(2).lower(), m2.group(3)
             else:
                 continue
 
@@ -180,4 +318,179 @@ def import_objdiff_report(
         meta={"source": f"{project_name}/objdiff-report", "credit": project_name},
         functions=functions,
         units=units,
+    )
+
+
+def _bisect_module(runs: list[tuple[int, str]], addr_int: int) -> str:
+    if not runs:
+        return ""
+    lo, hi = 0, len(runs) - 1
+    ans = ""
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        if runs[mid][0] <= addr_int:
+            ans = runs[mid][1]
+            lo = mid + 1
+        else:
+            hi = mid - 1
+    return ans
+
+
+def _in_ranges(ranges: list[tuple[int, int]], addr_int: int) -> bool:
+    return any(lo <= addr_int <= hi for lo, hi in ranges)
+
+
+def import_spore_repo(
+    repo_dir: str | pathlib.Path,
+    dest_facts_db: str | pathlib.Path,
+    *,
+    profile: profm.ProjectProfile | None = None,
+) -> dict[str, Any]:
+    """Import factual symbol tables (names, Havok, CRT/libs, PDB matches, globals, module runs)
+    from a local read-only checkout of `NoahBPeterson/spore-decomp` into read-only `facts.sqlite3`.
+    Never imports source code or binary bytes — purely address-to-symbol/module/toolchain metadata."""
+    root = pathlib.Path(repo_dir)
+    sym_dir = root / "symbols"
+    if not sym_dir.is_dir():
+        raise FileNotFoundError(f"symbols/ directory not found under {root}")
+    prof = profile or profm.load_profile("spore")
+
+    # 1. Load module address-run map (tools/site/modules.json)
+    mod_runs: list[tuple[int, str]] = []
+    mod_path = root / "tools" / "site" / "modules.json"
+    if mod_path.is_file():
+        md = json.loads(mod_path.read_text(encoding="utf-8"))
+        mnames = md.get("modules") or []
+        for addr_hex, idx in md.get("runs") or []:
+            try:
+                mname = mnames[int(idx)] if 0 <= int(idx) < len(mnames) else ""
+                mod_runs.append((int(str(addr_hex), 16), mname))
+            except (ValueError, TypeError):
+                continue
+        mod_runs.sort(key=lambda x: x[0])
+
+    # 2. Load RenderWare 4 core LTCG address ranges
+    rw4_ranges: list[tuple[int, int]] = []
+    rw_path = sym_dir / "renderware4_core.txt"
+    if rw_path.is_file():
+        for ln in rw_path.read_text(encoding="utf-8", errors="replace").splitlines():
+            s = ln.split("#", 1)[0].strip()
+            parts = s.split()
+            if len(parts) == 2:
+                try:
+                    rw4_ranges.append((int(parts[0], 16), int(parts[1], 16)))
+                except ValueError:
+                    pass
+
+    by_addr: dict[str, dict[str, Any]] = {}
+    units_seen: dict[str, dict[str, Any]] = {}
+
+    def route_tc_flags(addr_int: int, mod: str, name: str, hint_tc: str = "") -> tuple[str, list[str]]:
+        if hint_tc:
+            tc = hint_tc
+        elif mod == "Havok" or "hk" in name[:4].lower() and "@hk" in name:
+            tc = "x86/msvc-2003"
+        elif _in_ranges(rw4_ranges, addr_int):
+            tc = "x86/msvc-2003"
+        else:
+            tc = prof.suggest_toolchain(f"{mod}/{name}") or "x86/msvc-2008-sp1"
+        if _in_ranges(rw4_ranges, addr_int):
+            flags = ["/vc71 /O2 /GL /LTCG (RenderWare 4 core)"]
+        elif tc == "x86/msvc-2003":
+            flags = [prof.flag_variants.get("havok_2003", "/O2 /GS- /Oy /GR- /fp:fast")]
+        else:
+            flags = [prof.flag_variants.get("default", "/O2 /GS- /Oy /GR- /fp:fast")]
+        return tc, flags
+
+    def add_fn(addr_hex: str, name: str, *, tier: str, source: str, hint_tc: str = "", decorated: str = "") -> None:
+        m = re.match(r"^(?:0x)?([0-9a-fA-F]{6,16})$", addr_hex.strip())
+        if not m or not name.strip():
+            return
+        addr_int = int(m.group(1), 16)
+        tref = f"0x{addr_int:08x}"
+        if tref in by_addr:
+            return
+        mod = _bisect_module(mod_runs, addr_int)
+        if mod == "Not yet attributed":
+            mod = ""
+        tc, flags = route_tc_flags(addr_int, mod, name, hint_tc=hint_tc)
+        unit = mod or (source.split("/")[-1].replace(".txt", "").replace(".json", ""))
+        by_addr[tref] = {
+            "target_ref": tref,
+            "address": tref,
+            "name": name.strip(),
+            "decorated": decorated,
+            "unit": unit,
+            "module": mod,
+            "toolchain": tc,
+            "tier": tier,
+            "source": source,
+            "cite": f"// @ {tref} ({source})",
+        }
+        u = units_seen.setdefault(unit, {"unit": unit, "module": mod, "toolchain": tc, "flags": flags, "function_count": 0})
+        u["function_count"] += 1
+
+    # Priority order: hand-verified names -> havok identical-code -> src/game names -> lib names -> dev-PDB matches
+    def read_txt(fname: str, *, tier: str, hint_tc: str = "", is_decorated: bool = False) -> None:
+        fp = sym_dir / fname
+        if not fp.is_file():
+            return
+        for raw in fp.read_text(encoding="utf-8", errors="replace").splitlines():
+            line = raw.split("#", 1)[0].strip()
+            if not line:
+                continue
+            parts = line.split(None, 1)
+            if len(parts) < 2:
+                continue
+            nm = parts[1].strip()
+            add_fn(parts[0], nm, tier=tier, source=f"spore-decomp/symbols/{fname}", hint_tc=hint_tc, decorated=nm if is_decorated else "")
+
+    read_txt("names.txt", tier="high")
+    read_txt("havok_names.txt", tier="high", hint_tc="x86/msvc-2003", is_decorated=True)
+    read_txt("source_names.txt", tier="high", is_decorated=True)
+    read_txt("lib_names.txt", tier="high", hint_tc="x86/msvc-2008-sp1")
+
+    pdb_path = sym_dir / "pdb_names.json"
+    if pdb_path.is_file():
+        pdata = json.loads(pdb_path.read_text(encoding="utf-8"))
+        if isinstance(pdata, dict):
+            for addr_hex, info in pdata.items():
+                if not isinstance(info, dict):
+                    continue
+                nm = str(info.get("name") or "").strip()
+                how = str(info.get("how") or "")
+                tier = "high" if how in ("object-scoped", "exact", "identical-code") else "medium"
+                add_fn(addr_hex, nm, tier=tier, source="spore-decomp/symbols/pdb_names.json")
+
+    # Globals from symbols/pdb_globals.json
+    globals_out: list[dict[str, Any]] = []
+    gpath = sym_dir / "pdb_globals.json"
+    if gpath.is_file():
+        gdata = json.loads(gpath.read_text(encoding="utf-8"))
+        if isinstance(gdata, dict):
+            for addr_hex, info in gdata.items():
+                if not isinstance(info, dict) or not info.get("name"):
+                    continue
+                m = re.match(r"^(?:0x)?([0-9a-fA-F]{6,16})$", addr_hex.strip())
+                if not m:
+                    continue
+                tref = f"0x{int(m.group(1), 16):08x}"
+                votes = int(info.get("votes") or 1)
+                globals_out.append({
+                    "target_ref": tref,
+                    "name": str(info["name"]).strip(),
+                    "tier": "high" if votes >= 3 else "medium",
+                    "source": "spore-decomp/symbols/pdb_globals.json",
+                })
+
+    return factsm.build_facts_db(
+        dest_facts_db,
+        meta={
+            "source": "NoahBPeterson/spore-decomp",
+            "credit": "NoahBPeterson/spore-decomp community symbol maps (read-only metadata)",
+            "profile": prof.id,
+        },
+        functions=list(by_addr.values()),
+        units=list(units_seen.values()),
+        globals_=globals_out,
     )

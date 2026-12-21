@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x86-msvc-17-mi-secondary-vptr-offset",
+  "title": "Multiple inheritance places a secondary vptr at +sizeof(Base1) only when Base1 is polymorphic; a non-polymorphic Base1 hoists the vptr to offset 0",
+  "sections": ["x86/msvc-17.00", "x86/msvc", "mw/gamebryo", "mw/eastl"],
+  "isa": "x86-msvc",
+  "symptoms": ["dead-store", "stack-layout"],
+  "patterns": ["vtable-store"],
+  "fix": "Give the primary base a virtual method when a secondary base vptr must sit at +4/+8/+0x10 rather than being hoisted to offset 0.",
+  "notes": "Clean-room MSVC Win32 multiple-inheritance vptr layout contrast (common in COM / EA::COM / Gamebryo hierarchies).",
+  "probe": {
+    "toolchain": "x86/msvc-17.00",
+    "flags": "/O2 /GS- /Oy /GR-",
+    "symbol": "make_derived",
+    "source_a": "void* operator new(unsigned int, void* p) { return p; }\nstruct BaseA { int a; virtual ~BaseA(); };\nstruct BaseB { int b; virtual int id() const; };\nstruct Derived : BaseA, BaseB { Derived() { a = 1; b = 2; } };\nDerived* make_derived(Derived* p) { return new (p) Derived(); }\n",
+    "source_b": "void* operator new(unsigned int, void* p) { return p; }\nstruct BaseA { int a; };\nstruct BaseB { int b; virtual int id() const; };\nstruct Derived : BaseA, BaseB { Derived() { a = 1; b = 2; } };\nDerived* make_derived(Derived* p) { return new (p) Derived(); }\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["\\+8\\].*\\?\\?_7Derived"],
+      "b_absent": ["\\+8\\].*\\?\\?_7Derived"],
+      "summary": "With polymorphic BaseA, Derived writes two vptrs ([eax] and [eax+8]); with non-polymorphic BaseA, MSVC hoists BaseB's vptr to offset 0."
+    }
+  }
+}

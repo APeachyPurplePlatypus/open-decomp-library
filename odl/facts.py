@@ -393,3 +393,30 @@ def search_facts(path: str | pathlib.Path, text: str, limit: int = 25) -> list[d
         return [dict(r) for r in rows]
     finally:
         conn.close()
+
+
+def summary(path: str | pathlib.Path, unit_limit: int = 100) -> dict[str, Any] | None:
+    """Return read-only overview metadata, row counts, and top modules/units for /facts UI."""
+    conn = open_readonly(path)
+    if conn is None:
+        return None
+    try:
+        meta = {r[0]: r[1] for r in conn.execute("SELECT key, value FROM facts_meta").fetchall()}
+        counts = {
+            "functions": conn.execute("SELECT COUNT(*) FROM facts_functions").fetchone()[0],
+            "types": conn.execute("SELECT COUNT(*) FROM facts_types").fetchone()[0],
+            "units": conn.execute("SELECT COUNT(*) FROM facts_units").fetchone()[0],
+            "globals": conn.execute("SELECT COUNT(*) FROM facts_globals").fetchone()[0],
+        }
+        units = []
+        for u in conn.execute(
+            "SELECT unit, module, source_file, toolchain, flags, function_count "
+            "FROM facts_units ORDER BY function_count DESC, unit ASC LIMIT ?",
+            (min(500, max(1, unit_limit)),),
+        ).fetchall():
+            d = dict(u)
+            d["flags"] = json.loads(d.get("flags") or "[]")
+            units.append(d)
+        return {"meta": meta, "counts": counts, "units": units}
+    finally:
+        conn.close()

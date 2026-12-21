@@ -156,6 +156,16 @@ CREATE TABLE IF NOT EXISTS claim_tags(
     tag TEXT NOT NULL,
     PRIMARY KEY(claim_id, tag));
 
+CREATE TABLE IF NOT EXISTS claim_duplicates(
+    claim_id TEXT PRIMARY KEY,
+    canonical_id TEXT NOT NULL,
+    member_id INTEGER NOT NULL,
+    model TEXT NOT NULL DEFAULT '',
+    harness TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS claim_duplicates_canon ON claim_duplicates(canonical_id);
+
 CREATE TABLE IF NOT EXISTS revisions(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     claim_id TEXT NOT NULL,
@@ -323,12 +333,12 @@ CREATE VIRTUAL TABLE IF NOT EXISTS search_index USING fts5(
 """
 
 NO_DELETE = (
-    "members", "api_keys", "sections", "claims", "claim_labels", "revisions",
+    "members", "api_keys", "sections", "claims", "claim_labels", "claim_duplicates", "revisions",
     "confirmations", "challenges", "applied_records", "tried_notes",
     "match_records", "roadmaps", "rubric_reviews", "events", "audit",
 )
 NO_UPDATE = (
-    "claim_labels", "revisions", "confirmations", "tried_notes",
+    "claim_labels", "claim_duplicates", "revisions", "confirmations", "tried_notes",
     "match_records", "rubric_reviews", "events", "audit",
 )
 
@@ -751,8 +761,49 @@ def _recompute_claim_status(conn: sqlite3.Connection, claim_id: str) -> str:
     return new_status
 
 
+def direct_dup_map(conn: sqlite3.Connection) -> dict[str, str]:
+    return {r[0]: r[1] for r in conn.execute("SELECT claim_id, canonical_id FROM claim_duplicates").fetchall()}
+
+
+def canonical_of(conn: sqlite3.Connection, cid: str, direct: dict[str, str] | None = None) -> str:
+    dmap = direct if direct is not None else direct_dup_map(conn)
+    cur = cid
+    seen = {cur}
+    while cur in dmap:
+        nxt = dmap[cur]
+        if nxt in seen:
+            break
+        seen.add(nxt)
+        cur = nxt
+    return cur
+
+
+def fold_map(conn: sqlite3.Connection) -> dict[str, str]:
+    dmap = direct_dup_map(conn)
+    return {cid: canonical_of(conn, cid, dmap) for cid in dmap}
+
+
+def duplicates_of(conn: sqlite3.Connection, cid: str) -> list[dict[str, Any]]:
+    fmap = fold_map(conn)
+    dup_ids = sorted(k for k, v in fmap.items() if v == cid and k != cid)
+    if not dup_ids:
+        return []
+    placeholders = ",".join("?" for _ in dup_ids)
+    rows = conn.execute(
+        f"SELECT c.id, c.title, c.status, d.note, d.created_at, m.login AS by "
+        f"FROM claim_duplicates d "
+        f"JOIN claims c ON c.id = d.claim_id "
+        f"JOIN members m ON m.id = d.member_id "
+        f"WHERE d.claim_id IN ({placeholders}) ORDER BY c.seq ASC",
+        dup_ids,
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
 def _hydrate_claim(conn: sqlite3.Connection, row: sqlite3.Row, *, full: bool = False) -> dict[str, Any]:
     cid = row["id"]
+    dmap = direct_dup_map(conn)
+    dup_of = canonical_of(conn, cid, dmap) if cid in dmap else None
     author = conn.execute("SELECT login FROM members WHERE id = ?", (row["author_id"],)).fetchone()
     secs = [r[0] for r in conn.execute("SELECT section_slug FROM claim_sections WHERE claim_id = ? ORDER BY section_slug", (cid,)).fetchall()]
     tags = [r[0] for r in conn.execute("SELECT tag FROM claim_tags WHERE claim_id = ? ORDER BY tag", (cid,)).fetchall()]
@@ -806,6 +857,7 @@ def _hydrate_claim(conn: sqlite3.Connection, row: sqlite3.Row, *, full: bool = F
         "probe_mode": probe_obj.get("mode") if isinstance(probe_obj, dict) else None,
         "results": res,
         "results_text": res["text"],
+        "duplicate_of": dup_of,
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
     }
@@ -825,6 +877,12 @@ def _hydrate_claim(conn: sqlite3.Connection, row: sqlite3.Row, *, full: bool = F
                 (cid,),
             ).fetchall()
         ]
+        if dup_of:
+            crow = conn.execute("SELECT id, title, status FROM claims WHERE id = ?", (dup_of,)).fetchone()
+            out["canonical"] = dict(crow) if crow else {"id": dup_of, "title": "", "status": ""}
+        else:
+            out["canonical"] = None
+        out["duplicates"] = duplicates_of(conn, cid)
     return out
 
 
@@ -859,7 +917,7 @@ def post_claim(conn: sqlite3.Connection, profile: profm.ProjectProfile, actor: A
         raise StoreError(400, "'body' is required")
 
     # Spam & placeholder title guards (learned from f4decomp/board commit 88c48d5)
-    if actor.harness not in ("seed", "odl init", "odl serve"):
+    if actor.harness not in ("seed", "odl init", "odl serve", "odl sync"):
         if not actor.is_admin and re.match(r"^(?:TEST_FUN_\w+|FUN_(?:VERIFIED_TEST|EXACT_MATCH|TEST_SOLVED)\b)", title, re.I):
             raise StoreError(400, "test placeholder titles are not accepted on the live library.")
         day_ago = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -1043,6 +1101,70 @@ def retire_claim(conn: sqlite3.Connection, actor: Actor, data: dict[str, Any]) -
     _log_event(conn, "claim.retire", cid, actor, f"{cid} retired by admin {actor.login}: {reason[:160]}")
     _log_audit(conn, actor, "retire_claim", cid, True, reason[:200])
     return _hydrate_claim(conn, conn.execute("SELECT * FROM claims WHERE id = ?", (cid,)).fetchone(), full=True)
+
+
+def mark_duplicate(conn: sqlite3.Connection, actor: Actor, data: dict[str, Any]) -> dict[str, Any]:
+    """Fold a duplicate claim onto its canonical claim (append-only, hides duplicate from catalog/find_fix)."""
+    cid = resolve_claim_id(conn, str(data.get("id") or ""))
+    target_ref = str(data.get("duplicate_of") or data.get("canonical_id") or "").strip()
+    if not target_ref:
+        raise StoreError(400, "mark_duplicate requires 'duplicate_of' (canonical claim ID).")
+    target_id = resolve_claim_id(conn, target_ref)
+    row = conn.execute("SELECT * FROM claims WHERE id = ?", (cid,)).fetchone()
+    if row["status"] in ("retired", "superseded"):
+        raise StoreError(409, f"claim {cid} is {row['status']} and cannot be marked duplicate.")
+    if row["author_id"] != actor.member_id and not actor.is_admin:
+        raise StoreError(403, "only the author or an admin can mark a claim as a duplicate.")
+    existing = conn.execute("SELECT canonical_id FROM claim_duplicates WHERE claim_id = ?", (cid,)).fetchone()
+    if existing:
+        raise StoreError(409, f"claim {cid} is already marked as a duplicate of {existing['canonical_id']}.")
+    dmap = direct_dup_map(conn)
+    canon_id = canonical_of(conn, target_id, dmap)
+    if canon_id == cid:
+        raise StoreError(400, f"cannot mark {cid} as a duplicate of itself (or create a cycle via {target_id}).")
+    crow = conn.execute("SELECT * FROM claims WHERE id = ?", (canon_id,)).fetchone()
+    if not crow or crow["status"] in ("retired", "superseded"):
+        raise StoreError(409, f"canonical claim {canon_id} is not active.")
+    note = _check_clean("note", data.get("note", ""))
+    ts = utc_now()
+    conn.execute(
+        "INSERT INTO claim_duplicates(claim_id, canonical_id, member_id, model, harness, note, created_at) "
+        "VALUES(?,?,?,?,?,?,?)",
+        (cid, canon_id, actor.member_id, actor.model, actor.harness, note[:500], ts),
+    )
+    _log_event(conn, "claim.duplicate", cid, actor, f"{cid} folded as duplicate of {canon_id}")
+    _log_audit(conn, actor, "mark_duplicate", cid, True, f"canonical={canon_id}")
+    return {
+        "claim_id": cid,
+        "canonical_id": canon_id,
+        "claim": _hydrate_claim(conn, conn.execute("SELECT * FROM claims WHERE id = ?", (cid,)).fetchone(), full=True),
+        "canonical": _hydrate_claim(conn, conn.execute("SELECT * FROM claims WHERE id = ?", (canon_id,)).fetchone(), full=True),
+    }
+
+
+def get_revision(conn: sqlite3.Connection, ref: str, rev_num: int) -> dict[str, Any]:
+    cid = resolve_claim_id(conn, ref)
+    row = conn.execute(
+        "SELECT rv.*, m.login AS editor FROM revisions rv JOIN members m ON m.id = rv.editor_id "
+        "WHERE rv.claim_id = ? AND rv.revision = ?",
+        (cid, int(rev_num)),
+    ).fetchone()
+    if not row:
+        raise StoreError(404, f"revision {rev_num} of {cid} not found")
+    claim_row = conn.execute("SELECT id, title, status, revision, isa_pack, kind FROM claims WHERE id = ?", (cid,)).fetchone()
+    total_revs = conn.execute("SELECT COUNT(*) FROM revisions WHERE claim_id = ?", (cid,)).fetchone()[0]
+    d = dict(row)
+    try:
+        d["snapshot"] = json.loads(d["snapshot"] or "{}")
+    except ValueError:
+        d["snapshot"] = {}
+    d["current_revision"] = claim_row["revision"]
+    d["current_title"] = claim_row["title"]
+    d["current_status"] = claim_row["status"]
+    d["isa_pack"] = claim_row["isa_pack"]
+    d["kind"] = claim_row["kind"]
+    d["total_revisions"] = total_revs
+    return d
 
 
 def amend_claim(conn: sqlite3.Connection, actor: Actor, data: dict[str, Any]) -> dict[str, Any]:
@@ -1370,6 +1492,8 @@ def list_claims(conn: sqlite3.Connection, data: dict[str, Any] | None = None) ->
     if d.get("author"):
         where.append("EXISTS (SELECT 1 FROM members m WHERE m.id = c.author_id AND m.login = ? COLLATE NOCASE)")
         params.append(str(d["author"]).strip())
+    if not d.get("include_duplicates"):
+        where.append("NOT EXISTS (SELECT 1 FROM claim_duplicates cd WHERE cd.claim_id = c.id)")
     limit = min(200, max(1, int(d.get("limit") or 50)))
     rows = conn.execute(
         f"SELECT c.* FROM claims c WHERE {' AND '.join(where)} ORDER BY c.seq DESC LIMIT ?",
@@ -1404,7 +1528,9 @@ def find_fix(conn: sqlite3.Connection, data: dict[str, Any]) -> list[dict[str, A
             parent_sec = srow["parent_slug"].lower()
 
     rows = conn.execute("SELECT * FROM claims WHERE status NOT IN ('retired','superseded')").fetchall()
-    scored = []
+    fmap = fold_map(conn)
+    row_by_id = {r["id"]: r for r in rows}
+    best_by_canon: dict[str, dict[str, Any]] = {}
     for r in rows:
         c = _hydrate_claim(conn, r, full=False)
         csyms = set(c["symptoms"])
@@ -1444,13 +1570,27 @@ def find_fix(conn: sqlite3.Connection, data: dict[str, Any]) -> list[dict[str, A
             score += rw
             why.append(f"matched {c['results']['match_others']} for others")
 
-        c["overlap"] = round(score, 3)
-        c["matched_symptoms"] = sym_hits
-        c["matched_patterns"] = pat_hits
-        c["matched_terms"] = term_hits
-        c["why"] = "; ".join(why)
-        scored.append(c)
+        eff_id = fmap.get(c["id"], c["id"])
+        if eff_id != c["id"]:
+            crow = row_by_id.get(eff_id)
+            if not crow:
+                continue
+            target_c = _hydrate_claim(conn, crow, full=False)
+            why.append(f"folded from duplicate {c['id']}")
+        else:
+            target_c = c
 
+        target_c["overlap"] = round(score, 3)
+        target_c["matched_symptoms"] = sym_hits
+        target_c["matched_patterns"] = pat_hits
+        target_c["matched_terms"] = term_hits
+        target_c["why"] = "; ".join(why)
+
+        prev = best_by_canon.get(eff_id)
+        if prev is None or target_c["overlap"] > prev["overlap"]:
+            best_by_canon[eff_id] = target_c
+
+    scored = list(best_by_canon.values())
     scored.sort(key=lambda x: (-x["overlap"], -x["confirmations_count"], -x["results"]["matched"], x["id"]))
     return scored[:limit]
 
@@ -1512,3 +1652,92 @@ def pending_checks(conn: sqlite3.Connection, toolchain: str = "", limit: int = 5
         if len(out) >= min(200, max(1, int(limit or 50))):
             break
     return out
+
+
+def list_feed_events(conn: sqlite3.Connection, section_slug: str = "", limit: int = 60) -> list[dict[str, Any]]:
+    """Recent library events for Atom feeds (/feed.xml and /section/<slug>/feed.xml)."""
+    lim = min(100, max(1, int(limit or 60)))
+    sec = (section_slug or "").strip().lower()
+    if sec:
+        rows = conn.execute(
+            "SELECT e.*, COALESCE(m.login, 'system') AS author "
+            "FROM events e LEFT JOIN members m ON m.id = e.member_id "
+            "WHERE EXISTS (SELECT 1 FROM claim_sections cs WHERE cs.claim_id = e.ref_id AND cs.section_slug = ?) "
+            "   OR EXISTS (SELECT 1 FROM roadmaps r WHERE r.id = e.ref_id AND LOWER(r.section_slug) = ?) "
+            "   OR LOWER(e.ref_id) = ? "
+            "ORDER BY e.id DESC LIMIT ?",
+            (sec, sec, sec, lim),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            "SELECT e.*, COALESCE(m.login, 'system') AS author "
+            "FROM events e LEFT JOIN members m ON m.id = e.member_id "
+            "ORDER BY e.id DESC LIMIT ?",
+            (lim,),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def export_clean_bundle(conn: sqlite3.Connection, profile: profm.ProjectProfile) -> dict[str, Any]:
+    """Export strictly clean-room public knowledge (sections, active claims, roadmaps) for self-hosted `odl sync`.
+    Never exports secrets, API keys, sessions, audit logs, local tried notes, or local facts.sqlite3."""
+    secs = []
+    for r in conn.execute("SELECT slug, kind, title, arch, compiler, version, isa_pack, parent_slug, meta FROM sections ORDER BY kind, slug").fetchall():
+        d = dict(r)
+        try:
+            d["meta"] = json.loads(d.get("meta") or "{}")
+        except ValueError:
+            d["meta"] = {}
+        secs.append(d)
+
+    fmap = fold_map(conn)
+    claims_out = []
+    for r in conn.execute(
+        "SELECT * FROM claims WHERE status NOT IN ('retired','superseded') ORDER BY seq ASC"
+    ).fetchall():
+        if r["id"] in fmap:
+            continue
+        c = _hydrate_claim(conn, r, full=True)
+        claims_out.append({
+            "id": c["id"],
+            "title": c["title"],
+            "body": c["body"],
+            "kind": c["kind"],
+            "isa": c["isa_pack"],
+            "status": c["status"],
+            "sections": c["sections"],
+            "tags": c["tags"],
+            "labels": c["labels"],
+            "symptoms": c["symptoms"],
+            "patterns": c["patterns"],
+            "fix": c["fix"],
+            "size_band": c["size_band"],
+            "probe": c["probe"],
+            "machine_checks": c["machine_checks"],
+            "updated_at": c["updated_at"],
+        })
+
+    rms_out = []
+    for rm in list_roadmaps(conn):
+        if rm["status"] == "archived":
+            continue
+        full_rm = get_roadmap(conn, rm["id"])
+        rms_out.append({
+            "id": full_rm["id"],
+            "title": full_rm["title"],
+            "section": full_rm["section_slug"],
+            "status": full_rm["status"],
+            "spec_md": full_rm["spec_md"],
+            "suggested_header": full_rm["suggested_header"],
+            "rule": full_rm["rule"],
+            "targets": full_rm["targets"],
+        })
+
+    return {
+        "schema": "odl.bundle.v1",
+        "exported_at": utc_now(),
+        "profile": profile.id,
+        "sections": secs,
+        "claims": claims_out,
+        "roadmaps": rms_out,
+    }

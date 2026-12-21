@@ -1,0 +1,28 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x86-msvc-2005-ehsc-fs0-chain",
+  "title": "On MSVC 2005 SP1 (Fallout 3), /EHsc emits fs:0 EH chain setup and __ehhandler for local destructors omitted without /EHsc",
+  "sections": ["x86/msvc-2005", "x86/msvc", "mw/gamebryo"],
+  "isa": "x86-msvc",
+  "symptoms": ["eh-frame", "flags", "frame-size"],
+  "patterns": [],
+  "fix": "Toggle /EHsc on VS2005 units when fs:0 SEH/EH registration or __ehhandler appears on one side only.",
+  "notes": "Clean-room VS2005 (cl 14.00) exception-handling probe for Fallout 3.",
+  "probe": {
+    "toolchain": "x86/msvc-2005",
+    "flags": "/O2 /GS- /Oy /GR /EHsc",
+    "flags_b": "/O2 /GS- /Oy /GR",
+    "symbol": "guard_f3",
+    "source_a": "void work_f3(int);\nstruct Guard { int* p; Guard(int* q) : p(q) {} ~Guard(); };\nvoid guard_f3(int* p) { Guard g(p); work_f3(1); }\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["fs:0"],
+      "b_absent": ["fs:0"],
+      "a_file_contains": ["__ehhandler"],
+      "b_file_absent": ["__ehhandler"],
+      "summary": "/EHsc registers an fs:0 EH frame and __ehhandler on VS2005; omitting /EHsc emits straight-line code."
+    }
+  }
+}

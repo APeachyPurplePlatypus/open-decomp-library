@@ -1,0 +1,60 @@
+[
+  {
+    "id": "spore-utfspore-dbpf",
+    "title": "Spore UTFSpore Resource::DatabasePackedFile (DBPF) Layer",
+    "section": "x86/msvc-2008-sp1",
+    "status": "active",
+    "spec_md": "Clean-room subsystem roadmap for Spore's UTFSpore_Win32 DatabasePackedFile (DBPF) virtual interface. Built with VS2008 SP1 (cl 15.00.30729.01, /O2 /GS- /Oy /GR- /fp:fast) and EASTL containers. Verify __thiscall vtable slot ordering and refcount semantics.",
+    "suggested_header": "namespace Resource {\n    class DatabasePackedFile {\n    public:\n        virtual ~DatabasePackedFile();\n        virtual bool Initialize();\n        virtual bool Dispose();\n        virtual unsigned int GetDatabaseType() const;\n        virtual int GetRefCount() const;\n        virtual bool Lock();\n        virtual bool Open(unsigned int accessFlags, bool createIfMissing);\n        virtual bool Close();\n        virtual unsigned int GetAccessFlags() const;\n        virtual bool Flush();\n    };\n}",
+    "targets": [
+      {"target": "0x008d9990", "size": 48, "state": "open"},
+      {"target": "0x008d93e0", "size": 112, "state": "open"},
+      {"target": "0x008d8650", "size": 96, "state": "open"},
+      {"target": "0x008d8980", "size": 256, "state": "open"},
+      {"target": "0x008d99b0", "size": 64, "state": "open"},
+      {"target": "0x008daba0", "size": 192, "state": "open"}
+    ]
+  },
+  {
+    "id": "spore-havok-310-memory",
+    "title": "Spore Havok 3.1.0 Core Memory Allocator (VC .NET 2003 /vc71)",
+    "section": "mw/havok",
+    "status": "active",
+    "spec_md": "Clean-room milestone for Spore's linked Havok 3.1.0 memory subsystem (hkMemory / hkThreadMemory). All 469 Havok objects in SporeApp.exe were compiled with VC .NET 2003 (cl 13.10.3077), NOT VS2008 SP1: use x86/msvc-2003 (/vc71) and check x87 float-vs-double scalar ordering before chasing near-misses.",
+    "suggested_header": "enum HK_MEMORY_CLASS { HK_MEMORY_CLASS_ROOT = 0 };\nclass hkMemory {\npublic:\n    virtual ~hkMemory();\n    virtual void* allocateChunk(int nbytes, HK_MEMORY_CLASS cl) = 0;\n    virtual void deallocateChunk(void* p, int nbytes, HK_MEMORY_CLASS cl) = 0;\n    virtual int getAllocatedSize(int nbytes) = 0;\n};\nclass hkThreadMemory : public hkMemory {\npublic:\n    virtual void releaseCachedMemory();\n    virtual void setStackArea(void* buf, int size);\n    virtual void onStackUnderflow(void* p);\n    virtual void* onStackOverflow(int nbytes);\n};",
+    "targets": [
+      {"target": "0x0107d740", "size": 80, "state": "open"},
+      {"target": "0x0107d790", "size": 16, "state": "open"},
+      {"target": "0x0107d7a0", "size": 96, "state": "open"},
+      {"target": "0x0107daa0", "size": 112, "state": "open"},
+      {"target": "0x0107db10", "size": 128, "state": "open"},
+      {"target": "0x0107dcf0", "size": 64, "state": "open"}
+    ]
+  },
+  {
+    "id": "spore-renderware4-ltcg",
+    "title": "Spore RenderWare 4 Core Pipeline (/vc71 + /GL /LTCG Policy)",
+    "section": "mw/renderware",
+    "status": "active",
+    "spec_md": "Clean-room roadmap tracking Spore's RenderWare 4 core libraries (0x0112c500-0x01176a90 and 0x011e2000-0x0120bc50), compiled with VC .NET 2003 (cl 13.10) under /GL + /LTCG link-time code generation. Leaf functions match under standalone /vc71; callers with custom cross-call register preservation require /GL + /LTCG stub linking or difftest equivalence.",
+    "suggested_header": "namespace rw {\n    struct Raster {\n        unsigned int flags;\n        unsigned short width;\n        unsigned short height;\n        unsigned char depth;\n        unsigned char format;\n        static bool Initialize(Raster* raster, unsigned int formatFlags);\n    };\n}",
+    "targets": [
+      {"target": "0x011efeb0", "size": 240, "state": "open"},
+      {"target": "0x011e20a0", "size": 128, "state": "open"},
+      {"target": "0x0112c570", "size": 160, "state": "open"}
+    ]
+  },
+  {
+    "id": "gamebryo-niobject-core",
+    "title": "Gamebryo / Creation Engine NiObject & NiRefObject Core (F3 / FNV / F4)",
+    "section": "mw/gamebryo",
+    "status": "active",
+    "spec_md": "Cross-project clean-room roadmap covering shared Gamebryo base object and atomic reference-counting idioms across Fallout 3 (x86/msvc-2005), Fallout: New Vegas (x86/msvc-2008-sp1), Oblivion (x86/msvc-2003), and Fallout 4 (x64/msvc-17.00). Watch for _InterlockedIncrement lock xadd, explicit null checks in NiDelete, and vftable initialization order.",
+    "suggested_header": "class NiRefObject {\npublic:\n    virtual ~NiRefObject();\n    virtual void DeleteThis();\n    void IncRefCount();\n    void DecRefCount();\nprotected:\n    volatile long m_uiRefCount;\n};\nclass NiObject : public NiRefObject {\npublic:\n    virtual const void* GetRTTI() const;\n    virtual NiObject* CreateClone(void* cloning);\n};",
+    "targets": [
+      {"target": "unit:Gamebryo/NiRefObject.obj::IncRefCount", "size": 16, "state": "open"},
+      {"target": "unit:Gamebryo/NiRefObject.obj::DecRefCount", "size": 32, "state": "open"},
+      {"target": "unit:Gamebryo/NiObject.obj::GetRTTI", "size": 16, "state": "open"}
+    ]
+  }
+]

@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x86-msvc-17-pod-copy-vs-user-copy-ctor",
+  "title": "Copying a POD float struct emits integer/XMM moves, whereas declaring a user copy constructor emits per-component float moves",
+  "sections": ["x86/msvc-17.00", "x86/msvc", "mw/eastl", "mw/havok"],
+  "isa": "x86-msvc",
+  "symptoms": ["x87-fpu-stack", "store-order"],
+  "patterns": ["simd-move"],
+  "fix": "Check whether the original aggregate had a user-declared copy constructor or assignment operator when float copies use fld/fstp/movss instead of integer moves.",
+  "notes": "Clean-room Win32 MSVC aggregate copy flavour contrast (applies across Spore, Fallout 3, New Vegas, Oblivion).",
+  "probe": {
+    "toolchain": "x86/msvc-17.00",
+    "flags": "/O2 /GS- /Oy /GR- /arch:IA32",
+    "symbol": "copy_vec3",
+    "source_a": "struct Vec3 { float x, y, z; };\nextern \"C\" void copy_vec3(Vec3* dst, const Vec3* src) {\n    *dst = *src;\n}\n",
+    "source_b": "struct Vec3 {\n    float x, y, z;\n    Vec3& operator=(const Vec3& o) { x = o.x; y = o.y; z = o.z; return *this; }\n};\nextern \"C\" void copy_vec3(Vec3* dst, const Vec3* src) {\n    *dst = *src;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_absent": ["^fld\\s+"],
+      "b_contains": ["^fld\\s+", "^fstp\\s+"],
+      "summary": "POD struct assignment copies 12 bytes with integer movs; a user-defined operator= lowers through x87 fld/fstp under /arch:IA32."
+    }
+  }
+}

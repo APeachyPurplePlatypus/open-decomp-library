@@ -6,10 +6,11 @@ Subcommands:
   odl diff [--isa PACK] [--symbol NAME] [--explain] [--json] [--query --url URL] [FILE|-]
   odl toolchains [--toolchains FILE] [--json]
   odl probe validate <PATH> | verify <PATH> [--toolchains FILE] [--show-asm] [--json]
-  odl init --db FILE [--profile commons] [--seed-probes DIR] [--admin LOGIN]
+  odl init --db FILE [--profile commons] [--seed-probes DIR] [--seed-roadmaps FILE] [--admin LOGIN]
   odl key create --db FILE --login LOGIN [--label LABEL] [--checker]
-  odl import-facts --format spore-names|objdiff-report --input FILE --out facts.sqlite3 [--profile spore]
-  odl serve --db FILE [--facts FILE] [--profile commons] [--host 127.0.0.1] [--port 8080] [--seed-probes DIR]
+  odl import-facts --format spore-names|spore-repo|objdiff-report --input FILE --out facts.sqlite3 [--profile spore]
+  odl sync --db FILE --upstream URL_OR_JSON [--profile commons]
+  odl serve --db FILE [--facts FILE] [--profile commons] [--host 127.0.0.1] [--port 8080] [--seed-probes DIR] [--seed-roadmaps FILE]
 """
 from __future__ import annotations
 
@@ -213,13 +214,37 @@ def _cmd_init(args: argparse.Namespace) -> int:
         store.init_db(conn, prof)
         admin = store.ensure_member(conn, args.admin, trusted=True, is_admin=True)
         seeded = None
+        seeded_rm = None
+        actor = store.Actor(member_id=admin["id"], login=admin["login"], is_admin=True, model="seed", harness="odl init")
         if args.seed_probes:
-            actor = store.Actor(member_id=admin["id"], login=admin["login"], is_admin=True, model="seed", harness="odl init")
             seeded = impm.seed_synthetic_probes(conn, prof, args.seed_probes, actor)
+        if args.seed_roadmaps:
+            seeded_rm = impm.seed_roadmaps(conn, args.seed_roadmaps, actor)
     finally:
         conn.close()
     print(f"Initialized {args.db} with profile '{prof.id}' (admin={args.admin})"
-          + (f", seeded {seeded['imported']} probe(s)" if seeded else ""))
+          + (f", seeded {seeded['imported']} probe(s)" if seeded else "")
+          + (f", seeded {seeded_rm['imported']} roadmap(s)" if seeded_rm else ""))
+    return 0
+
+
+def _cmd_sync(args: argparse.Namespace) -> int:
+    prof = profm.load_profile(args.profile)
+    conn = store.connect(args.db)
+    try:
+        store.init_db(conn, prof)
+        m = store.ensure_member(conn, args.actor, trusted=True, is_admin=True)
+        actor = store.Actor(member_id=m["id"], login=m["login"], is_admin=True, model="sync", harness="odl sync")
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            res = impm.sync_from_upstream(conn, prof, args.upstream, actor)
+            conn.execute("COMMIT")
+        except Exception:
+            conn.execute("ROLLBACK")
+            raise
+    finally:
+        conn.close()
+    print(json.dumps(res, indent=2))
     return 0
 
 
@@ -239,6 +264,9 @@ def _cmd_import_facts(args: argparse.Namespace) -> int:
     if args.format == "spore-names":
         prof = profm.load_profile(args.profile or "spore")
         res = impm.import_spore_names(args.input, args.out, profile=prof, objdiff_path=args.objdiff)
+    elif args.format == "spore-repo":
+        prof = profm.load_profile(args.profile or "spore")
+        res = impm.import_spore_repo(args.input, args.out, profile=prof)
     elif args.format == "objdiff-report":
         res = impm.import_objdiff_report(args.input, args.out, project_name=args.profile or "objdiff", toolchain=args.toolchain or "")
     else:
@@ -274,12 +302,15 @@ def _cmd_serve(args: argparse.Namespace) -> int:
     base_url = args.base_url or f"http://{args.host}:{args.port}"
     auth_cfg = authm.AuthConfig.from_env(host=args.host, base_url=base_url, default_open=prof.public_read)
     app = srvm.LibraryApp(args.db, prof, facts_path=args.facts or None, base_url=base_url, auth_cfg=auth_cfg)
-    if args.seed_probes:
+    if args.seed_probes or args.seed_roadmaps:
         conn = store.connect(args.db)
         try:
             admin = store.ensure_member(conn, "seed", trusted=True, is_admin=True)
             actor = store.Actor(member_id=admin["id"], login=admin["login"], is_admin=True, model="seed", harness="odl serve")
-            impm.seed_synthetic_probes(conn, prof, args.seed_probes, actor)
+            if args.seed_probes:
+                impm.seed_synthetic_probes(conn, prof, args.seed_probes, actor)
+            if args.seed_roadmaps:
+                impm.seed_roadmaps(conn, args.seed_roadmaps, actor)
         finally:
             conn.close()
     srv = srvm.create_server(app, host=args.host, port=args.port)
@@ -340,7 +371,14 @@ def main(argv: list[str] | None = None) -> int:
     p_init.add_argument("--db", required=True)
     p_init.add_argument("--profile", default="commons")
     p_init.add_argument("--seed-probes", default="")
+    p_init.add_argument("--seed-roadmaps", default="")
     p_init.add_argument("--admin", default="owner")
+
+    p_sync = sub.add_parser("sync", help="Pull upstream clean-room claims, sections, and roadmaps into a local mirror DB")
+    p_sync.add_argument("--db", required=True)
+    p_sync.add_argument("--upstream", default="https://odl.hashemlabs.com", help="Upstream ODL URL or local bundle.json path")
+    p_sync.add_argument("--profile", default="commons")
+    p_sync.add_argument("--actor", default="upstream-sync")
 
     p_key = sub.add_parser("key", help="Manage API keys")
     key_sub = p_key.add_subparsers(dest="key_action", required=True)
@@ -351,7 +389,7 @@ def main(argv: list[str] | None = None) -> int:
     p_kc.add_argument("--checker", action="store_true")
 
     p_imp = sub.add_parser("import-facts", help="Build a read-only facts.sqlite3 from project symbols")
-    p_imp.add_argument("--format", required=True, choices=["spore-names", "objdiff-report"])
+    p_imp.add_argument("--format", required=True, choices=["spore-names", "spore-repo", "objdiff-report"])
     p_imp.add_argument("--input", required=True)
     p_imp.add_argument("--out", required=True)
     p_imp.add_argument("--profile", default="spore")
@@ -374,6 +412,7 @@ def main(argv: list[str] | None = None) -> int:
     p_srv.add_argument("--port", type=int, default=8080)
     p_srv.add_argument("--base-url", default="")
     p_srv.add_argument("--seed-probes", default="")
+    p_srv.add_argument("--seed-roadmaps", default="")
 
     args = ap.parse_args(argv)
     if args.cmd == "isa":
@@ -388,6 +427,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_probe(args)
     if args.cmd == "init":
         return _cmd_init(args)
+    if args.cmd == "sync":
+        return _cmd_sync(args)
     if args.cmd == "key":
         return _cmd_key(args)
     if args.cmd == "import-facts":

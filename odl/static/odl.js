@@ -1,5 +1,6 @@
 /* Progressive enhancement for The Open Decompilation Library (strict CSP: script-src 'self').
-   Zero external dependencies: Pi Hub en-GB count-up, Light/Dark + Density switches, sortable tables, Ctrl+K palette. */
+   Zero external CDN deps: Pi Hub en-GB count-up, Light/Dark + Density switches, sortable tables,
+   and Ctrl+K Quick-Jump palette enhanced with vendored Fuse.js 7.5.0 fuzzy search. */
 (function () {
   "use strict";
   var doc = document;
@@ -85,27 +86,75 @@
     });
   });
 
-  // ------------------------------------------------------------------ Ctrl+K / '/' Quick-Jump Palette
+  // ------------------------------------------------------------------ Ctrl+K / '/' Fuzzy Quick-Jump Palette (Fuse.js 7.5.0)
   var dlg = doc.getElementById("odl-palette");
   var pinput = doc.getElementById("odl-pinput");
   var plist = doc.getElementById("odl-plist");
   var itemsCache = null;
+  var fuseInst = null;
+  var selIdx = 0;
+  var curHits = [];
+
+  function setSelected(n) {
+    if (!plist || !curHits.length) return;
+    selIdx = Math.max(0, Math.min(curHits.length - 1, n));
+    var links = plist.querySelectorAll("a");
+    links.forEach(function (a, i) {
+      if (i === selIdx) {
+        a.classList.add("sel");
+        a.scrollIntoView({ block: "nearest" });
+      } else {
+        a.classList.remove("sel");
+      }
+    });
+  }
+
+  function matchItems(q) {
+    var needle = (q || "").trim();
+    var out = [];
+    var seen = new Set();
+    function add(it) {
+      if (!it || !it.href || !/^\/[^/]/.test(it.href) || seen.has(it.href)) return;
+      seen.add(it.href);
+      out.push(it);
+    }
+    if (!needle) {
+      (itemsCache || []).slice(0, 16).forEach(add);
+      return out;
+    }
+    // Shortcut: "42" or "L42" jumps directly to L0042
+    var m = /^l?(\d{1,9})$/i.exec(needle);
+    if (m && itemsCache) {
+      var id = "L" + m[1].padStart(4, "0");
+      var exact = itemsCache.find(function (i) { return i.kind === "claim" && i.title.indexOf(id + ":") === 0; });
+      if (exact) add(exact);
+    }
+    if (fuseInst) {
+      fuseInst.search(needle, { limit: 24 }).forEach(function (r) { add(r.item); });
+    } else if (itemsCache) {
+      var low = needle.toLowerCase();
+      itemsCache.forEach(function (it) {
+        if ((it.title + " " + it.sub + " " + it.kind).toLowerCase().indexOf(low) !== -1) add(it);
+      });
+    }
+    out = out.slice(0, 15);
+    out.push({ kind: "search", title: 'Full-text search for "' + needle + '"', sub: "FTS5", href: "/search?q=" + encodeURIComponent(needle) });
+    return out;
+  }
 
   function renderPalette(q) {
-    if (!plist || !itemsCache) return;
-    var needle = (q || "").trim().toLowerCase();
-    var hits = itemsCache.filter(function (it) {
-      return !needle || (it.title + " " + it.sub + " " + it.kind).toLowerCase().indexOf(needle) !== -1;
-    }).slice(0, 18);
+    if (!plist) return;
+    curHits = matchItems(q);
+    selIdx = 0;
     plist.textContent = "";
-    if (!hits.length) {
+    if (!curHits.length) {
       var li = doc.createElement("li");
       li.className = "empty";
       li.textContent = "No matching volumes, sections, or claims.";
       plist.appendChild(li);
       return;
     }
-    hits.forEach(function (it, i) {
+    curHits.forEach(function (it, i) {
       var li = doc.createElement("li");
       var a = doc.createElement("a");
       a.href = it.href;
@@ -117,6 +166,7 @@
       right.textContent = it.sub || it.kind;
       a.appendChild(left);
       a.appendChild(right);
+      a.addEventListener("mousemove", function () { setSelected(i); });
       li.appendChild(a);
       plist.appendChild(li);
     });
@@ -129,8 +179,18 @@
     if (itemsCache) {
       renderPalette("");
     } else {
-      fetch("/jump.json").then(function (r) { return r.json(); }).then(function (d) {
-        itemsCache = d.items || [];
+      Promise.all([
+        fetch("/jump.json", { credentials: "same-origin" }).then(function (r) { return r.json(); }),
+        import("/static/vendor/fuse-7.5.0.mjs").catch(function () { return null; })
+      ]).then(function (both) {
+        itemsCache = (both[0] && both[0].items) || [];
+        var fuseMod = both[1];
+        if (fuseMod && fuseMod.default) {
+          fuseInst = new fuseMod.default(itemsCache, {
+            keys: [{ name: "title", weight: 2 }, { name: "sub", weight: 1 }, { name: "kind", weight: 0.6 }],
+            threshold: 0.35, ignoreLocation: true, minMatchCharLength: 2
+          });
+        }
         renderPalette(pinput ? pinput.value : "");
       }).catch(function () {});
     }
@@ -142,9 +202,11 @@
   if (pinput) {
     pinput.addEventListener("input", function () { renderPalette(pinput.value); });
     pinput.addEventListener("keydown", function (e) {
-      if (e.key === "Enter") {
-        var first = plist && plist.querySelector("a.sel, a");
-        if (first) window.location.href = first.href;
+      if (e.key === "ArrowDown") { e.preventDefault(); setSelected(selIdx + 1); }
+      else if (e.key === "ArrowUp") { e.preventDefault(); setSelected(selIdx - 1); }
+      else if (e.key === "Enter") {
+        e.preventDefault();
+        if (curHits[selIdx]) window.location.href = curHits[selIdx].href;
       }
     });
   }

@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x86-msvc-2003-double-vs-float-x87-order",
+  "title": "On VC .NET 2003 (cl 13.10, Oblivion & Spore Havok), a double scalar flips x87 fld/fmul operand order compared to a float scalar",
+  "sections": ["x86/msvc-2003", "x86/msvc", "mw/havok"],
+  "isa": "x86-msvc",
+  "symptoms": ["x87-fpu-stack", "load-order"],
+  "patterns": [],
+  "fix": "Test double vs float on the scalar operand before suspecting the compiler when fld/fmul operand order is reversed on cl 13.10.",
+  "notes": "Clean-room VC .NET 2003 x87 float-vs-double scalar operand-order probe.",
+  "probe": {
+    "toolchain": "x86/msvc-2003",
+    "flags": "/O2 /GS- /Oy /GR-",
+    "symbol": "scale_hk",
+    "source_a": "extern \"C\" float scale_hk(float a, float b, float s) { return (a + b) * s; }\n",
+    "source_b": "extern \"C\" float scale_hk(float a, float b, double s) { return (float)((a + b) * s); }\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["^fmul\\s+DWORD PTR"],
+      "b_contains": ["QWORD PTR"],
+      "summary": "Float scalar multiplies directly via DWORD PTR; double scalar emits QWORD PTR load/multiply and alters x87 stack scheduling."
+    }
+  }
+}

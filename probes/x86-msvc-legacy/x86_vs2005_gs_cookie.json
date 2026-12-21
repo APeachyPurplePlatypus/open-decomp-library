@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x86-msvc-2005-gs-security-cookie",
+  "title": "On MSVC 2005 SP1 (Fallout 3), /GS emits ___security_cookie and @__security_check_cookie@4 around local char buffers",
+  "sections": ["x86/msvc-2005", "x86/msvc"],
+  "isa": "x86-msvc",
+  "symptoms": ["flags", "frame-size"],
+  "patterns": [],
+  "fix": "Toggle /GS vs /GS- on VS2005 units when ___security_cookie checks appear on one side only.",
+  "notes": "Clean-room VS2005 (cl 14.00) stack canary probe.",
+  "probe": {
+    "toolchain": "x86/msvc-2005",
+    "flags": "/O2 /GS /Oy /GR-",
+    "flags_b": "/O2 /GS- /Oy /GR-",
+    "symbol": "buf_f3",
+    "source_a": "extern \"C\" int sink_buf(char* p, int n);\nextern \"C\" int buf_f3(int v) { char b[32]; b[0] = (char)v; b[1] = 0; return sink_buf(b, 32); }\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["___security_cookie", "__security_check_cookie"],
+      "b_absent": ["___security_cookie", "__security_check_cookie"],
+      "summary": "/GS emits stack canary checks via ___security_cookie; /GS- omits them."
+    }
+  }
+}

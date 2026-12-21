@@ -24,10 +24,20 @@ python -m odl serve --profile commons --db commons.sqlite3 --seed-probes probes/
 # Analyse a local objdiff JSON or f4check diff without leaking a single byte and query the server
 python -m odl diff --isa x86-msvc path/to/objdiff.json --explain --query --url http://127.0.0.1:8080
 
-# Build a read-only facts.sqlite3 for a Spore or objdiff project shelf
-python -m odl import-facts --format spore-names --input symbols/names.txt --out facts.sqlite3 --profile spore
-python -m odl serve --profile spore --db spore.sqlite3 --facts facts.sqlite3 --port 8081
+# Build a read-only facts.sqlite3 from a Spore checkout (or objdiff report) and mount it
+python -m odl import-facts --format spore-repo --input path/to/spore-decomp --out facts.sqlite3 --profile spore
+python -m odl serve --profile commons --db local.sqlite3 --facts facts.sqlite3 --seed-probes probes/ --seed-roadmaps seeds/roadmaps.json --port 8080
+
+# Self-hosted local mirror: pull upstream clean-room updates from the central library
+# (merges new sections, claims, and roadmaps idempotently; never touches local API keys, tried notes, or local facts.sqlite3)
+python -m odl sync --db local.sqlite3 --upstream https://odl.hashemlabs.com
 ```
+
+## Syndication & Mirroring
+
+- **Central live instance:** `https://odl.hashemlabs.com` (public-read shelves, `/mcp`, `/search`, `/facts`, `/roadmaps`).
+- **Atom feeds:** `/feed.xml` (all library activity) and `/section/<slug>/feed.xml` (per-compiler or per-middleware updates).
+- **Clean-room sync bundle:** `GET /export/bundle.json` (`odl.bundle.v1`) lets self-hosted mirrors run `odl sync` on a cron or after `git pull` to stay current with upstream ODL without overwriting local state.
 
 ## Running the full test suite
 

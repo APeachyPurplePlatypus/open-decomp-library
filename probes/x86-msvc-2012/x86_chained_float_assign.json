@@ -1,0 +1,25 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x86-msvc-17-chained-float-assign-order",
+  "title": "Chained float assignment (a = b = v) stores the rightmost target first and reuses the x87 stack value, unlike separate assignments",
+  "sections": ["x86/msvc-17.00", "x86/msvc", "mw/renderware"],
+  "isa": "x86-msvc",
+  "symptoms": ["store-order", "x87-fpu-stack"],
+  "patterns": [],
+  "fix": "Write chained assignment (a = b = expr) when stores occur right-to-left sharing one float register, or split into separate statements when left-to-right.",
+  "notes": "Clean-room Win32 MSVC chained assignment store-order probe.",
+  "probe": {
+    "toolchain": "x86/msvc-17.00",
+    "flags": "/O2 /GS- /Oy /GR- /arch:IA32",
+    "symbol": "set_pair",
+    "source_a": "struct Pair { volatile float a; volatile float b; };\nextern \"C\" void set_pair(Pair* p, float v) {\n    p->a = p->b = v + 1.0f;\n}\n",
+    "source_b": "struct Pair { volatile float a; volatile float b; };\nextern \"C\" void set_pair(Pair* p, float v) {\n    float t = v + 1.0f;\n    p->a = t;\n    p->b = t;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["^fst\\s+"],
+      "summary": "Chained p->a = p->b = v + 1.0f writes [eax+4] (b) before [eax] (a); separate statements write [eax] before [eax+4]."
+    }
+  }
+}

@@ -55,6 +55,7 @@ services:
       ODL_HOST: 0.0.0.0
       ODL_PORT: "8080"
       ODL_DB: /data/odl.sqlite3
+      ODL_FACTS: /data/facts.sqlite3
       ODL_PROFILE: $Profile
       ODL_BASE_URL: $BaseUrl
       ODL_ADMINS: `${ODL_ADMINS:-chaosen3}
