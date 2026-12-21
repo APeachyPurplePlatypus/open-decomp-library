@@ -80,25 +80,30 @@ def process_one_job(job_path: pathlib.Path, outbox: pathlib.Path, registry: dict
         if len(raw_bytes) > MAX_JOB_BYTES:
             raise ValueError(f"job exceeds {MAX_JOB_BYTES} bytes")
         job = json.loads(raw_bytes.decode("utf-8"))
-        doc = job["doc"]
-        claim_id = str(job.get("claim_id") or doc.get("id") or "")
-        run = probem.verify_probe(doc, registry)
-        tc = tcm.resolve_toolchain(str((doc.get("probe") or {}).get("toolchain") or ""), registry)
-        passed_checks = sum(1 for c in run.checks if c.passed)
-        result: dict[str, Any] = {
-            "job_id": job_id,
-            "claim_id": claim_id,
-            "ok": bool(run.ok),
-            "toolchain": tc.id if tc else run.toolchain,
-            "driver": tc.driver if tc else "",
-            "compiler_version": run.compiler_version,
-            "a_instructions": len(run.a_instructions),
-            "b_instructions": len(run.b_instructions),
-            "asm_differs": bool(run.asm_differs),
-            "checks_passed": passed_checks,
-            "checks_total": len(run.checks),
-            "error": (run.error or "")[:400],
-        }
+        if job.get("kind") == "playground":
+            pr = job.get("probe") or {}
+            res = probem.compile_ab_preview(pr, registry)
+            result = {"job_id": job_id, "kind": "playground", **res}
+        else:
+            doc = job["doc"]
+            claim_id = str(job.get("claim_id") or doc.get("id") or "")
+            run = probem.verify_probe(doc, registry)
+            tc = tcm.resolve_toolchain(str((doc.get("probe") or {}).get("toolchain") or ""), registry)
+            passed_checks = sum(1 for c in run.checks if c.passed)
+            result = {
+                "job_id": job_id,
+                "claim_id": claim_id,
+                "ok": bool(run.ok),
+                "toolchain": tc.id if tc else run.toolchain,
+                "driver": tc.driver if tc else "",
+                "compiler_version": run.compiler_version,
+                "a_instructions": len(run.a_instructions),
+                "b_instructions": len(run.b_instructions),
+                "asm_differs": bool(run.asm_differs),
+                "checks_passed": passed_checks,
+                "checks_total": len(run.checks),
+                "error": (run.error or "")[:400],
+            }
     except Exception as e:
         result = {
             "job_id": job_id,
@@ -146,11 +151,18 @@ def run_worker_once(
         res = process_one_job(jp, outbox, registry)
         done += 1
         tag = "PASS" if res.get("ok") else "FAIL"
-        out(
-            f"WORK  {res.get('claim_id') or jp.stem} [{res.get('toolchain')} {res.get('compiler_version')}] "
-            f"-> {tag} ({res.get('checks_passed')}/{res.get('checks_total')})",
-            flush=True,
-        )
+        if res.get("kind") == "playground":
+            out(
+                f"PLAY  {jp.stem} [{res.get('toolchain')} {res.get('compiler_version')}] "
+                f"-> {tag} (A={res.get('a_count', 0)} B={res.get('b_count', 0)} {res.get('elapsed_ms', 0)}ms)",
+                flush=True,
+            )
+        else:
+            out(
+                f"WORK  {res.get('claim_id') or jp.stem} [{res.get('toolchain')} {res.get('compiler_version')}] "
+                f"-> {tag} ({res.get('checks_passed')}/{res.get('checks_total')})",
+                flush=True,
+            )
     return done
 
 
@@ -160,7 +172,7 @@ def run_worker_loop(
     *,
     worker_id: str = "",
     toolchains_config: str = "",
-    poll_interval: float = 1.5,
+    poll_interval: float = 0.75,
     out=print,
 ) -> None:
     """Continuously run air-gapped compiler verification from inbox -> outbox (re-discovers if config appears later)."""

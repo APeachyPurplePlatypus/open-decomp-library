@@ -708,6 +708,40 @@
 
     var autoTpl = newForm.getAttribute("data-auto-tpl");
     if (autoTpl) applyProbeTemplate(autoTpl);
+
+    // Promote-to-Claim handoff from /playground (via sessionStorage)
+    try {
+      var sp = new URLSearchParams(window.location.search);
+      var rawProm = sp.get("from") === "playground" ? sessionStorage.getItem("odl_promote_probe") : null;
+      if (rawProm) {
+        sessionStorage.removeItem("odl_promote_probe");
+        var prom = JSON.parse(rawProm);
+        setField("kind", "measured");
+        if (prom.isa) setField("isa", prom.isa);
+        if (prom.toolchain) setField("probe_toolchain", prom.toolchain);
+        if (prom.symbol) setField("probe_symbol", prom.symbol);
+        if (prom.flags) setField("probe_flags", prom.flags);
+        if (prom.flags_b) setField("probe_flags_b", prom.flags_b);
+        if (prom.source_a) setField("probe_source_a", prom.source_a);
+        if (prom.source_b !== undefined) setField("probe_source_b", prom.source_b);
+        if (prom.a_has !== undefined) setField("probe_a_has", prom.a_has);
+        if (prom.b_has !== undefined) setField("probe_b_has", prom.b_has);
+        if (prom.a_lacks !== undefined) setField("probe_a_lacks", prom.a_lacks);
+        if (prom.b_lacks !== undefined) setField("probe_b_lacks", prom.b_lacks);
+        if (prom.symptoms) setField("symptoms", prom.symptoms);
+        if (prom.patterns) setField("patterns", prom.patterns);
+        if (prom.summary) setField("probe_summary", prom.summary);
+        if (Array.isArray(prom.sections) && prom.sections.length) {
+          newForm.querySelectorAll('input[name="section_cb"]').forEach(function (cb) {
+            cb.checked = prom.sections.indexOf(cb.value) !== -1;
+          });
+        }
+        var pfold = doc.getElementById("odl-probe-fold");
+        if (pfold) pfold.open = true;
+        var pst = doc.getElementById("odl-tpl-status");
+        if (pst) pst.textContent = "Promoted clean-room probe from /playground (" + (prom.toolchain || "") + ") — add a title, one-line fix, and publish!";
+      }
+    } catch (_) {}
   }
 
   // ------------------------------------------------------------------ Live Claim Verification Auto-Poller (/claim/<id>)

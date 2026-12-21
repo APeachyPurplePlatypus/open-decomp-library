@@ -236,6 +236,20 @@ CREATE TABLE IF NOT EXISTS worker_heartbeats(
     harness TEXT NOT NULL DEFAULT '',
     last_seen TEXT NOT NULL);
 
+CREATE TABLE IF NOT EXISTS playground_jobs(
+    id TEXT PRIMARY KEY,
+    cache_key TEXT NOT NULL,
+    toolchain TEXT NOT NULL,
+    isa_pack TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('queued','running','done','error')),
+    request_json TEXT NOT NULL,
+    result_json TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_pg_status ON playground_jobs(status, created_at);
+CREATE INDEX IF NOT EXISTS idx_pg_cache ON playground_jobs(cache_key, status, created_at);
+
 CREATE TABLE IF NOT EXISTS tried_notes(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     target_ref TEXT NOT NULL,
@@ -2021,3 +2035,174 @@ def claim_verification_status(conn: sqlite3.Connection, cid: str) -> dict[str, A
         "pending": bool(is_synth and latest_cur is None),
         "latest_machine_check": latest_cur,
     }
+
+
+# ---------------------------------------------------------------------------- Ephemeral Playground Compile Queue
+
+
+def _hydrate_pg_job(row: sqlite3.Row) -> dict[str, Any]:
+    req = {}
+    res = None
+    try:
+        req = json.loads(row["request_json"] or "{}")
+    except ValueError:
+        req = {}
+    if row["result_json"]:
+        try:
+            res = json.loads(row["result_json"])
+        except ValueError:
+            res = None
+    return {
+        "id": row["id"],
+        "cache_key": row["cache_key"],
+        "toolchain": row["toolchain"],
+        "isa_pack": row["isa_pack"],
+        "symbol": row["symbol"],
+        "status": row["status"],
+        "probe": req,
+        "result": res,
+        "created_at": row["created_at"],
+        "updated_at": row["updated_at"],
+    }
+
+
+def _expire_stale_playground_jobs(conn: sqlite3.Connection, timeout_s: int = 90) -> None:
+    cutoff = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=timeout_s)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    ts = utc_now()
+    err_json = json.dumps({"ok": False, "error": "compile timed out waiting for air-gapped compiler worker"})
+    conn.execute(
+        "UPDATE playground_jobs SET status = 'error', result_json = ?, updated_at = ? "
+        "WHERE status IN ('queued','running') AND updated_at < ?",
+        (err_json, ts, cutoff),
+    )
+
+
+def submit_playground_job(
+    conn: sqlite3.Connection,
+    pg_req: dict[str, Any],
+    *,
+    max_queued: int = 12,
+    skip_cache: bool = False,
+) -> tuple[dict[str, Any], bool]:
+    """Enqueue a clean-room A/B playground compile job or return a cached completed run."""
+    _expire_stale_playground_jobs(conn)
+    ckey = str(pg_req["cache_key"])
+    want_tc = str(pg_req["toolchain"]).strip().lower()
+
+    if not skip_cache:
+        week_ago = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        cached = conn.execute(
+            "SELECT * FROM playground_jobs WHERE cache_key = ? AND status = 'done' AND created_at >= ? "
+            "ORDER BY created_at DESC LIMIT 1",
+            (ckey, week_ago),
+        ).fetchone()
+        if cached is not None:
+            return _hydrate_pg_job(cached), True
+
+    # If live workers have reported heartbeats, fail fast when requested toolchain isn't advertised online
+    w_info = list_workers(conn)
+    if w_info["online_workers"] > 0:
+        advertised: set[str] = set()
+        for c in w_info["compilers"]:
+            if c.get("online"):
+                advertised.add(str(c["id"]).lower())
+                for a in (c.get("aliases") or ()):
+                    advertised.add(str(a).lower())
+        if want_tc not in advertised:
+            raise StoreError(
+                400,
+                f"Toolchain {want_tc!r} is not currently online on the air-gapped compiler farm. "
+                f"Check /workers for the {w_info['online_compilers']} live compilers.",
+            )
+
+    in_flight = conn.execute("SELECT COUNT(*) FROM playground_jobs WHERE status IN ('queued','running')").fetchone()[0]
+    if in_flight >= max_queued:
+        raise StoreError(429, "Compiler playground queue is busy; retry in a few seconds.")
+
+    jid = "pg_" + secrets.token_hex(6)
+    ts = utc_now()
+    conn.execute(
+        "INSERT INTO playground_jobs(id, cache_key, toolchain, isa_pack, symbol, status, request_json, result_json, created_at, updated_at) "
+        "VALUES(?,?,?,?,?,'queued',?,NULL,?,?)",
+        (jid, ckey, want_tc, str(pg_req["isa_pack"]), str(pg_req["symbol"]), json.dumps(pg_req["probe"]), ts, ts),
+    )
+
+    # Keep ephemeral table bounded to the newest 250 runs
+    conn.execute(
+        "DELETE FROM playground_jobs WHERE status IN ('done','error') "
+        "AND id NOT IN (SELECT id FROM playground_jobs ORDER BY created_at DESC LIMIT 250)"
+    )
+    row = conn.execute("SELECT * FROM playground_jobs WHERE id = ?", (jid,)).fetchone()
+    return _hydrate_pg_job(row), False
+
+
+def claim_playground_jobs(
+    conn: sqlite3.Connection,
+    *,
+    toolchains: list[str] | None = None,
+    limit: int = 4,
+) -> list[dict[str, Any]]:
+    """Atomically claim queued playground jobs for the air-gapped relay."""
+    _expire_stale_playground_jobs(conn)
+    lim = max(1, min(10, int(limit or 4)))
+    tc_set = {str(t).strip().lower() for t in (toolchains or []) if str(t).strip()}
+    rows = conn.execute(
+        "SELECT * FROM playground_jobs WHERE status = 'queued' ORDER BY created_at ASC LIMIT 30"
+    ).fetchall()
+    claimed: list[dict[str, Any]] = []
+    ts = utc_now()
+    for r in rows:
+        if tc_set and str(r["toolchain"]).lower() not in tc_set:
+            continue
+        conn.execute(
+            "UPDATE playground_jobs SET status = 'running', updated_at = ? WHERE id = ? AND status = 'queued'",
+            (ts, r["id"]),
+        )
+        updated = conn.execute("SELECT * FROM playground_jobs WHERE id = ?", (r["id"],)).fetchone()
+        if updated:
+            claimed.append(_hydrate_pg_job(updated))
+        if len(claimed) >= lim:
+            break
+    return claimed
+
+
+def complete_playground_job(conn: sqlite3.Connection, job_id: str, result: dict[str, Any]) -> dict[str, Any]:
+    """Store sanitized compilation output from the air-gapped worker."""
+    jid = str(job_id or "").strip()
+    row = conn.execute("SELECT * FROM playground_jobs WHERE id = ?", (jid,)).fetchone()
+    if row is None:
+        raise StoreError(404, f"playground job {jid!r} not found")
+    ok = bool(result.get("ok"))
+    clean_res = {
+        "ok": ok,
+        "toolchain": str(result.get("toolchain") or row["toolchain"])[:64],
+        "driver": str(result.get("driver") or "")[:32],
+        "compiler_version": str(result.get("compiler_version") or "")[:64],
+        "symbol": str(result.get("symbol") or row["symbol"])[:128],
+        "asm_differs": bool(result.get("asm_differs")),
+        "a_instructions": [str(x)[:180] for x in (result.get("a_instructions") or [])[:200]],
+        "b_instructions": [str(x)[:180] for x in (result.get("b_instructions") or [])[:200]],
+        "a_count": int(result.get("a_count") or 0),
+        "b_count": int(result.get("b_count") or 0),
+        "a_truncated": bool(result.get("a_truncated")),
+        "b_truncated": bool(result.get("b_truncated")),
+        "elapsed_ms": int(result.get("elapsed_ms") or 0),
+        "error": str(result.get("error") or "")[:600],
+    }
+    ts = utc_now()
+    conn.execute(
+        "UPDATE playground_jobs SET status = ?, result_json = ?, updated_at = ? WHERE id = ?",
+        ("done" if ok else "error", json.dumps(clean_res), ts, jid),
+    )
+    return _hydrate_pg_job(conn.execute("SELECT * FROM playground_jobs WHERE id = ?", (jid,)).fetchone())
+
+
+def get_playground_job(conn: sqlite3.Connection, job_id: str) -> dict[str, Any]:
+    jid = str(job_id or "").strip()
+    if not re.match(r"^pg_[0-9a-f]{6,24}$", jid):
+        raise StoreError(404, f"playground job {jid!r} not found")
+    _expire_stale_playground_jobs(conn)
+    row = conn.execute("SELECT * FROM playground_jobs WHERE id = ?", (jid,)).fetchone()
+    if row is None:
+        raise StoreError(404, f"playground job {jid!r} not found")
+    return _hydrate_pg_job(row)

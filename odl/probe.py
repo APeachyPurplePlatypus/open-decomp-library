@@ -825,6 +825,98 @@ def verify_probe(doc: dict[str, Any], registry: dict[str, tcm.Toolchain]) -> Pro
     )
 
 
+def compile_ab_preview(
+    pr: dict[str, Any],
+    registry: dict[str, tcm.Toolchain],
+    *,
+    max_source_bytes: int = 4096,
+    max_instructions: int = 200,
+) -> dict[str, Any]:
+    """Compile a strictly sandboxed clean-room A/B snippet pair and return sanitized ASM lists."""
+    import time as _time
+
+    t0 = _time.monotonic()
+    if not isinstance(pr, dict):
+        raise ProbeError("playground probe must be a JSON object")
+    validate_probe_sandbox(pr)
+    src_a = str(pr.get("source_a") or "")
+    src_b = str(pr.get("source_b") if pr.get("source_b") is not None else src_a)
+    if not src_b.strip():
+        src_b = src_a
+    if len(src_a.encode("utf-8")) > max_source_bytes or len(src_b.encode("utf-8")) > max_source_bytes:
+        raise ProbeError(f"playground source exceeds {max_source_bytes} bytes")
+
+    tc_name = str(pr.get("toolchain") or "").strip()
+    symbol = str(pr.get("symbol") or "probe_fn").strip()
+    flags_a = str(pr.get("flags") or "").strip()
+    flags_b = str(pr.get("flags_b") or flags_a).strip()
+    lang = str(pr.get("lang") or "").strip().lower()
+
+    tc = tcm.resolve_toolchain(tc_name, registry)
+    if tc is None:
+        return {
+            "ok": False,
+            "toolchain": tc_name,
+            "driver": "",
+            "compiler_version": "",
+            "symbol": symbol,
+            "asm_differs": False,
+            "a_instructions": [],
+            "b_instructions": [],
+            "a_count": 0,
+            "b_count": 0,
+            "a_truncated": False,
+            "b_truncated": False,
+            "elapsed_ms": int((_time.monotonic() - t0) * 1000),
+            "error": f"toolchain {tc_name!r} not installed on this worker",
+        }
+
+    try:
+        with tempfile.TemporaryDirectory(prefix="odl_probe_", ignore_cleanup_errors=True) as td:
+            work = pathlib.Path(td)
+            a_asm = _compile_side(tc, src_a, flags_a, symbol, "side_a", work, lang=lang)
+            if src_b == src_a and flags_b == flags_a:
+                b_asm = a_asm
+            else:
+                b_asm = _compile_side(tc, src_b, flags_b, symbol, "side_b", work, lang=lang)
+    except ProbeError as e:
+        return {
+            "ok": False,
+            "toolchain": tc.id,
+            "driver": tc.driver,
+            "compiler_version": tc.version,
+            "symbol": symbol,
+            "asm_differs": False,
+            "a_instructions": [],
+            "b_instructions": [],
+            "a_count": 0,
+            "b_count": 0,
+            "a_truncated": False,
+            "b_truncated": False,
+            "elapsed_ms": int((_time.monotonic() - t0) * 1000),
+            "error": _sanitize_error(str(e)),
+        }
+
+    a_clean = [ln[:180] for ln in a_asm.instructions[:max_instructions]]
+    b_clean = [ln[:180] for ln in b_asm.instructions[:max_instructions]]
+    return {
+        "ok": True,
+        "toolchain": tc.id,
+        "driver": tc.driver,
+        "compiler_version": tc.version,
+        "symbol": symbol,
+        "asm_differs": (a_asm.instructions != b_asm.instructions),
+        "a_instructions": a_clean,
+        "b_instructions": b_clean,
+        "a_count": len(a_asm.instructions),
+        "b_count": len(b_asm.instructions),
+        "a_truncated": len(a_asm.instructions) > max_instructions,
+        "b_truncated": len(b_asm.instructions) > max_instructions,
+        "elapsed_ms": int((_time.monotonic() - t0) * 1000),
+        "error": "",
+    }
+
+
 def load_probe_files(target: str | pathlib.Path) -> list[pathlib.Path]:
     p = pathlib.Path(target)
     if p.is_file():

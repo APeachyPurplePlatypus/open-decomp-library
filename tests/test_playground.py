@@ -1,0 +1,229 @@
+import json
+import pathlib
+import tempfile
+import threading
+import time
+import unittest
+import urllib.error
+import urllib.request
+
+from odl import checker, compiler_worker, playground, probe, profiles, server, store, toolchains, web_auth
+
+
+class PlaygroundTests(unittest.TestCase):
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.db_path = pathlib.Path(self.td.name) / "odl.sqlite3"
+        self.spool = pathlib.Path(self.td.name) / "spool"
+        self.prof = profiles.load_profile("commons")
+        conn = store.connect(self.db_path)
+        try:
+            store.init_db(conn, self.prof)
+            store.ensure_member(conn, "author", trusted=True, is_admin=True)
+            store.ensure_member(conn, "plain", trusted=True, is_admin=False)
+            self.chk_key, _ = store.create_api_key(conn, "author", label="relay", is_checker=True)
+            self.user_key, _ = store.create_api_key(conn, "plain", label="user", is_checker=False)
+            conn.commit()
+        finally:
+            conn.close()
+
+        auth_cfg = web_auth.AuthConfig(dev_login_requested=True, open_membership=True)
+        self.app = server.LibraryApp(self.db_path, self.prof, auth_cfg=auth_cfg)
+        self.httpd = server.create_server(self.app, "127.0.0.1", 0)
+        self.base = f"http://127.0.0.1:{self.httpd.server_address[1]}"
+        self.t = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+        self.t.start()
+
+    def tearDown(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+        self.td.cleanup()
+
+    def _get(self, path: str) -> tuple[int, str]:
+        try:
+            with urllib.request.urlopen(self.base + path, timeout=10) as r:
+                return r.status, r.read().decode("utf-8")
+        except urllib.error.HTTPError as e:
+            return e.code, e.read().decode("utf-8")
+
+    def _post(self, path: str, payload: dict, key: str | None = None) -> tuple[int, dict]:
+        hdrs = {"Content-Type": "application/json"}
+        if key:
+            hdrs["Authorization"] = f"Bearer {key}"
+        req = urllib.request.Request(
+            self.base + path,
+            data=json.dumps(payload).encode("utf-8"),
+            headers=hdrs,
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=15) as r:
+                return r.status, json.loads(r.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read().decode("utf-8"))
+
+    def test_all_16_presets_validate_and_sandbox_rejects_bad_inputs(self):
+        self.assertEqual(len(playground.PLAYGROUND_PRESETS), 16)
+        for p in playground.PLAYGROUND_PRESETS:
+            norm = playground.validate_playground_request(p)
+            self.assertEqual(norm["toolchain"], p["toolchain"])
+            self.assertEqual(norm["isa_pack"], p["isa"])
+            self.assertEqual(len(norm["cache_key"]), 32)
+
+        # Sandbox rejections
+        bad_cases = [
+            {"toolchain": "x64/gcc", "flags": "-O2 -fplugin=/tmp/evil.so", "source_a": "int probe_fn(int x){return x;}"},
+            {"toolchain": "x64/gcc", "flags": "-O2", "source_a": '#include "/etc/passwd"\nint probe_fn(int x){return x;}'},
+            {"toolchain": "x64/msvc-17.00", "flags": "/O2 /FoC:\\evil.obj", "source_a": "int probe_fn(int x){return x;}"},
+            {"toolchain": "x64/gcc", "flags": "-O2", "source_a": "int probe_fn(int x){return x;}\n" + ("a" * 5000)},
+            {"toolchain": "x64/gcc", "flags": "-O2", "symbol": "bad;rm", "source_a": "int probe_fn(int x){return x;}"},
+        ]
+        for bad in bad_cases:
+            with self.assertRaises((ValueError, probe.ProbeError)):
+                playground.validate_playground_request(bad)
+
+    def test_playground_http_auth_enrichment_cache_and_long_poll(self):
+        # 1. GET /playground HTML page & CSP invariants
+        st, html_p = self._get("/playground")
+        self.assertEqual(st, 200)
+        self.assertIn("Clean-Room A/B Compiler Playground", html_p)
+        self.assertIn("playground.js", html_p)
+        self.assertNotIn("style=", html_p)
+        self.assertNotRegex(html_p, r"<script(?![^>]*\bsrc=)")
+
+        # 2. GET /api/v1/playground_presets
+        st, raw_pre = self._get("/api/v1/playground_presets")
+        self.assertEqual(st, 200)
+        pre_doc = json.loads(raw_pre)
+        self.assertTrue(pre_doc["ok"])
+        self.assertEqual(len(pre_doc["presets"]), 16)
+
+        # 3. Worker endpoints enforce checker-key auth
+        st, _ = self._post("/api/v1/playground_pending", {"wait_seconds": 0})
+        self.assertEqual(st, 401)
+        st, _ = self._post("/api/v1/playground_pending", {"wait_seconds": 0}, key=self.user_key)
+        self.assertEqual(st, 403)
+        st, _ = self._post("/api/v1/playground_result", {"id": "pg_000000", "result": {"ok": True}}, key=self.user_key)
+        self.assertEqual(st, 403)
+
+        # 4. Sandbox rejection over HTTP
+        st, bad_res = self._post("/api/v1/playground_compile", {
+            "toolchain": "x64/gcc",
+            "flags": "-O2 -fplugin=evil.so",
+            "source_a": "int probe_fn(int x) { return x; }\n",
+        })
+        self.assertEqual(st, 400)
+        self.assertFalse(bad_res["ok"])
+
+        # 5. Long-poll wakeup: start checker wait_seconds=4 in background, then submit compile
+        polled: dict = {}
+
+        def _bg_poll():
+            t0 = time.monotonic()
+            s, d = self._post("/api/v1/playground_pending", {"wait_seconds": 4, "toolchains": ["x64/msvc-17.00"]}, key=self.chk_key)
+            polled["status"] = s
+            polled["data"] = d
+            polled["elapsed"] = time.monotonic() - t0
+
+        th = threading.Thread(target=_bg_poll, daemon=True)
+        th.start()
+        time.sleep(0.15)
+
+        req_payload = {
+            "toolchain": "x64/msvc-17.00",
+            "symbol": "probe_fn",
+            "flags": "/O2 /GS- /GR /fp:fast",
+            "flags_b": "/O2 /GS- /GR /fp:fast",
+            "source_a": "int probe_fn(int x) { return x / 4; }\n",
+            "source_b": "unsigned int probe_fn(unsigned int x) { return x / 4; }\n",
+        }
+        st, sub = self._post("/api/v1/playground_compile", req_payload)
+        self.assertEqual(st, 202)
+        self.assertFalse(sub["cached"])
+        jid = sub["job"]["id"]
+
+        th.join(timeout=6.0)
+        self.assertEqual(polled.get("status"), 200)
+        self.assertLess(polled.get("elapsed", 9.0), 3.0)
+        self.assertEqual(len(polled["data"]["jobs"]), 1)
+        self.assertEqual(polled["data"]["jobs"][0]["id"], jid)
+
+        # 6. Checker posts sanitized compile output -> GET /api/v1/playground_job/<id> enriches diff, assertions, c2.dll pass
+        st, done_post = self._post("/api/v1/playground_result", {
+            "id": jid,
+            "result": {
+                "ok": True,
+                "toolchain": "x64/msvc-17.00",
+                "driver": "msvc",
+                "compiler_version": "17.00.61030",
+                "symbol": "probe_fn",
+                "asm_differs": True,
+                "a_instructions": ["mov eax, ecx", "cdq", "and edx, 3", "add eax, edx", "sar eax, 2", "ret 0"],
+                "b_instructions": ["mov eax, ecx", "shr eax, 2", "ret 0"],
+                "a_count": 6,
+                "b_count": 3,
+                "elapsed_ms": 412,
+                "error": "",
+            },
+        }, key=self.chk_key)
+        self.assertEqual(st, 200)
+
+        st, jraw = self._get(f"/api/v1/playground_job/{jid}")
+        self.assertEqual(st, 200)
+        jdoc = json.loads(jraw)
+        self.assertEqual(jdoc["job"]["status"], "done")
+        self.assertGreater(jdoc["job"]["diff"]["diff_rows"], 0)
+        self.assertIn(r"\bcdq\b", jdoc["job"]["suggested_expect"]["a_contains"])
+        self.assertIn(r"\bshr\b", jdoc["job"]["suggested_expect"]["b_contains"])
+        self.assertTrue(any(p["id"] == "lowering-intrinsics" for p in jdoc["job"]["c2_passes"]))
+
+        # 7. Identical request hits SHA-256 compile cache immediately (200, cached=True)
+        st, sub2 = self._post("/api/v1/playground_compile", req_payload)
+        self.assertEqual(st, 200)
+        self.assertTrue(sub2["cached"])
+        self.assertEqual(sub2["job"]["id"], jid)
+        self.assertIn("diff", sub2["job"])
+
+    def test_end_to_end_airgapped_spool_compile_with_local_toolchain(self):
+        reg = toolchains.discover_toolchains()
+        preset = next((p for p in playground.PLAYGROUND_PRESETS if toolchains.resolve_toolchain(p["toolchain"], reg)), None)
+        if preset is None:
+            self.skipTest("no local compiler matching a playground preset installed in this environment")
+
+        # Advertise worker capabilities into spool
+        compiler_worker.write_capabilities(self.spool, reg, worker_id="local")
+        st, sub = self._post("/api/v1/playground_compile", preset)
+        self.assertEqual(st, 202)
+        jid = sub["job"]["id"]
+
+        # Run air-gapped worker in background while relay dispatches the job via /spool
+        stop_ev = threading.Event()
+
+        def _worker():
+            while not stop_ev.is_set():
+                compiler_worker.run_worker_once(self.spool, reg, worker_id="local", out=lambda *a, **k: None)
+                time.sleep(0.1)
+
+        wt = threading.Thread(target=_worker, daemon=True)
+        wt.start()
+        try:
+            n = checker.run_playground_relay_once(
+                self.base, self.chk_key, self.spool, wait_seconds=0, job_timeout=30.0, out=lambda *a, **k: None
+            )
+            self.assertEqual(n, 1)
+        finally:
+            stop_ev.set()
+            wt.join(timeout=3.0)
+
+        st, jraw = self._get(f"/api/v1/playground_job/{jid}")
+        self.assertEqual(st, 200)
+        job = json.loads(jraw)["job"]
+        self.assertEqual(job["status"], "done", msg=f"compile failed: {job.get('result')}")
+        self.assertTrue(job["result"]["ok"])
+        self.assertTrue(job["result"]["asm_differs"])
+        self.assertGreater(job["result"]["a_count"], 0)
+        self.assertGreater(job["result"]["b_count"], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -358,6 +358,114 @@ def run_relay_once(
     return {"pending": len(pending), "checked": checked, "passed": passed, "failed": failed, "skipped": skipped}
 
 
+def run_playground_relay_once(
+    url: str,
+    key: str,
+    spool_dir: str | pathlib.Path,
+    *,
+    wait_seconds: float = 0.0,
+    job_timeout: float = 45.0,
+    opener=None,
+    out=print,
+) -> int:
+    """Poll queued interactive Playground jobs (optionally long-polling), execute via `/spool`, and post results."""
+    spool = pathlib.Path(spool_dir)
+    workers = _discover_spool_workers(spool)
+    if not workers or not key:
+        return 0
+    advertised: list[str] = []
+    for _, caps in workers:
+        for tid, meta in caps.items():
+            if tid not in advertised:
+                advertised.append(tid)
+            for a in (meta.get("aliases") or ()):
+                if a not in advertised:
+                    advertised.append(str(a))
+
+    resp = _api_call(url, "playground_pending", {
+        "toolchains": advertised,
+        "wait_seconds": max(0.0, min(15.0, float(wait_seconds))),
+        "limit": 4,
+        "model": "odl-relay",
+        "harness": f"odl-relay/{__version__}",
+    }, key, opener=opener)
+    if not resp.get("ok"):
+        return 0
+    jobs = resp.get("jobs") or []
+    done = 0
+    for item in jobs:
+        jid = str(item.get("id") or "").strip()
+        pr = item.get("probe") or {}
+        want_tc = str(pr.get("toolchain") or item.get("toolchain") or "")
+        wdir = _find_worker_for(want_tc, workers)
+        if not jid or wdir is None:
+            if jid:
+                _api_call(url, "playground_result", {
+                    "id": jid,
+                    "result": {"ok": False, "toolchain": want_tc, "error": f"toolchain {want_tc!r} not available on any worker"},
+                    "model": "odl-relay",
+                    "harness": f"odl-relay/{__version__}",
+                }, key, opener=opener)
+            continue
+
+        try:
+            probem.validate_probe_sandbox(pr)
+        except probem.ProbeError as e:
+            _api_call(url, "playground_result", {
+                "id": jid,
+                "result": {"ok": False, "toolchain": want_tc, "error": f"Sandbox rejected snippet: {e}"},
+                "model": "odl-relay",
+                "harness": f"odl-relay/{__version__}",
+            }, key, opener=opener)
+            done += 1
+            continue
+
+        inbox = wdir / "inbox"
+        outbox = wdir / "outbox"
+        inbox.mkdir(parents=True, exist_ok=True)
+        outbox.mkdir(parents=True, exist_ok=True)
+
+        tmp = inbox / f".{jid}.tmp"
+        tmp.write_text(json.dumps({"job_id": jid, "kind": "playground", "probe": pr}), encoding="utf-8", newline="\n")
+        os.replace(tmp, inbox / f"{jid}.json")
+
+        res_path = outbox / f"{jid}.json"
+        deadline = time.time() + max(5.0, job_timeout)
+        res_obj: dict[str, Any] | None = None
+        while time.time() < deadline:
+            if res_path.is_file():
+                try:
+                    res_obj = json.loads(res_path.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    time.sleep(0.1)
+                    continue
+                res_path.unlink(missing_ok=True)
+                break
+            time.sleep(0.15)
+
+        if res_obj is None:
+            (inbox / f"{jid}.json").unlink(missing_ok=True)
+            res_obj = {"ok": False, "toolchain": want_tc, "error": "timed out waiting for offline compiler worker"}
+
+        post = _api_call(url, "playground_result", {
+            "id": jid,
+            "result": res_obj,
+            "model": "odl-relay",
+            "harness": f"odl-relay/{__version__}",
+        }, key, opener=opener)
+        done += 1
+        tag = "OK" if res_obj.get("ok") else "ERR"
+        if post.get("ok"):
+            out(
+                f"PLAY  {jid} [{res_obj.get('toolchain') or want_tc}] -> {tag} "
+                f"(A={res_obj.get('a_count', 0)} B={res_obj.get('b_count', 0)} {res_obj.get('elapsed_ms', 0)}ms)",
+                flush=True,
+            )
+        else:
+            out(f"WARN  playground_result {jid} failed: {post.get('error')}", flush=True)
+    return done
+
+
 def run_relay_loop(
     url: str,
     key: str,
@@ -367,14 +475,34 @@ def run_relay_loop(
     dry_run: bool = False,
     toolchain_filter: str = "",
 ) -> None:
+    cycle_s = max(5, int(interval))
+    next_full = 0.0
     while True:
-        try:
-            res = run_relay_once(url, key, spool_dir, dry_run=dry_run, toolchain_filter=toolchain_filter)
-            if res["checked"]:
-                print(
-                    f"relay cycle: checked={res['checked']} passed={res['passed']} failed={res['failed']} skipped={res['skipped']}",
-                    flush=True,
-                )
-        except Exception as e:
-            print(f"relay error: {e}", flush=True)
-        time.sleep(max(5, interval))
+        now = time.monotonic()
+        if now >= next_full:
+            try:
+                res = run_relay_once(url, key, spool_dir, dry_run=dry_run, toolchain_filter=toolchain_filter)
+                if res["checked"]:
+                    print(
+                        f"relay cycle: checked={res['checked']} passed={res['passed']} failed={res['failed']} skipped={res['skipped']}",
+                        flush=True,
+                    )
+            except Exception as e:
+                print(f"relay error: {e}", flush=True)
+            next_full = time.monotonic() + cycle_s
+
+        if dry_run:
+            time.sleep(min(5.0, max(0.5, next_full - time.monotonic())))
+            continue
+
+        rem = next_full - time.monotonic()
+        if rem > 0.5:
+            t0 = time.monotonic()
+            try:
+                n = run_playground_relay_once(url, key, spool_dir, wait_seconds=min(12.0, rem))
+            except Exception as e:
+                print(f"playground relay error: {e}", flush=True)
+                n = 0
+            # Avoid hot loop if server/workers aren't ready yet
+            if n == 0 and (time.monotonic() - t0) < 1.0:
+                time.sleep(min(1.5, max(0.2, next_full - time.monotonic())))

@@ -20,7 +20,7 @@ import urllib.error
 import urllib.parse
 from typing import Any
 
-from . import backup as backupm, brief as briefm, c2_passes as c2pm, facts as factsm, isa as isam, mcp as mcpm, profiles as profm, store, ui, web_auth as authm
+from . import backup as backupm, brief as briefm, c2_passes as c2pm, facts as factsm, isa as isam, mcp as mcpm, playground as pgm, probe as probem, profiles as profm, store, ui, web_auth as authm
 
 READ_TOOLS = {
     "whoami", "list_sections", "list_claims", "get_claim", "find_fix",
@@ -44,6 +44,7 @@ STATIC_FILES: dict[str, tuple[str, str]] = {
     "style.css": ("text/css; charset=utf-8", "public, max-age=3600"),
     "odl.js": ("application/javascript; charset=utf-8", "public, max-age=3600"),
     "search.js": ("application/javascript; charset=utf-8", "public, max-age=3600"),
+    "playground.js": ("application/javascript; charset=utf-8", "public, max-age=3600"),
     "highlight.js": ("application/javascript; charset=utf-8", "public, max-age=3600"),
     "vendor/fuse-7.5.0.mjs": ("application/javascript; charset=utf-8", "public, max-age=31536000, immutable"),
     "vendor/fuse-LICENSE.txt": ("text/plain; charset=utf-8", "public, max-age=86400"),
@@ -324,11 +325,12 @@ class LibraryApp:
         self.backup_scheduler: backupm.BackupScheduler | None = None
         self.limiter = RateLimiter()
         self.write_lock = threading.Lock()
+        self.pg_cond = threading.Condition()
         self._key_lock = threading.Lock()
         self._new_keys: dict[str, tuple[float, str, str]] = {}
         self._static_cache: dict[str, bytes] = {}
         self._static_versions: dict[str, str] = {}
-        for name in ("style.css", "odl.js", "search.js", "highlight.js", "favicon.svg", "favicon-32.png", "apple-touch-icon.png"):
+        for name in ("style.css", "odl.js", "search.js", "playground.js", "highlight.js", "favicon.svg", "favicon-32.png", "apple-touch-icon.png"):
             fp = STATIC_DIR / name
             if fp.is_file():
                 blob = fp.read_bytes()
@@ -701,6 +703,7 @@ class LibraryApp:
             + nav_a("/catalog", "Catalog", "catalog", c_cnt)
             + (nav_a(f"/catalog?author={urllib.parse.quote(str(user['login']))}", "My claims", "myclaims") if user else "")
             + nav_a("/search", "Search/Diff", "search")
+            + nav_a("/playground", "Playground", "playground")
             + nav_a("/sections", "Sections", "sections", s_cnt)
             + nav_a("/roadmaps", "Roadmaps", "roadmaps", r_cnt)
             + (nav_a("/facts", "Symbols", "facts", facts_cnt) if facts_meta else "")
@@ -785,7 +788,7 @@ class LibraryApp:
     <a class="pip-cell cert" href="/catalog"><span>VERIFIED</span><strong>{mc_cnt}/{c_cnt}</strong></a>
     <a class="pip-cell" href="/roadmaps"><span>ROADMAPS</span><strong>{r_cnt:02d}</strong></a>
     {f'<a class="pip-cell good" href="/facts"><span>SYMBOLS</span><strong>{facts_cnt:,}</strong></a>' if facts_cnt is not None else f'<a class="pip-cell" href="/sections"><span>SECTIONS</span><strong>{s_cnt:02d}</strong></a>'}
-    <span class="pip-cell grow"><a href="/workers">WORKERS</a> · <a href="/c2-passes">C2 PASSES</a> · <a href="/skill.md">SKILL.MD</a> · <a href="/feed.xml">ATOM</a> · <a href="/export/bundle.json">SYNC BUNDLE</a> · <a href="/start.md">MCP /mcp</a></span>
+    <span class="pip-cell grow"><a href="/playground">PLAYGROUND</a> · <a href="/workers">WORKERS</a> · <a href="/c2-passes">C2 PASSES</a> · <a href="/skill.md">SKILL.MD</a> · <a href="/feed.xml">ATOM</a> · <a href="/export/bundle.json">SYNC BUNDLE</a> · <a href="/start.md">MCP /mcp</a></span>
   </div>
   <div class="pip-subfoot">
     <span>THE OPEN DECOMPILATION LIBRARY // PROFILE {ui.esc(p.id).upper()} // ZERO-LEAK CLEAN ROOM</span>
@@ -941,6 +944,7 @@ class LibraryApp:
         finally:
             conn.close()
         items = [
+            {"kind": "page", "title": "Interactive Clean-Room A/B Compiler Playground", "sub": "/playground · compile live on 16 air-gapped compilers", "href": "/playground"},
             {"kind": "page", "title": "Live Compiler Verification Farm (Workers)", "sub": "/workers · 16 air-gapped compilers", "href": "/workers"},
             {"kind": "page", "title": "c2.dll Compiler-Pass Cross-Links (Why Did MSVC Do That?)", "sub": "/c2-passes · 12 MSVC backend passes", "href": "/c2-passes"},
             {"kind": "page", "title": "Zero-Leak Search & Diff Analyzer", "sub": "/search · client-side multi-ISA diff", "href": "/search"},
@@ -1455,7 +1459,10 @@ class LibraryApp:
             summary = (pr.get("expect") or {}).get("summary") or ""
             probe_html = (
                 '<div class="card"><header><h2>Clean-Room Synthetic Compiler Probe</h2>'
-                f'<span class="pill sec">{ui.esc(pr.get("toolchain", ""))}</span></header><div class="body">'
+                '<span class="c2-hit-tags">'
+                f'<span class="pill sec">{ui.esc(pr.get("toolchain", ""))}</span>'
+                f'<a class="btn sm" href="/playground?claim={ui.esc(c["id"])}">Open in Playground &rarr;</a>'
+                '</span></header><div class="body">'
                 f'<p class="small muted">Symbol: <code class="mono">{ui.esc(pr.get("symbol",""))}</code> · {ui.esc(summary)}</p>'
                 '<div class="probe-grid">'
                 f'<div><div class="small muted"><strong>Side A</strong> · <code class="mono">{ui.esc(fl_a)}</code></div><pre><code class="lang-cpp">{ui.esc(src_a)}</code></pre></div>'
@@ -1891,6 +1898,7 @@ class LibraryApp:
             st_pill = '<span class="pill ok">READY</span>' if c["online"] else '<span class="pill warn">OFFLINE</span>'
             ver = ui.esc(c["version"] or "—")
             action = (
+                f'<a class="btn sm" href="/playground?tpl={ui.esc(urllib.parse.quote(c["id"]))}">Try</a> '
                 f'<a class="btn sm" href="/catalog?section={ui.esc(urllib.parse.quote(c["id"]))}">Claims</a> '
                 f'<a class="btn sm" href="/new?tpl={ui.esc(urllib.parse.quote(c["id"]))}">+ Probe</a>'
             )
@@ -1945,7 +1953,7 @@ class LibraryApp:
         body = (
             '<div class="head"><div><h1>Live Compiler Verification Farm</h1>'
             '<div class="sub">Air-gapped offline compiler sandboxes (zero network, zero secrets, read-only toolchains) polled via an internal spool relay every 30s.</div></div>'
-            f'<div><a class="btn primary sm" href="/new">+ Submit probe</a> <a class="btn sm" href="/api/v1/workers">JSON</a></div></div>'
+            f'<div><a class="btn primary sm" href="/playground">Open Playground</a> <a class="btn sm" href="/new">+ Submit probe</a> <a class="btn sm" href="/api/v1/workers">JSON</a></div></div>'
             f'{stats}'
             '<div class="stack">'
             f'{p_html}'
@@ -2033,6 +2041,111 @@ class LibraryApp:
             f'<div class="c2-pass-list">{"".join(pass_cards)}</div>'
         )
         return self._page("c2.dll Passes", body, "facts", theme, density, user=user)
+
+    def enrich_playground_job(self, conn, job: dict[str, Any]) -> dict[str, Any]:
+        """Attach aligned A-vs-B diff, ISA symptom analysis, matching verified claims, and c2.dll passes."""
+        out = dict(job)
+        res = job.get("result")
+        if job.get("status") != "done" or not isinstance(res, dict) or not res.get("ok"):
+            return out
+        a_insns = list(res.get("a_instructions") or [])
+        b_insns = list(res.get("b_instructions") or [])
+        isa_id = str(job.get("isa_pack") or "base")
+        tc = str(job.get("toolchain") or "")
+        out["diff"] = pgm.align_asm_diff(a_insns, b_insns)
+        out["suggested_expect"] = pgm.suggest_assertions(a_insns, b_insns)
+        ana = pgm.analyze_playground_asm(isa_id, a_insns, b_insns)
+        out["analysis"] = ana
+
+        rel_claims: list[dict[str, Any]] = []
+        if ana["symptoms"] or ana["patterns"]:
+            try:
+                hits = store.find_fix(conn, {
+                    "isa": isa_id,
+                    "toolchain": tc,
+                    "symptoms": ana["symptoms"],
+                    "patterns": ana["patterns"],
+                    "limit": 5,
+                })
+                for h in hits:
+                    mc = h.get("latest_machine_check")
+                    rel_claims.append({
+                        "id": h["id"],
+                        "title": h["title"],
+                        "fix": h.get("fix", ""),
+                        "isa_pack": h.get("isa_pack", ""),
+                        "verified": bool(mc and mc.get("agrees")),
+                    })
+            except Exception:
+                pass
+        out["related_claims"] = rel_claims
+
+        pr = job.get("probe") or {}
+        synth_claim = {
+            "isa_pack": isa_id,
+            "sections": [tc],
+            "symptoms": ana["symptoms"],
+            "patterns": ana["patterns"],
+            "title": " ".join([
+                str(pr.get("flags") or ""),
+                str(pr.get("flags_b") or ""),
+                " ".join(a_insns[:16]),
+                " ".join(b_insns[:16]),
+            ]),
+            "fix": "",
+            "body": "",
+        }
+        out["c2_passes"] = c2pm.match_claim_passes(synth_claim, max_passes=2)
+        return out
+
+    def render_playground(self, theme: str, density: str, *, user: dict[str, Any] | None = None) -> bytes:
+        conn = self._conn()
+        try:
+            w_info = store.list_workers(conn)
+        finally:
+            conn.close()
+        live_n = int(w_info.get("online_compilers") or 0)
+        pill_txt = f"AIR-GAPPED · {live_n} LIVE COMPILERS" if live_n else "AIR-GAPPED SANDBOX"
+        body = (
+            '<div class="head"><div><h1>Clean-Room A/B Compiler Playground</h1>'
+            '<div class="sub">Compile clean-room C/C++ snippets side-by-side on our air-gapped Pi 5 compiler farm, inspect aligned ASM diffs, auto-detect ISA symptoms &amp; <code class="mono">c2.dll</code> passes, and promote proven rules into verified ODL claims.</div></div>'
+            '<div class="side">'
+            '<a class="btn sm" href="/workers">Workers &rarr;</a>'
+            '<a class="btn sm" href="/c2-passes">c2.dll Passes</a>'
+            '</div></div>'
+            '<section id="odl-pg-app">'
+            '<div class="zero-leak-bar">'
+            '<span><strong>Air-gapped sandbox execution:</strong> snippets compile strictly inside <code class="mono">network_mode: none</code> containers (allowlisted headers &amp; flags only, 4 KB cap, zero secrets or host access). Never paste game code or retail disassembly.</span>'
+            f'<span class="pill ok">{ui.esc(pill_txt)}</span>'
+            '</div>'
+            '<div class="card"><header><h2>Quick-Start Compiler Presets</h2><span class="small muted">16 verified clean-room A/B templates</span></header><div class="body">'
+            '<div id="pg-presets" class="pg-presets"><span class="small muted">Loading presets...</span></div>'
+            '<div class="pg-toolbar">'
+            '<label class="fld pg-tc-fld">Toolchain<select id="pg-toolchain"></select></label>'
+            '<label class="fld pg-sym-fld">Exported Symbol<input type="text" id="pg-symbol" value="probe_fn" maxlength="128"></label>'
+            '<label class="fld">Lang<select id="pg-lang"><option value="">Auto</option><option value="cpp">C++</option><option value="c">C</option></select></label>'
+            '<button type="button" id="pg-run" class="btn primary">&#9654; Compile A vs B</button>'
+            '</div>'
+            '<div class="pg-editors">'
+            '<div class="pg-side">'
+            '<div class="pg-side-head"><strong class="mono small">SIDE A</strong><span class="small muted mono">Ctrl+Enter to compile</span></div>'
+            '<input type="text" id="pg-flags-a" placeholder="/O2 /GS- /GR /fp:fast" maxlength="256">'
+            '<textarea id="pg-src-a" class="pg-code-in" spellcheck="false" autocomplete="off" placeholder="Enter clean-room Side A C/C++ snippet..."></textarea>'
+            '</div>'
+            '<div class="pg-side">'
+            '<div class="pg-side-head"><strong class="mono small">SIDE B</strong><label class="chk small"><input type="checkbox" id="pg-same-src"> Same source as Side A</label></div>'
+            '<input type="text" id="pg-flags-b" placeholder="Flags B (defaults to Flags A)" maxlength="256">'
+            '<textarea id="pg-src-b" class="pg-code-in" spellcheck="false" autocomplete="off" placeholder="Leave blank to reuse Side A source, or enter Side B C/C++..."></textarea>'
+            '</div>'
+            '</div>'
+            '<div class="small muted mono" id="pg-status">Ready — pick a preset or edit A/B code and press Compile A vs B.</div>'
+            '</div></div>'
+            '<div id="pg-output" class="pg-output">'
+            '<div class="card"><div class="body small muted">Pick any compiler preset above (MSVC 2003–2012, MWCC PPC, SGI IDO 5.3, ARM, AArch64, MIPS, SH-4, M68k, MinGW, GCC/Clang) and press <strong>Compile A vs B</strong> to inspect live side-by-side assembly.</div></div>'
+            '</div>'
+            '</section>'
+        )
+        return self._page("Playground", body, "playground", theme, density, user=user, extra_scripts=("playground.js",))
 
     def render_roadmaps(self, theme: str, density: str, *, user: dict[str, Any] | None = None) -> bytes:
         conn = self._conn()
@@ -2726,7 +2839,11 @@ def make_handler(app: LibraryApp):
                 blob, ctype, cache_ctl = st_res
                 return self._send(200, blob, ctype, [("Cache-Control", cache_ctl)])
 
-            if (path.startswith("/api/v1/") and path not in ("/api/v1/workers", "/api/v1/c2_passes") and not path.startswith("/api/v1/claim_status/")) or path == "/mcp":
+            if (
+                path.startswith("/api/v1/")
+                and path not in ("/api/v1/workers", "/api/v1/c2_passes", "/api/v1/playground_presets")
+                and not path.startswith(("/api/v1/claim_status/", "/api/v1/playground_job/"))
+            ) or path == "/mcp":
                 return self._send_json(405, {"ok": False, "error": "use POST with a JSON body"}, [("Allow", "POST")])
 
             if path.startswith("/static/"):
@@ -2860,6 +2977,34 @@ def make_handler(app: LibraryApp):
 
             if path == "/workers":
                 return self._send(200, app.render_workers(theme, density, user=user), "text/html; charset=utf-8", [("Cache-Control", "no-store")])
+
+            if path == "/playground":
+                return self._send(200, app.render_playground(theme, density, user=user), "text/html; charset=utf-8")
+
+            if path == "/api/v1/playground_presets":
+                conn = app._conn()
+                try:
+                    w_info = store.list_workers(conn)
+                finally:
+                    conn.close()
+                online_ids = sorted({c["id"] for c in w_info["compilers"] if c.get("online")})
+                return self._send_json(200, {
+                    "ok": True,
+                    "online_compilers": online_ids,
+                    "presets": list(pgm.PLAYGROUND_PRESETS),
+                }, [("Cache-Control", "no-store")])
+
+            if path.startswith("/api/v1/playground_job/"):
+                jid = path[len("/api/v1/playground_job/"):].strip("/")
+                conn = app._conn()
+                try:
+                    job = store.get_playground_job(conn, jid)
+                    enriched = app.enrich_playground_job(conn, job)
+                    return self._send_json(200, {"ok": True, "job": enriched}, [("Cache-Control", "no-store")])
+                except store.StoreError as e:
+                    return self._send_json(e.status, {"ok": False, "error": e.message})
+                finally:
+                    conn.close()
 
             if path == "/c2-passes":
                 return self._send(200, app.render_c2_passes(theme, density, user=user), "text/html; charset=utf-8")
@@ -3008,6 +3153,101 @@ def make_handler(app: LibraryApp):
                 if out is None:
                     return self._send(202, b"", "application/json")
                 return self._send_json(200, out)
+
+            if path == "/api/v1/playground_compile":
+                key = app.authenticate(self.headers)
+                user, _ = app.current_session(self.headers)
+                if not app.profile.public_read and key is None and user is None:
+                    return self._send_json(401, {"ok": False, "error": "private shelf: sign in or pass Authorization: Bearer <key>"})
+                ok, wait = app.limiter.allow(("pg", peer_ip), 12, 60.0)
+                if not ok:
+                    return self._send_json(429, {"ok": False, "error": f"playground compile rate limit reached (12/min); retry in {wait}s", "retry_after": wait}, [("Retry-After", str(wait))])
+                try:
+                    data = json.loads(raw.decode("utf-8")) if raw else {}
+                except (UnicodeDecodeError, ValueError) as e:
+                    return self._send_json(400, {"ok": False, "error": f"invalid JSON: {e}"})
+                try:
+                    pg_req = pgm.validate_playground_request(data)
+                except (ValueError, probem.ProbeError) as e:
+                    return self._send_json(400, {"ok": False, "error": str(e)})
+                with app.write_lock:
+                    conn = app._conn()
+                    try:
+                        conn.execute("BEGIN IMMEDIATE")
+                        job, cached = store.submit_playground_job(conn, pg_req, skip_cache=bool(data.get("no_cache")))
+                        conn.execute("COMMIT")
+                        enriched = app.enrich_playground_job(conn, job) if cached else job
+                    except store.StoreError as e:
+                        conn.execute("ROLLBACK")
+                        return self._send_json(e.status, {"ok": False, "error": e.message})
+                    finally:
+                        conn.close()
+                if not cached:
+                    with app.pg_cond:
+                        app.pg_cond.notify_all()
+                return self._send_json(200 if cached else 202, {"ok": True, "cached": cached, "job": enriched})
+
+            if path == "/api/v1/playground_pending":
+                key = app.authenticate(self.headers)
+                if key is None:
+                    return self._send_json(401, {"ok": False, "error": "playground_pending requires Authorization: Bearer <checker_key>"})
+                if not key.get("is_checker") and not key.get("is_admin"):
+                    return self._send_json(403, {"ok": False, "error": "playground_pending requires a checker key or admin"})
+                try:
+                    data = json.loads(raw.decode("utf-8")) if raw else {}
+                except (UnicodeDecodeError, ValueError):
+                    data = {}
+                tcs = data.get("toolchains") if isinstance(data.get("toolchains"), list) else None
+                lim = int(data.get("limit") or 4)
+                wait_s = max(0.0, min(15.0, float(data.get("wait_seconds") or 0.0)))
+
+                def _try_claim() -> list[dict[str, Any]]:
+                    with app.write_lock:
+                        conn = app._conn()
+                        try:
+                            conn.execute("BEGIN IMMEDIATE")
+                            out_jobs = store.claim_playground_jobs(conn, toolchains=tcs, limit=lim)
+                            conn.execute("COMMIT")
+                            return out_jobs
+                        except Exception:
+                            conn.execute("ROLLBACK")
+                            raise
+                        finally:
+                            conn.close()
+
+                jobs = _try_claim()
+                if not jobs and wait_s > 0:
+                    with app.pg_cond:
+                        app.pg_cond.wait(timeout=wait_s)
+                    jobs = _try_claim()
+                return self._send_json(200, {"ok": True, "jobs": jobs})
+
+            if path == "/api/v1/playground_result":
+                key = app.authenticate(self.headers)
+                if key is None:
+                    return self._send_json(401, {"ok": False, "error": "playground_result requires Authorization: Bearer <checker_key>"})
+                if not key.get("is_checker") and not key.get("is_admin"):
+                    return self._send_json(403, {"ok": False, "error": "playground_result requires a checker key or admin"})
+                try:
+                    data = json.loads(raw.decode("utf-8")) if raw else {}
+                except (UnicodeDecodeError, ValueError) as e:
+                    return self._send_json(400, {"ok": False, "error": f"invalid JSON: {e}"})
+                jid = str(data.get("id") or "").strip()
+                res_obj = data.get("result")
+                if not jid or not isinstance(res_obj, dict):
+                    return self._send_json(400, {"ok": False, "error": "'id' and 'result' object are required"})
+                with app.write_lock:
+                    conn = app._conn()
+                    try:
+                        conn.execute("BEGIN IMMEDIATE")
+                        job = store.complete_playground_job(conn, jid, res_obj)
+                        conn.execute("COMMIT")
+                        return self._send_json(200, {"ok": True, "job": job})
+                    except store.StoreError as e:
+                        conn.execute("ROLLBACK")
+                        return self._send_json(e.status, {"ok": False, "error": e.message})
+                    finally:
+                        conn.close()
 
             if path.startswith("/api/v1/"):
                 key = app.authenticate(self.headers)
