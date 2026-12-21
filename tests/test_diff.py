@@ -106,6 +106,31 @@ class DiffAnalyzerTests(unittest.TestCase):
         self.assertIn("float-regalloc", res["symptoms"])
         self.assertIn("register-swap", res["symptoms"])
 
+    def test_decompme_json_diff_ppc_and_mips(self):
+        pack = isa.load_pack("ppc-mwcc")
+        decompme_doc = {
+            "diff_output": {
+                "rows": [
+                    {
+                        "base": {"text": [{"text": "  0: "}, {"text": "lfs"}, {"text": " f1, @sda21(r2)"}]},
+                        "current": {"text": [{"text": "  0: "}, {"text": "lis"}, {"text": " r4, 0x8040"}]},
+                    },
+                    {
+                        "base": {"text": [{"text": "  4: "}, {"text": "clrlwi"}, {"text": " r3, r3, 24"}]},
+                        "current": {"text": [{"text": "  4: "}, {"text": "extsb"}, {"text": " r3, r3"}]},
+                    },
+                    {
+                        "base": {"text": [{"text": "  8: "}, {"text": "blr"}]},
+                        "current": {"text": [{"text": "  8: "}, {"text": "blr"}]},
+                    },
+                ]
+            }
+        }
+        res = diff.analyse_diff(json.dumps(decompme_doc), pack)
+        self.assertEqual(res["format"], "decompme-json")
+        self.assertIn("sdata2-reloc", res["symptoms"])
+        self.assertIn("rlwinm-mask", res["symptoms"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "ppc-mwcc-247-volatile-loop-reload",
+  "title": "On PPC MWCC, reading a volatile int* reloads lwz each loop iteration while a plain int* hoists the load out of the loop",
+  "sections": ["ppc/mwcc-2.4.7"],
+  "isa": "ppc-mwcc",
+  "symptoms": ["load-order", "dead-store"],
+  "patterns": [],
+  "fix": "Add or remove volatile on hardware-register or shared-state pointers when lwz is hoisted out of a loop on one side only.",
+  "notes": "Clean-room PowerPC MWCC 2.4.7 volatile reload vs loop-invariant hoisting contrast.",
+  "probe": {
+    "toolchain": "ppc/mwcc-2.4.7",
+    "flags": "-O4,p",
+    "symbol": "sum_reg",
+    "source_a": "int sum_reg(volatile int* p, int n) {\n    int s = 0;\n    for (int i = 0; i < n; i++) s += *p;\n    return s;\n}\n",
+    "source_b": "int sum_reg(int* p, int n) {\n    int s = 0;\n    for (int i = 0; i < n; i++) s += *p;\n    return s;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_min_count": {"^lwz\\s+": 8},
+      "b_max_count": {"^lwz\\s+": 2},
+      "summary": "volatile int* forces an lwz inside every unrolled iteration (9 loads); plain int* loads once per loop and reuses the register (2 loads)."
+    }
+  }
+}

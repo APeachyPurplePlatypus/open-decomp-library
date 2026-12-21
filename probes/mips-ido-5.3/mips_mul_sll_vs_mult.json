@@ -1,0 +1,27 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "mips-ido-53-mul-pow2-sll-vs-mult",
+  "title": "On MIPS IDO 5.3, multiplying by a power of two emits a single sll shift while general integer multiply emits mult + mflo",
+  "sections": ["mips/ido-5.3"],
+  "isa": "mips-ido",
+  "symptoms": ["extent"],
+  "patterns": [],
+  "fix": "Check whether a stride/scale factor is a compile-time power-of-two constant (sll) versus a runtime variable or struct size (mult + mflo).",
+  "notes": "Clean-room SGI IDO 5.3 MIPS strength-reduced shift vs mult/mflo contrast.",
+  "probe": {
+    "toolchain": "mips/ido-5.3",
+    "flags": "-non_shared -O2 -mips2",
+    "symbol": "scale_i",
+    "source_a": "int scale_i(int x, int k) {\n    return x * 8 + k;\n}\n",
+    "source_b": "int scale_i(int x, int k) {\n    return x * k + k;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["^sll\\s+"],
+      "a_absent": ["^multu?\\s+"],
+      "b_contains": ["^multu?\\s+", "^mflo\\s+"],
+      "summary": "x * 8 strength-reduces to sll; runtime x * k emits multu + mflo."
+    }
+  }
+}

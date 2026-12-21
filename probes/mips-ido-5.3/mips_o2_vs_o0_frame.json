@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "mips-ido-53-o2-leaf-vs-o0-stack-frame",
+  "title": "SGI IDO 5.3 -O2 keeps leaf locals in registers with zero stack frame while -O0 allocates addiu $sp and spills locals with sw/lw",
+  "sections": ["mips/ido-5.3"],
+  "isa": "mips-ido",
+  "symptoms": ["frame-size", "stack-layout", "flags"],
+  "patterns": [],
+  "fix": "Check -O2 vs -O1/-O0 optimization level when a leaf function unexpectedly allocates a $sp stack frame and spills locals.",
+  "notes": "Clean-room SGI IDO 5.3 MIPS optimization-level stack-frame contrast.",
+  "probe": {
+    "toolchain": "mips/ido-5.3",
+    "flags": "-non_shared -O2 -mips2",
+    "flags_b": "-non_shared -O0 -mips2",
+    "symbol": "mix3",
+    "source_a": "int mix3(int a, int b, int c) {\n    int t = a + b;\n    int u = t ^ c;\n    return u + a;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_absent": ["\\$sp"],
+      "b_contains": ["^addiu\\s+\\$sp,", "^sw\\s+"],
+      "summary": "-O2 keeps all locals in registers with no stack adjustment; -O0 allocates $sp stack slots and spills with sw/lw."
+    }
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "ppc-mwcc-247-inline-on-vs-off",
+  "title": "CodeWarrior PPC -inline on folds small inline helpers away while -inline off emits an out-of-line bl call and link-register save",
+  "sections": ["ppc/mwcc-2.4.7"],
+  "isa": "ppc-mwcc",
+  "symptoms": ["inlining", "frame-size", "flags"],
+  "patterns": ["call-target"],
+  "fix": "Check -inline on/off/auto/deferred or inline keyword presence when a small helper emits bl + mflr/mtlr on one side only.",
+  "notes": "Clean-room PowerPC MWCC 2.4.7 inlining flag contrast.",
+  "probe": {
+    "toolchain": "ppc/mwcc-2.4.7",
+    "flags": "-O4,p -inline on",
+    "flags_b": "-O4,p -inline off",
+    "symbol": "use_sq",
+    "source_a": "static inline int sq(int x) { return x * x + 1; }\nint use_sq(int a, int b) {\n    return sq(a) + sq(b);\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_absent": ["^bl\\s+"],
+      "b_contains": ["^bl\\s+", "^mflr\\s+"],
+      "summary": "-inline on folds sq() directly into mullw/add with no stack frame; -inline off emits bl calls and mflr/mtlr."
+    }
+  }
+}

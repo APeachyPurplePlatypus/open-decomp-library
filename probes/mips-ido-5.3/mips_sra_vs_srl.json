@@ -1,0 +1,28 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "mips-ido-53-sra-vs-srl-shift",
+  "title": "On MIPS IDO 5.3, right-shifting signed int emits arithmetic sra while right-shifting unsigned int emits logical srl",
+  "sections": ["mips/ido-5.3"],
+  "isa": "mips-ido",
+  "symptoms": ["extent"],
+  "patterns": [],
+  "fix": "Check signed (s32) vs unsigned (u32) operand type when sra disagrees with srl.",
+  "notes": "Clean-room SGI IDO 5.3 MIPS arithmetic vs logical right shift contrast.",
+  "probe": {
+    "toolchain": "mips/ido-5.3",
+    "flags": "-non_shared -O2 -mips2",
+    "symbol": "rshift",
+    "source_a": "int rshift(int x) {\n    return x >> 3;\n}\n",
+    "source_b": "unsigned int rshift(unsigned int x) {\n    return x >> 3;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["^sra\\s+"],
+      "a_absent": ["^srl\\s+"],
+      "b_contains": ["^srl\\s+"],
+      "b_absent": ["^sra\\s+"],
+      "summary": "Signed int >> 3 emits arithmetic sra; unsigned int >> 3 emits logical srl."
+    }
+  }
+}

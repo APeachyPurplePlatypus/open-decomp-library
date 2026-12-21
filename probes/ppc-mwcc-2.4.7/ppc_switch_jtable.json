@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "ppc-mwcc-247-switch-jump-table-vs-branch",
+  "title": "On PPC MWCC, a dense 10-case switch emits an indirect jump table (lwzx + mtctr + bctr) while sparse cases emit a cmpwi chain",
+  "sections": ["ppc/mwcc-2.4.7"],
+  "isa": "ppc-mwcc",
+  "symptoms": ["branch-layout", "constant-load"],
+  "patterns": [],
+  "fix": "Check case count/density (MWCC 2.4.7 uses binary-search cmpwi below ~8 cases and mtctr/bctr jump tables for dense larger switches).",
+  "notes": "Clean-room PowerPC MWCC 2.4.7 dense switch jump-table vs sparse branch-tree contrast.",
+  "probe": {
+    "toolchain": "ppc/mwcc-2.4.7",
+    "flags": "-O4,p",
+    "symbol": "pick_case",
+    "source_a": "extern int h(int);\nint pick_case(int k, int v) {\n    switch (k) {\n        case 0: return h(v+1); case 1: return h(v+2); case 2: return h(v+3);\n        case 3: return h(v+4); case 4: return h(v+5); case 5: return h(v+6);\n        case 6: return h(v+7); case 7: return h(v+8); case 8: return h(v+9);\n        case 9: return h(v+10);\n        default: return -1;\n    }\n}\n",
+    "source_b": "extern int h(int);\nint pick_case(int k, int v) {\n    switch (k) {\n        case 1: return h(v+1); case 100: return h(v+2); case 2000: return h(v+3);\n        case 30000: return h(v+4); case 400000: return h(v+5); case 5000000: return h(v+6);\n        case 60000000: return h(v+7); case 700000000: return h(v+8); case 800000000: return h(v+9);\n        case 900000000: return h(v+10);\n        default: return -1;\n    }\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["^mtctr\\s+", "^bctr$"],
+      "b_absent": ["^bctr$"],
+      "summary": "Dense contiguous 0..9 cases emit a jump table via lwzx + mtctr + bctr; sparse case values emit chained comparisons."
+    }
+  }
+}

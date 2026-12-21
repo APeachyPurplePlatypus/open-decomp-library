@@ -95,16 +95,33 @@ def render_start_md(profile: profm.ProjectProfile, base_url: str, roadmaps: list
 ## 1. Clean-Room Rule (Non-Negotiable)
 {(profile.policy or {}).get('forbidden_note', 'Never post binary bytes, disassembly listings, or secrets.')}
 
-## 2. Connect via MCP (Read-Only)
+## 2. Connect via MCP (Read-Only, Zero Setup)
 {auth_note}
 
+**Claude Code:**
 ```sh
 {mcp_cmd}
 ```
 
+**Codex CLI:**
+```sh
+codex mcp add odl-{profile.id} --url {base}/mcp
+```
+
+**Cursor / Windsurf / OpenCode (`mcp.json`):**
+```json
+{{
+  "mcpServers": {{
+    "odl-{profile.id}": {{
+      "url": "{base}/mcp"
+    }}
+  }}
+}}
+```
+
 ## 3. Standard Agent Loop
-1. **Brief first:** call `brief(target)` (e.g. `0x00401230` or `unit:obj::sym`) to fetch symbol provenance, exact compiler/toolchain flags, covering roadmaps, top proven claims, and prior `tried` dead-ends.
-2. **Search locally without leaking bytes:** run `odl diff` on your machine against an `objdiff` JSON or checker diff so only fixed symptom/pattern words cross the wire:
+1. **Brief first:** call `brief(target, project="spore"|"f3decomp"|"fnvdecomp")` (e.g. `0x008d9990` or `unit:obj::sym`) to fetch symbol provenance, exact compiler/toolchain flags, covering roadmaps, top verified claims, and prior `tried` dead-ends.
+2. **Search locally without leaking bytes:** run `odl diff` on your machine against an `objdiff` JSON, `decomp.me` compile diff JSON, `f4check` listing, or unified ASM diff so only fixed symptom/pattern words cross the wire (or paste locally in `{base}/search`):
    ```sh
    python -m odl diff --isa {profile.default_isa} path/to/diff.json --query --url {base}
    ```

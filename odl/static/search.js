@@ -24,7 +24,7 @@
   var MAX_PATTERNS_SENT = 4;
   var MAX_TERMS_SENT = 30;
 
-  var RE_ADDR = /^\s*(?:0x)?[0-9a-f]{4,16}h?:?\s+/i;
+  var RE_ADDR = /^\s*(?:(?:0x)?[0-9a-f]{1,16}h?:|(?:0x)?[0-9a-f]{4,16}h?)\s+/i;
   var RE_BYTES = /^(?:[0-9a-f]{2}\s+){1,15}(?=[a-z])/i;
   var RE_MNEM = /^[a-z][a-z0-9._]{1,13}\b/;
   var RE_ORIG = /^\s*(?:orig(?:inal)?|expected|target|game|exe|left)\s*[:|]\s*/i;
@@ -231,7 +231,10 @@
     if (typeof off === "string") off = parseIntAuto(off);
     if (typeof off !== "number" || isNaN(off)) off = null;
     var dk = String(side.diff_kind || side.kind || "").toLowerCase();
-    var text = side.formatted || side.text || side.instruction || side.disasm;
+    var rawTxt = side.formatted || side.text || side.instruction || side.disasm;
+    var text = Array.isArray(rawTxt)
+      ? rawTxt.map(function (x) { return (x && typeof x === "object") ? String(x.text || "") : String(x || ""); }).join("")
+      : rawTxt;
     if (!text) {
       var mn = side.mnemonic || side.opcode || side.op;
       var args = side.args !== undefined ? side.args : side.operands;
@@ -262,8 +265,16 @@
       items.forEach(function (it) {
         if (!it || typeof it !== "object") return;
         var dk = String(it.diff_kind || it.kind || "").toLowerCase();
-        var l = formatObjdiffSide("left" in it ? it.left : ("target" in it ? it.target : it.orig));
-        var r = formatObjdiffSide("right" in it ? it.right : ("base" in it ? it.base : it.compiled));
+        var lObj, rObj;
+        if ("current" in it && "base" in it && !("left" in it)) {
+          lObj = it.base;
+          rObj = it.current;
+        } else {
+          lObj = "left" in it ? it.left : ("target" in it ? it.target : it.orig);
+          rObj = "right" in it ? it.right : ("base" in it ? it.base : it.compiled);
+        }
+        var l = formatObjdiffSide(lObj);
+        var r = formatObjdiffSide(rObj);
         var eff = dk || l[2] || r[2];
         if (l[1] || r[1]) rawRows.push([l[0] != null ? l[0] : r[0], l[1], r[1], eff]);
       });
@@ -276,9 +287,14 @@
         if (l[1] || r[1]) rawRows.push([l[0] != null ? l[0] : r[0], l[1], r[1], l[2] || r[2]]);
       }
     }
-    var matched = false;
-    if (Array.isArray(data.instructions)) { collectPaired(data.instructions); matched = true; }
-    else if (Array.isArray(data.rows)) { collectPaired(data.rows); matched = true; }
+    var matched = false, fmtName = "objdiff-json";
+    if (data.diff_output && Array.isArray(data.diff_output.rows)) {
+      collectPaired(data.diff_output.rows); matched = true; fmtName = "decompme-json";
+    } else if (Array.isArray(data.instructions)) { collectPaired(data.instructions); matched = true; }
+    else if (Array.isArray(data.rows)) {
+      collectPaired(data.rows); matched = true;
+      if (data.rows.some(function (r) { return r && typeof r === "object" && "current" in r && "base" in r; })) fmtName = "decompme-json";
+    }
     else if (data.left && data.right && Array.isArray(data.left.instructions || data.left.rows) && Array.isArray(data.right.instructions || data.right.rows)) {
       collectTwoSided(data.left.instructions || data.left.rows, data.right.instructions || data.right.rows);
       matched = true;
@@ -309,7 +325,7 @@
         if (rw[2] != null) new_.push(canon(rw[2], pack) || rw[2]);
       }
     });
-    return { format: "objdiff-json", orig: orig, new_: new_, other: "", rows: rows, relocMismatches: reloc };
+    return { format: fmtName, orig: orig, new_: new_, other: "", rows: rows, relocMismatches: reloc };
   }
 
   function parseDiff(text, pack) {

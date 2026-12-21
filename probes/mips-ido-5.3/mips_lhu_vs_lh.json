@@ -1,0 +1,28 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "mips-ido-53-lhu-vs-lh-half-load",
+  "title": "On MIPS IDO 5.3, loading unsigned short emits zero-extending lhu while loading signed short emits sign-extending lh",
+  "sections": ["mips/ido-5.3"],
+  "isa": "mips-ido",
+  "symptoms": ["load-order", "extent"],
+  "patterns": [],
+  "fix": "Match unsigned short (u16) vs signed short (s16) field types when lhu disagrees with lh.",
+  "notes": "Clean-room SGI IDO 5.3 MIPS unsigned vs signed 16-bit halfword load contrast.",
+  "probe": {
+    "toolchain": "mips/ido-5.3",
+    "flags": "-non_shared -O2 -mips2",
+    "symbol": "read_h",
+    "source_a": "int read_h(const unsigned short* p) {\n    return p[0] + p[1];\n}\n",
+    "source_b": "int read_h(const short* p) {\n    return p[0] + p[1];\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["^lhu\\s+"],
+      "a_absent": ["^lh\\s+"],
+      "b_contains": ["^lh\\s+"],
+      "b_absent": ["^lhu\\s+"],
+      "summary": "unsigned short* emits lhu zero-extending halfword loads; signed short* emits lh sign-extending loads."
+    }
+  }
+}

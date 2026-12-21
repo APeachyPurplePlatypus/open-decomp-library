@@ -24,7 +24,7 @@ MAX_PATTERNS_SENT = 4
 MAX_TERMS_SENT = 30
 
 # Generic line-parsing regexes (work across x86, x64, PPC, MIPS, ARM)
-_ADDR = re.compile(r"^\s*(?:0x)?[0-9a-f]{4,16}h?:?\s+", re.I)
+_ADDR = re.compile(r"^\s*(?:(?:0x)?[0-9a-f]{1,16}h?:|(?:0x)?[0-9a-f]{4,16}h?)\s+", re.I)
 _BYTES = re.compile(r"^(?:[0-9a-f]{2}\s+){1,15}(?=[a-z])", re.I)
 _MNEM = re.compile(r"^[a-z][a-z0-9._]{1,13}\b")
 _ORIG_TAG = re.compile(r"^\s*(?:orig(?:inal)?|expected|target|game|exe|left)\s*[:|]\s*", re.I)
@@ -139,7 +139,12 @@ def _format_objdiff_side(side: Any) -> tuple[int | None, str | None, str]:
     elif not isinstance(off, int):
         off = None
     diff_kind = str(side.get("diff_kind") or side.get("kind") or "").lower()
-    text = side.get("formatted") or side.get("text") or side.get("instruction") or side.get("disasm")
+    raw_text = side.get("formatted") or side.get("text") or side.get("instruction") or side.get("disasm")
+    if isinstance(raw_text, list):
+        # decomp.me span list: [{"text": "  0: "}, {"text": "lwz"}, {"text": " r3, 0(r4)"}]
+        text: Any = "".join(str(x.get("text") or "") if isinstance(x, dict) else str(x) for x in raw_text)
+    else:
+        text = raw_text
     if not text:
         mn = side.get("mnemonic") or side.get("opcode") or side.get("op")
         args = side.get("args") if "args" in side else side.get("operands")
@@ -182,8 +187,13 @@ def _extract_objdiff_rows(data: Any, pack: isam.IsaPack, symbol: str = "") -> Pa
             if not isinstance(item, dict):
                 continue
             dk = str(item.get("diff_kind") or item.get("kind") or "").lower()
-            left_obj = item.get("left") if "left" in item else item.get("target", item.get("orig"))
-            right_obj = item.get("right") if "right" in item else item.get("base", item.get("compiled"))
+            if "current" in item and "base" in item and "left" not in item:
+                # decomp.me diff row: base = target/original, current = contributor's compiled output
+                left_obj = item.get("base")
+                right_obj = item.get("current")
+            else:
+                left_obj = item.get("left") if "left" in item else item.get("target", item.get("orig"))
+                right_obj = item.get("right") if "right" in item else item.get("base", item.get("compiled"))
             lo, lt, ldk = _format_objdiff_side(left_obj)
             ro, rt, rdk = _format_objdiff_side(right_obj)
             eff_dk = dk or ldk or rdk
@@ -219,12 +229,19 @@ def _extract_objdiff_rows(data: Any, pack: isam.IsaPack, symbol: str = "") -> Pa
         return False
 
     matched = False
-    if isinstance(data.get("instructions"), list):
+    fmt_name = "objdiff-json"
+    if isinstance(data.get("diff_output"), dict) and isinstance(data["diff_output"].get("rows"), list):
+        collect_paired(data["diff_output"]["rows"])
+        matched = True
+        fmt_name = "decompme-json"
+    elif isinstance(data.get("instructions"), list):
         collect_paired(data["instructions"])
         matched = True
     elif isinstance(data.get("rows"), list):
         collect_paired(data["rows"])
         matched = True
+        if any(isinstance(r, dict) and "current" in r and "base" in r for r in data["rows"]):
+            fmt_name = "decompme-json"
     elif isinstance(data.get("left"), dict) and isinstance(data.get("right"), dict):
         li = data["left"].get("instructions") or data["left"].get("rows")
         ri = data["right"].get("instructions") or data["right"].get("rows")
@@ -272,7 +289,7 @@ def _extract_objdiff_rows(data: Any, pack: isam.IsaPack, symbol: str = "") -> Pa
             if rt is not None:
                 new.append(canon(rt, pack) or rt)
 
-    return ParsedDiff("objdiff-json", orig, new, "\n".join(other_lines), rows, reloc_mismatches, sym_name)
+    return ParsedDiff(fmt_name, orig, new, "\n".join(other_lines), rows, reloc_mismatches, sym_name)
 
 
 def parse_diff(text: str, pack: isam.IsaPack, symbol: str = "") -> ParsedDiff:

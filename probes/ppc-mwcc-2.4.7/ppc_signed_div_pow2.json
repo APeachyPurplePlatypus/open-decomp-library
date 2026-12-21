@@ -1,0 +1,27 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "ppc-mwcc-247-signed-vs-unsigned-div-pow2",
+  "title": "On PPC MWCC, signed power-of-two division emits srawi + addze fixup while unsigned division emits a single srwi shift",
+  "sections": ["ppc/mwcc-2.4.7"],
+  "isa": "ppc-mwcc",
+  "symptoms": ["rlwinm-mask", "extent"],
+  "patterns": [],
+  "fix": "Check signed (int/s32) vs unsigned (u32) type when srawi + addze sign-fixup appears on one side only.",
+  "notes": "Clean-room PowerPC MWCC 2.4.7 signed vs unsigned power-of-two division contrast.",
+  "probe": {
+    "toolchain": "ppc/mwcc-2.4.7",
+    "flags": "-O4,p",
+    "symbol": "div_four",
+    "source_a": "int div_four(int x) {\n    return x / 4;\n}\n",
+    "source_b": "unsigned int div_four(unsigned int x) {\n    return x / 4;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["^srawi\\s+", "^addze\\s+"],
+      "b_contains": ["^(?:srwi|rlwinm)\\s+"],
+      "b_absent": ["^addze\\s+"],
+      "summary": "Signed x / 4 emits srawi + addze negative-dividend bias; unsigned x / 4 compiles to one logical shift."
+    }
+  }
+}

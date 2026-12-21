@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "ppc-mwcc-247-float-to-int-fctiwz",
+  "title": "On PPC MWCC, casting float to int emits fctiwz + stack double store/lwz reload while float passthrough stays in f1",
+  "sections": ["ppc/mwcc-2.4.7"],
+  "isa": "ppc-mwcc",
+  "symptoms": ["frame-size", "stack-layout"],
+  "patterns": [],
+  "fix": "Check float-to-int truncation casts when an unexpected 8-byte stack slot with fctiwz + stfd + lwz appears.",
+  "notes": "Clean-room PowerPC MWCC 2.4.7 float-to-int stack-bounce conversion contrast.",
+  "probe": {
+    "toolchain": "ppc/mwcc-2.4.7",
+    "flags": "-O4,p -fp hard",
+    "symbol": "conv_val",
+    "source_a": "int conv_val(float x) {\n    return (int)x;\n}\n",
+    "source_b": "float conv_val(float x) {\n    return x;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["^fctiwz\\s+", "^stfd\\s+"],
+      "b_absent": ["^fctiwz\\s+"],
+      "summary": "float -> int emits fctiwz followed by stfd/lwz through a temporary stack slot; float return keeps f1 untouched."
+    }
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "mips-ido-53-lbu-vs-lb-byte-load",
+  "title": "On MIPS IDO 5.3, loading unsigned char emits zero-extending lbu while loading signed char emits sign-extending lb",
+  "sections": ["mips/ido-5.3"],
+  "isa": "mips-ido",
+  "symptoms": ["load-order", "extent"],
+  "patterns": [],
+  "fix": "Match unsigned char (u8) vs signed char (s8) pointer or field signedness whenever lbu disagrees with lb.",
+  "notes": "Clean-room SGI IDO 5.3 MIPS unsigned vs signed byte load contrast.",
+  "probe": {
+    "toolchain": "mips/ido-5.3",
+    "flags": "-non_shared -O2 -mips2",
+    "symbol": "read_b",
+    "source_a": "int read_b(const unsigned char* p) {\n    return p[0] + p[1];\n}\n",
+    "source_b": "int read_b(const signed char* p) {\n    return p[0] + p[1];\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["^lbu\\s+"],
+      "a_absent": ["^lb\\s+"],
+      "b_contains": ["^lb\\s+"],
+      "b_absent": ["^lbu\\s+"],
+      "summary": "unsigned char* emits lbu zero-extending loads; signed char* emits lb sign-extending loads."
+    }
+  }
+}

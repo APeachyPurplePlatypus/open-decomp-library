@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "mips-ido-53-switch-jump-table-vs-branch",
+  "title": "On MIPS IDO 5.3, a dense 6-case switch emits an indirect jump table (jr register) while sparse cases emit a branch chain",
+  "sections": ["mips/ido-5.3"],
+  "isa": "mips-ido",
+  "symptoms": ["branch-layout", "constant-load"],
+  "patterns": [],
+  "fix": "Verify switch case values and density when an indirect jump-table jr differs from sequential beq/bne tests.",
+  "notes": "Clean-room SGI IDO 5.3 MIPS jump-table vs branch-chain switch contrast.",
+  "probe": {
+    "toolchain": "mips/ido-5.3",
+    "flags": "-non_shared -O2 -mips2",
+    "symbol": "dispatch_k",
+    "source_a": "extern int f0(int); extern int f1(int); extern int f2(int); extern int f3(int); extern int f4(int); extern int f5(int);\nint dispatch_k(int k, int x) {\n    switch (k) {\n        case 0: return f0(x);\n        case 1: return f1(x);\n        case 2: return f2(x);\n        case 3: return f3(x);\n        case 4: return f4(x);\n        case 5: return f5(x);\n        default: return 0;\n    }\n}\n",
+    "source_b": "extern int f0(int); extern int f1(int); extern int f2(int); extern int f3(int); extern int f4(int); extern int f5(int);\nint dispatch_k(int k, int x) {\n    switch (k) {\n        case 1: return f0(x);\n        case 100: return f1(x);\n        case 2000: return f2(x);\n        case 30000: return f3(x);\n        case 400000: return f4(x);\n        case 5000000: return f5(x);\n        default: return 0;\n    }\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["^jr\\s+\\$(?!ra\\b)"],
+      "b_absent": ["^jr\\s+\\$(?!ra\\b)"],
+      "summary": "Dense 0..5 switch dispatches via an indirect jump table (jr $reg); sparse values emit branch comparisons."
+    }
+  }
+}
