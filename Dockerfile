@@ -6,7 +6,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     ODL_HOST=0.0.0.0 \
     ODL_PORT=8080 \
     ODL_DB=/data/odl.sqlite3 \
-    ODL_FACTS=/data/facts.sqlite3 \
+    ODL_FACTS=/data/facts \
     ODL_PROFILE=commons \
     ODL_BASE_URL=http://127.0.0.1:8080
 

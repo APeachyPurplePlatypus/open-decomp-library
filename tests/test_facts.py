@@ -100,6 +100,44 @@ class FactsAndBriefTests(unittest.TestCase):
         fn2 = facts.lookup_function(out_db, "0x80012340")
         self.assertEqual(fn2["function"]["name"], "Player::Jump")
 
+    def test_multi_project_facts_directory_routing_and_search(self):
+        fdir = self.root / "facts_dir"
+        fdir.mkdir()
+        facts.build_facts_db(
+            fdir / "f3decomp.sqlite3",
+            meta={"source": "f3_decomp/units.json", "credit": "CC0 f3", "profile": "f3decomp"},
+            functions=[{"target_ref": "0x00401000", "name": "NiObject::GetRTTI", "unit": "NiObject.cpp", "toolchain": "x86/msvc-2005"}],
+            units=[{"unit": "NiObject.cpp", "toolchain": "x86/msvc-2005", "flags": ["/O2"], "function_count": 1}],
+        )
+        facts.build_facts_db(
+            fdir / "fnvdecomp.sqlite3",
+            meta={"source": "fnv_decomp/units.json", "credit": "CC0 fnv", "profile": "fnvdecomp"},
+            functions=[{"target_ref": "0x00401000", "name": "PlayerCharacter::Update", "unit": "Player.cpp", "toolchain": "x86/msvc-2008-sp1"}],
+            units=[{"unit": "Player.cpp", "toolchain": "x86/msvc-2008-sp1", "flags": ["/O2"], "function_count": 1}],
+        )
+        dbs = facts.list_facts_dbs(fdir)
+        self.assertEqual([d["project"] for d in dbs], ["f3decomp", "fnvdecomp"])
+        meta = facts.get_meta(fdir)
+        self.assertEqual(meta["function_count"], "2")
+
+        # Exact disambiguation by project on colliding address 0x00401000
+        r_f3 = facts.lookup_function(fdir, "0x00401000", project="f3decomp")
+        r_fnv = facts.lookup_function(fdir, "0x00401000", project="fnvdecomp")
+        self.assertEqual(r_f3["function"]["name"], "NiObject::GetRTTI")
+        self.assertEqual(r_fnv["function"]["name"], "PlayerCharacter::Update")
+
+        # Cross-project search returns tagged hits from both DBs
+        hits = facts.search_facts(fdir, "Update")
+        self.assertEqual(len(hits), 1)
+        self.assertEqual(hits[0]["project"], "fnvdecomp")
+
+        # Summary aggregates counts across all projects and filters cleanly per project
+        ov_all = facts.summary(fdir)
+        self.assertEqual(ov_all["counts"]["functions"], 2)
+        self.assertEqual(len(ov_all["projects"]), 2)
+        ov_f3 = facts.summary(fdir, project="f3decomp")
+        self.assertEqual(ov_f3["counts"]["functions"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

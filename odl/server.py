@@ -530,17 +530,17 @@ class LibraryApp:
         if tool == "search_terms":
             return {"terms": store.search_terms(conn)}
         if tool == "brief":
-            return briefm.brief_one(conn, self.facts_path or None, self.profile, str(data.get("target") or data.get("address") or ""))
+            return briefm.brief_one(conn, self.facts_path or None, self.profile, str(data.get("target") or data.get("address") or ""), project=str(data.get("project") or ""))
         if tool == "brief_many":
-            return briefm.brief_many(conn, self.facts_path or None, self.profile, data.get("targets") or data.get("addresses") or [])
+            return briefm.brief_many(conn, self.facts_path or None, self.profile, data.get("targets") or data.get("addresses") or [], project=str(data.get("project") or ""))
         if tool == "facts_function":
-            return factsm.lookup_function(self.facts_path, str(data.get("target") or data.get("address") or ""))
+            return factsm.lookup_function(self.facts_path, str(data.get("target") or data.get("address") or ""), project=str(data.get("project") or ""))
         if tool == "facts_type":
-            return factsm.lookup_type(self.facts_path, str(data.get("name") or ""))
+            return factsm.lookup_type(self.facts_path, str(data.get("name") or ""), project=str(data.get("project") or ""))
         if tool == "facts_unit":
-            return factsm.lookup_unit(self.facts_path, str(data.get("unit") or ""))
+            return factsm.lookup_unit(self.facts_path, str(data.get("unit") or ""), project=str(data.get("project") or ""))
         if tool == "facts_search":
-            return {"hits": factsm.search_facts(self.facts_path, str(data.get("text") or ""), int(data.get("limit") or 25))}
+            return {"hits": factsm.search_facts(self.facts_path, str(data.get("text") or ""), int(data.get("limit") or 25), project=str(data.get("project") or ""))}
         if tool == "list_roadmaps":
             return {"roadmaps": store.list_roadmaps(conn, status=str(data.get("status") or ""))}
         if tool == "get_roadmap":
@@ -1246,9 +1246,11 @@ class LibraryApp:
                 f"<td class='mono small'>{ui.esc(', '.join(c['sections']))}</td></tr>"
             )
         flags_default = (pr.flag_variants or {}).get("default") or "—"
+        proj_facts = next((d for d in factsm.list_facts_dbs(self.facts_path) if d["project"] == pr.id), None)
+        sym_pill = f'<a class="btn sm" href="/facts?project={ui.esc(pr.id)}">Symbols ({proj_facts["functions"]:,}) &rarr;</a>' if proj_facts else ""
         body = (
             f'<div class="head"><div><h1>{ui.esc(page_h1)}</h1><div class="sub">{ui.esc(pr.subtitle)}</div></div>'
-            f'<div class="side"><a class="pill" href="/">&larr; Projects</a></div></div>'
+            f'<div class="side">{sym_pill}<a class="pill" href="/">&larr; Projects</a></div></div>'
             + ui.stat_cards([
                 {"label": "Default ISA", "value": pr.default_isa, "sub": "Local zero-leak diff pack", "tone": "accent"},
                 {"label": "Inherited sections", "value": len(pr.inherits_sections), "sub": "Toolchains & middleware", "tone": "good"},
@@ -1758,12 +1760,13 @@ class LibraryApp:
         theme: str,
         density: str,
         *,
+        project: str = "",
         user: dict[str, Any] | None = None,
         notice: tuple[str, str] | None = None,
     ) -> tuple[int, bytes]:
         conn = self._conn()
         try:
-            b = briefm.brief_one(conn, self.facts_path or None, self.profile, target)
+            b = briefm.brief_one(conn, self.facts_path or None, self.profile, target, project=project)
         except store.StoreError as e:
             return e.status, self._page("Invalid target", f'<div class="card"><div class="body">{ui.esc(e.message)}</div></div>', "catalog", theme, density, user=user, notice=notice)
         finally:
@@ -1775,6 +1778,7 @@ class LibraryApp:
         match_list = hist.get("match_records") or []
         ident = b.get("identity") or {}
         bld = b.get("build") or {}
+        fproj = b.get("facts_project") or project
 
         prov_card = ""
         if ident.get("name"):
@@ -1784,7 +1788,8 @@ class LibraryApp:
             unit = bld.get("unit") or ""
             flags_str = ", ".join(str(x) for x in (bld.get("flags") or []) if x) or "—"
             prov_src = (ident.get("provenance") or {}).get("source") or ""
-            unit_link = f'<a class="mono" href="/facts?unit={ui.esc(urllib.parse.quote(unit))}">{ui.esc(unit)}</a>' if unit else "—"
+            pq = f"project={urllib.parse.quote(fproj)}&" if fproj else ""
+            unit_link = f'<a class="mono" href="/facts?{pq}unit={ui.esc(urllib.parse.quote(unit))}">{ui.esc(unit)}</a>' if unit else "—"
             tc_link = f'<a class="pill sec" href="/catalog?section={ui.esc(urllib.parse.quote(tc))}">{ui.esc(tc)}</a>' if tc else "—"
             prov_card = (
                 '<div class="card"><header><h2>Symbol Provenance &amp; Compiler Routing</h2>'
@@ -1867,14 +1872,18 @@ class LibraryApp:
         return 200, self._page(b["target"], body, "catalog", theme, density, user=user, notice=notice)
 
     def render_facts(self, query: dict[str, list[str]], theme: str, density: str, *, user: dict[str, Any] | None = None) -> bytes:
-        ov = factsm.summary(self.facts_path) if self.facts_path else None
+        proj_q = (query.get("project") or [""])[0].strip().lower()
+        ov = factsm.summary(self.facts_path, project=proj_q) if self.facts_path else None
+        if ov is None and proj_q:
+            proj_q = ""
+            ov = factsm.summary(self.facts_path) if self.facts_path else None
         if ov is None:
             body = (
                 '<div class="head"><div><h1>Symbol &amp; Module Facts Explorer</h1>'
                 '<div class="sub">Read-only address, symbol, module, and compiler-routing database.</div></div></div>'
                 '<div class="card"><div class="body">'
                 '<p>No read-only <code class="mono">facts.sqlite3</code> is currently mounted on this instance.</p>'
-                '<p class="small muted">Generate one locally with <code class="mono">python -m odl import-facts --format spore-repo --input path/to/spore-decomp --out facts.sqlite3</code> and pass <code class="mono">--facts facts.sqlite3</code> to <code class="mono">odl serve</code>.</p>'
+                '<p class="small muted">Generate one locally with <code class="mono">python -m odl import-facts --format spore-repo --input path/to/spore-decomp --out facts.sqlite3</code> and pass <code class="mono">--facts facts.sqlite3</code> (or a directory of per-project <code class="mono">*.sqlite3</code> files) to <code class="mono">odl serve</code>.</p>'
                 '</div></div>'
             )
             return self._page("Symbols", body, "facts", theme, density, user=user)
@@ -1884,6 +1893,18 @@ class LibraryApp:
         type_q = (query.get("type") or [""])[0].strip()
         meta = ov["meta"]
         cnts = ov["counts"]
+        all_projs = ov.get("projects") or []
+        multi = len(all_projs) > 1
+        pq_prefix = f"project={urllib.parse.quote(proj_q)}&" if proj_q else ""
+
+        proj_chips_html = ""
+        if multi:
+            tot_all = sum(d["functions"] for d in all_projs)
+            chips = [f'<a class="chip" href="/facts"{" aria-current=\"true\"" if not proj_q else ""}>All Projects <span class="num">{tot_all:,}</span></a>']
+            for d in all_projs:
+                cur = ' aria-current="true"' if proj_q == d["project"] else ""
+                chips.append(f'<a class="chip" href="/facts?project={ui.esc(d["project"])}"{cur}>{ui.esc(d["title"])} <span class="num">{d["functions"]:,}</span></a>')
+            proj_chips_html = f'<div class="chips" role="navigation" aria-label="Symbol project filter">{"".join(chips)}</div>'
 
         kpis = ui.stat_cards([
             {"label": "Mapped functions", "value": cnts["functions"], "sub": "Address -> symbol & compiler", "tone": "accent"},
@@ -1892,25 +1913,29 @@ class LibraryApp:
             {"label": "Type layouts", "value": cnts["types"], "sub": "Structs & base classes"},
         ])
 
+        reset_href = f"/facts?project={ui.esc(proj_q)}" if proj_q else "/facts"
         search_card = (
             '<div class="card"><header><h2>Search Symbols, Addresses, Modules &amp; Globals</h2>'
             f'<span class="pill ok">read-only · {ui.esc(meta.get("source", "facts.sqlite3"))}</span></header><div class="body">'
             '<form class="search-bar" method="get" action="/facts">'
-            f'<input type="search" name="q" value="{ui.esc(q_str)}" placeholder="Search symbol name (DatabasePackedFile, hkWorld, RenderWare) or exact address (0x0107d740)...">'
+            + (f'<input type="hidden" name="project" value="{ui.esc(proj_q)}">' if proj_q else "")
+            + f'<input type="search" name="q" value="{ui.esc(q_str)}" placeholder="Search symbol name (NiObject, DatabasePackedFile, hkWorld) or exact address (0x0107d740)...">'
             '<button type="submit" class="btn primary">Lookup</button>'
-            + (' <a class="btn" href="/facts">Reset</a>' if (q_str or unit_q or type_q) else "")
+            + (f' <a class="btn" href="{reset_href}">Reset</a>' if (q_str or unit_q or type_q) else "")
             + '</form>'
-            + (f'<p class="small muted">Credit: {ui.esc(meta.get("credit", ""))} · Built {ui.uk_date(meta.get("built_at", ""))} · Strictly read-only metadata (zero source code or binary bytes).</p>' if meta.get("credit") else "")
+            + (f'<p class="small muted">Credit: {ui.esc(meta.get("credit", ""))} · Strictly read-only metadata (zero source code or binary bytes).</p>' if meta.get("credit") else "")
             + '</div></div>'
         )
 
         detail_html = ""
         if unit_q:
             try:
-                ures = factsm.lookup_unit(self.facts_path, unit_q, limit=250)
+                ures = factsm.lookup_unit(self.facts_path, unit_q, limit=250, project=proj_q)
                 ud = ures["unit"]
+                uproj = ures.get("project") or proj_q
+                fn_q = f"?project={urllib.parse.quote(uproj)}" if uproj else ""
                 frows = "".join(
-                    f"<tr><td class='mono'><a href='/fn/{ui.esc(f['target_ref'])}'><strong>{ui.esc(f['target_ref'])}</strong></a></td>"
+                    f"<tr><td class='mono'><a href='/fn/{ui.esc(f['target_ref'])}{fn_q}'><strong>{ui.esc(f['target_ref'])}</strong></a></td>"
                     f"<td class='mono small'>{ui.esc(f['name'])}</td>"
                     f"<td><a class='pill sec' href='/catalog?section={ui.esc(urllib.parse.quote(f['toolchain']))}'>{ui.esc(f['toolchain'])}</a></td>"
                     f"<td><span class='pill {'ok' if f['tier'] == 'high' else 'warn'}'>{ui.esc(f['tier'])}</span></td></tr>"
@@ -1928,7 +1953,7 @@ class LibraryApp:
                 detail_html = f'<div class="notice warn">{ui.esc(e.message)}</div>'
         elif type_q:
             try:
-                tres = factsm.lookup_type(self.facts_path, type_q)["type"]
+                tres = factsm.lookup_type(self.facts_path, type_q, project=proj_q)["type"]
                 flds = "".join(f"<tr><td class='mono'>{ui.esc(str(fl.get('offset', '')))}</td><td class='mono'>{ui.esc(str(fl.get('type', '')))}</td><td class='mono'>{ui.esc(str(fl.get('name', '')))}</td></tr>" for fl in (tres.get("fields") or []))
                 detail_html = (
                     f'<div class="card"><header><h2>Type: <span class="mono">{ui.esc(tres["name"])}</span></h2>'
@@ -1939,41 +1964,50 @@ class LibraryApp:
                 )
             except store.StoreError as e:
                 hints = e.extra.get("did_you_mean") or []
-                hlinks = " ".join(f'<a class="pill" href="/facts?type={ui.esc(urllib.parse.quote(h))}">{ui.esc(h)}</a>' for h in hints)
+                hlinks = " ".join(f'<a class="pill" href="/facts?{pq_prefix}type={ui.esc(urllib.parse.quote(h))}">{ui.esc(h)}</a>' for h in hints)
                 detail_html = f'<div class="notice warn">{ui.esc(e.message)}' + (f'<div class="rev-strip">{hlinks}</div>' if hlinks else "") + '</div>'
         elif q_str:
             exact_html = ""
             if store.HEX_ADDR_RE.match(q_str):
                 try:
-                    fres = factsm.lookup_function(self.facts_path, q_str)
+                    fres = factsm.lookup_function(self.facts_path, q_str, project=proj_q)
                     fn = fres["function"]
+                    fp_id = fres.get("project") or proj_q
+                    fp_q = f"?project={urllib.parse.quote(fp_id)}" if fp_id else ""
+                    fp_u = f"project={urllib.parse.quote(fp_id)}&" if fp_id else ""
                     exact_html = (
                         '<div class="verified-banner">'
-                        f'<div><div class="vhead">Exact address match · <a class="mono" href="/fn/{ui.esc(fn["target_ref"])}">{ui.esc(fn["target_ref"])}</a></div>'
-                        f'<div class="small"><strong class="mono">{ui.esc(fn["name"])}</strong> · unit <a class="mono" href="/facts?unit={ui.esc(urllib.parse.quote(fn["unit"]))}">{ui.esc(fn["unit"])}</a> · compiler <span class="mono">{ui.esc(fn["toolchain"])}</span></div></div>'
-                        f'<a class="btn primary sm" href="/fn/{ui.esc(fn["target_ref"])}">Open briefing</a>'
+                        f'<div><div class="vhead">Exact address match ({ui.esc(fp_id)}) · <a class="mono" href="/fn/{ui.esc(fn["target_ref"])}{fp_q}">{ui.esc(fn["target_ref"])}</a></div>'
+                        f'<div class="small"><strong class="mono">{ui.esc(fn["name"])}</strong> · unit <a class="mono" href="/facts?{fp_u}unit={ui.esc(urllib.parse.quote(fn["unit"]))}">{ui.esc(fn["unit"])}</a> · compiler <span class="mono">{ui.esc(fn["toolchain"])}</span></div></div>'
+                        f'<a class="btn primary sm" href="/fn/{ui.esc(fn["target_ref"])}{fp_q}">Open briefing</a>'
                         '</div>'
                     )
                 except store.StoreError as e:
                     inside = e.extra.get("inside")
                     if inside:
-                        exact_html = f'<div class="notice warn">{ui.esc(e.message)} — <a class="mono" href="/fn/{ui.esc(inside["target"])}">Open {ui.esc(inside["address"])}</a></div>'
+                        ip = inside.get("project") or proj_q
+                        iq = f"?project={urllib.parse.quote(ip)}" if ip else ""
+                        exact_html = f'<div class="notice warn">{ui.esc(e.message)} — <a class="mono" href="/fn/{ui.esc(inside["target"])}{iq}">Open {ui.esc(inside["address"])}</a></div>'
             hits = []
             err_msg = ""
             try:
-                hits = factsm.search_facts(self.facts_path, q_str, limit=50)
+                hits = factsm.search_facts(self.facts_path, q_str, limit=50, project=proj_q)
             except store.StoreError as e:
                 err_msg = e.message
             hrows = []
             for h in hits:
                 k = h["kind"]
+                hp = h.get("project") or proj_q
+                hq = f"?project={urllib.parse.quote(hp)}" if hp else ""
+                hu = f"project={urllib.parse.quote(hp)}&" if hp else ""
                 href = (
-                    f"/fn/{urllib.parse.quote(h['ref'], safe=':')}" if k == "function"
-                    else (f"/facts?unit={urllib.parse.quote(h['ref'])}" if k == "unit"
-                          else (f"/facts?type={urllib.parse.quote(h['ref'])}" if k == "type" else f"/fn/{urllib.parse.quote(h['ref'], safe=':')}"))
+                    f"/fn/{urllib.parse.quote(h['ref'], safe=':')}{hq}" if k == "function"
+                    else (f"/facts?{hu}unit={urllib.parse.quote(h['ref'])}" if k == "unit"
+                          else (f"/facts?{hu}type={urllib.parse.quote(h['ref'])}" if k == "type" else f"/fn/{urllib.parse.quote(h['ref'], safe=':')}{hq}"))
                 )
+                proj_badge = f" <span class='pill sec'>{ui.esc(hp)}</span>" if (multi and hp) else ""
                 hrows.append(
-                    f"<tr><td><span class='pill'>{ui.esc(k)}</span></td>"
+                    f"<tr><td><span class='pill'>{ui.esc(k)}</span>{proj_badge}</td>"
                     f"<td class='mono'><a href='{ui.esc(href)}'><strong>{ui.esc(h['ref'])}</strong></a></td>"
                     f"<td class='mono small'><a href='{ui.esc(href)}'>{ui.esc(h['name'])}</a></td>"
                     f"<td><span class='pill {'ok' if h['tier'] == 'high' else 'warn'}'>{ui.esc(h['tier'])}</span></td>"
@@ -1987,22 +2021,27 @@ class LibraryApp:
                 f'<tbody>{"".join(hrows) or "<tr><td colspan=5 class=muted>No symbols matched that search.</td></tr>"}</tbody></table></div></div></div>'
             )
 
-        urows = "".join(
-            f"<tr><td class='mono'><a href='/facts?unit={ui.esc(urllib.parse.quote(u['unit']))}'><strong>{ui.esc(u['unit'])}</strong></a></td>"
-            f"<td><a class='pill sec' href='/catalog?section={ui.esc(urllib.parse.quote(u['toolchain']))}'>{ui.esc(u['toolchain'] or '—')}</a></td>"
-            f"<td class='mono small muted'>{ui.esc(', '.join(u.get('flags') or []) or '—')}</td>"
-            f"<td class='r num' data-v='{u['function_count']}'>{u['function_count']:,}</td></tr>"
-            for u in ov["units"]
-        )
+        urows = []
+        for u in ov["units"]:
+            up = u.get("project") or proj_q
+            uu = f"project={urllib.parse.quote(up)}&" if up else ""
+            p_cell = f"<span class='pill'>{ui.esc(up)}</span> " if (multi and not proj_q and up) else ""
+            urows.append(
+                f"<tr><td class='mono'>{p_cell}<a href='/facts?{uu}unit={ui.esc(urllib.parse.quote(u['unit']))}'><strong>{ui.esc(u['unit'])}</strong></a></td>"
+                f"<td><a class='pill sec' href='/catalog?section={ui.esc(urllib.parse.quote(u['toolchain']))}'>{ui.esc(u['toolchain'] or '—')}</a></td>"
+                f"<td class='mono small muted'>{ui.esc(', '.join(u.get('flags') or []) or '—')}</td>"
+                f"<td class='r num' data-v='{u['function_count']}'>{u['function_count']:,}</td></tr>"
+            )
         units_card = (
             '<div class="card"><header><h2>Modules &amp; Compiler Routing</h2>'
-            f'<span class="small muted">{len(ov["units"])} modules</span></header><div class="body"><div class="tablewrap">'
+            f'<span class="small muted">{len(ov["units"])} shown / {cnts["units"]:,} total</span></header><div class="body"><div class="tablewrap">'
             '<table class="grid" data-sort><thead><tr><th>Module / Unit</th><th>Routed Compiler</th><th>Build Flags</th><th class="r" data-kind="num">Functions</th></tr></thead>'
-            f'<tbody>{urows or "<tr><td colspan=4 class=muted>No module rows recorded.</td></tr>"}</tbody></table></div></div></div>'
+            f'<tbody>{"".join(urows) or "<tr><td colspan=4 class=muted>No module rows recorded.</td></tr>"}</tbody></table></div></div></div>'
         )
         body = (
             '<div class="head"><div><h1>Symbol &amp; Module Explorer</h1>'
             '<div class="sub">Read-only address maps, module boundaries, and multi-compiler routing facts.</div></div></div>'
+            + proj_chips_html
             + kpis
             + '<div class="stack">' + search_card + detail_html + units_card + '</div>'
         )
@@ -2508,7 +2547,8 @@ def make_handler(app: LibraryApp):
                 st, body = app.render_roadmap(path[9:], theme, density, user=user)
                 return self._send(st, body, "text/html; charset=utf-8")
             if path.startswith("/fn/"):
-                st, body = app.render_fn(path[4:], theme, density, user=user)
+                fproj = (query.get("project") or [""])[0].strip()
+                st, body = app.render_fn(path[4:], theme, density, project=fproj, user=user)
                 return self._send(st, body, "text/html; charset=utf-8")
             return self._send(404, b"Not found", "text/plain; charset=utf-8")
 

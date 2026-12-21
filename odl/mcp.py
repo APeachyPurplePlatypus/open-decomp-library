@@ -38,22 +38,28 @@ TOOL_DOCS: dict[str, tuple[str, dict[str, Any]]] = {
     }),
     "search_terms": ("Return vocabulary identifiers present in live claims for local diff term intersection.", GENERIC),
     "brief": ("Single-call token-budgeted briefing for one function target (facts, toolchain/flags, roadmaps, likely claims, tried dead-ends, reviews; never bytes).", {
-        "type": "object", "properties": {"target": {"type": "string", "description": "0x<hex> address or unit:<obj>::<sym>"}}, "required": ["target"],
+        "type": "object", "properties": {
+            "target": {"type": "string", "description": "0x<hex> address or unit:<obj>::<sym>"},
+            "project": {"type": "string", "description": "Optional facts project slug (e.g. spore, f3decomp, fnvdecomp)"},
+        }, "required": ["target"],
     }),
     "brief_many": ("Compact briefings for up to 20 targets for wave planning.", {
-        "type": "object", "properties": {"targets": {"type": "array", "items": {"type": "string"}}}, "required": ["targets"],
+        "type": "object", "properties": {
+            "targets": {"type": "array", "items": {"type": "string"}},
+            "project": {"type": "string"},
+        }, "required": ["targets"],
     }),
     "facts_function": ("Read-only symbol facts for one function target with explicit provenance and cite tag.", {
-        "type": "object", "properties": {"target": {"type": "string"}}, "required": ["target"],
+        "type": "object", "properties": {"target": {"type": "string"}, "project": {"type": "string"}}, "required": ["target"],
     }),
     "facts_type": ("Read-only class/struct layout lookup (forgiving class/struct/namespace prefixes).", {
-        "type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"],
+        "type": "object", "properties": {"name": {"type": "string"}, "project": {"type": "string"}}, "required": ["name"],
     }),
     "facts_unit": ("Read-only translation unit/object file metadata and function list.", {
-        "type": "object", "properties": {"unit": {"type": "string"}}, "required": ["unit"],
+        "type": "object", "properties": {"unit": {"type": "string"}, "project": {"type": "string"}}, "required": ["unit"],
     }),
-    "facts_search": ("Full-text search across symbol, type, unit, and global names in read-only facts DB.", {
-        "type": "object", "properties": {"text": {"type": "string"}, "limit": {"type": "integer"}}, "required": ["text"],
+    "facts_search": ("Full-text search across symbol, type, unit, and global names in read-only facts DBs.", {
+        "type": "object", "properties": {"text": {"type": "string"}, "project": {"type": "string"}, "limit": {"type": "integer"}}, "required": ["text"],
     }),
     "list_roadmaps": ("List structured project roadmaps with measured target/byte completion progress.", {
         "type": "object", "properties": {"status": {"type": "string"}},

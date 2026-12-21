@@ -20,23 +20,42 @@ MAX_TRIED = 3
 MAX_FIELDS_INLINE = 12
 
 
+def _isa_from_toolchain(toolchain: str, fallback: str) -> str:
+    tc = (toolchain or "").lower()
+    if tc.startswith("x86/"):
+        return "x86-msvc"
+    if tc.startswith("x64/"):
+        return "x64-msvc"
+    if tc.startswith("ppc/"):
+        return "ppc-mwcc"
+    if tc.startswith("mips/"):
+        return "mips-ido"
+    if tc.startswith("arm64/"):
+        return "arm64-clang"
+    return fallback
+
+
 def brief_one(
     conn: sqlite3.Connection,
     facts_path: str | pathlib.Path | None,
     profile: profm.ProjectProfile,
     target: str,
+    *,
+    project: str = "",
 ) -> dict[str, Any]:
     tref = store.norm_target(target)
     identity: dict[str, Any] = {"note": "no symbol facts loaded"}
     build: dict[str, Any] = {}
     type_info: dict[str, Any] | None = None
     unit_name = ""
+    facts_project = (project or "").strip().lower()
     toolchain = profile.suggest_toolchain("")
 
     if facts_path:
         try:
-            fres = factsm.lookup_function(facts_path, tref)
+            fres = factsm.lookup_function(facts_path, tref, project=project)
             fn = fres["function"]
+            facts_project = str(fres.get("project") or facts_project)
             identity = {
                 "name": fn["name"],
                 "decorated": fn["decorated"],
@@ -102,9 +121,10 @@ def brief_one(
     ]
 
     # Top proven claims for this target's toolchain / ISA pack
+    eff_isa = _isa_from_toolchain(toolchain, profile.default_isa)
     likely = store.find_fix(conn, {
         "section": toolchain,
-        "isa": profile.default_isa,
+        "isa": eff_isa,
         "limit": MAX_CLAIMS,
     })
     likely_compact = [
@@ -145,7 +165,8 @@ def brief_one(
     return {
         "target": tref,
         "profile": profile.id,
-        "isa": profile.default_isa,
+        "facts_project": facts_project or None,
+        "isa": eff_isa,
         "identity": identity,
         "build": build,
         "type": type_info,
@@ -169,6 +190,8 @@ def brief_many(
     facts_path: str | pathlib.Path | None,
     profile: profm.ProjectProfile,
     targets: list[str],
+    *,
+    project: str = "",
 ) -> dict[str, Any]:
     if not isinstance(targets, list) or not targets:
         raise store.StoreError(400, "targets must be a non-empty list")
@@ -177,7 +200,7 @@ def brief_many(
     items, errors = [], []
     for t in targets:
         try:
-            b = brief_one(conn, facts_path, profile, t)
+            b = brief_one(conn, facts_path, profile, t, project=project)
             items.append({
                 "target": b["target"],
                 "name": b["identity"].get("name"),

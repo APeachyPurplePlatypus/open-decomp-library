@@ -90,6 +90,69 @@ CREATE VIRTUAL TABLE IF NOT EXISTS facts_fts USING fts5(
 """
 
 
+_PROJECT_TITLES = {
+    "spore": "Spore",
+    "f3decomp": "Fallout 3",
+    "fnvdecomp": "Fallout: New Vegas",
+    "f4decomp": "Fallout 4",
+    "oblivion": "Oblivion",
+}
+
+
+def list_facts_dbs(path: str | pathlib.Path | None) -> list[dict[str, Any]]:
+    """Discover one or more read-only facts SQLite databases from a file path or directory."""
+    if not path:
+        return []
+    p = pathlib.Path(path)
+    files: list[pathlib.Path] = []
+    if p.is_dir():
+        files = sorted(fp for fp in p.glob("*.sqlite3") if fp.is_file() and not fp.name.endswith(".new"))
+    elif p.is_file():
+        files = [p]
+    else:
+        # Seamless upgrade: if ODL_FACTS=/data/facts.sqlite3 is unset/moved into /data/facts/
+        alt = p.with_suffix("")
+        if alt.is_dir():
+            files = sorted(fp for fp in alt.glob("*.sqlite3") if fp.is_file() and not fp.name.endswith(".new"))
+    out: list[dict[str, Any]] = []
+    order = ("spore", "f3decomp", "fnvdecomp", "f4decomp", "oblivion")
+    for fp in files:
+        conn = open_readonly(fp)
+        if conn is None:
+            continue
+        try:
+            meta = {r[0]: r[1] for r in conn.execute("SELECT key, value FROM facts_meta").fetchall()}
+            fn_raw = meta.get("function_count", "")
+            fn_cnt = int(fn_raw) if str(fn_raw).isdigit() else conn.execute("SELECT COUNT(*) FROM facts_functions").fetchone()[0]
+        except sqlite3.Error:
+            continue
+        finally:
+            conn.close()
+        pid = (meta.get("profile") or fp.stem).strip().lower()
+        out.append({
+            "project": pid,
+            "title": _PROJECT_TITLES.get(pid, pid),
+            "path": str(fp),
+            "functions": fn_cnt,
+            "source": meta.get("source", fp.name),
+            "credit": meta.get("credit", ""),
+            "built_at": meta.get("built_at", ""),
+        })
+    out.sort(key=lambda d: (order.index(d["project"]) if d["project"] in order else 99, d["project"]))
+    return out
+
+
+def _select_dbs(path: str | pathlib.Path | None, project: str = "") -> list[dict[str, Any]]:
+    dbs = list_facts_dbs(path)
+    want = (project or "").strip().lower()
+    if want:
+        matched = [d for d in dbs if d["project"] == want or pathlib.Path(d["path"]).stem.lower() == want]
+        if not matched:
+            raise store.StoreError(404, f"no symbol facts mounted for project {project!r}")
+        return matched
+    return dbs
+
+
 def open_readonly(path: str | pathlib.Path) -> sqlite3.Connection | None:
     if not path or not os.path.isfile(path):
         return None
@@ -103,14 +166,31 @@ def open_readonly(path: str | pathlib.Path) -> sqlite3.Connection | None:
         return None
 
 
-def get_meta(path: str | pathlib.Path) -> dict[str, str] | None:
-    conn = open_readonly(path)
-    if conn is None:
+def get_meta(path: str | pathlib.Path, *, project: str = "") -> dict[str, str] | None:
+    dbs = list_facts_dbs(path)
+    if not dbs:
         return None
-    try:
-        return {r[0]: r[1] for r in conn.execute("SELECT key, value FROM facts_meta").fetchall()}
-    finally:
-        conn.close()
+    want = (project or "").strip().lower()
+    if want:
+        dbs = [d for d in dbs if d["project"] == want]
+        if not dbs:
+            return None
+    if len(dbs) == 1:
+        conn = open_readonly(dbs[0]["path"])
+        if conn is None:
+            return None
+        try:
+            m = {r[0]: r[1] for r in conn.execute("SELECT key, value FROM facts_meta").fetchall()}
+            m.setdefault("profile", dbs[0]["project"])
+            return m
+        finally:
+            conn.close()
+    total_fns = sum(d["functions"] for d in dbs)
+    return {
+        "source": f"{len(dbs)} project symbol databases",
+        "projects": ",".join(d["project"] for d in dbs),
+        "function_count": str(total_fns),
+    }
 
 
 def build_facts_db(
@@ -261,25 +341,17 @@ def _containing_function(conn: sqlite3.Connection, addr: str) -> dict[str, Any] 
     return None
 
 
-def lookup_function(path: str | pathlib.Path, target: str) -> dict[str, Any]:
-    conn = open_readonly(path)
+def _lookup_function_single(db_path: str, proj: str, tref: str) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    conn = open_readonly(db_path)
     if conn is None:
-        raise store.StoreError(404, NOT_LOADED)
+        return None, None
     try:
-        tref = store.norm_target(target)
         meta = {r[0]: r[1] for r in conn.execute("SELECT key, value FROM facts_meta").fetchall()}
         row = conn.execute(
             "SELECT * FROM facts_functions WHERE target_ref = ? OR address = ? LIMIT 1", (tref, tref)
         ).fetchone()
         if not row:
-            inside = _containing_function(conn, tref)
-            if inside:
-                raise store.StoreError(
-                    404,
-                    f"no function starts at {tref}; it is inside {inside['name']} ({inside['address']}, {inside['offset']}, {inside['size']} bytes)",
-                    {"inside": inside},
-                )
-            raise store.StoreError(404, f"no symbol facts found for {tref}")
+            return None, _containing_function(conn, tref)
         fn = dict(row)
         for k in ("params", "locals", "inlined"):
             fn[k] = json.loads(fn[k] or "[]")
@@ -299,6 +371,7 @@ def lookup_function(path: str | pathlib.Path, target: str) -> dict[str, Any]:
                 cls["fields"] = json.loads(cls["fields"] or "[]")
         return {
             "target": tref,
+            "project": proj,
             "function": fn,
             "unit": unit,
             "type": cls,
@@ -306,117 +379,181 @@ def lookup_function(path: str | pathlib.Path, target: str) -> dict[str, Any]:
                 "source": fn["source"] or meta.get("source", ""),
                 "credit": meta.get("credit", ""),
                 "drop": meta.get("drop_id", ""),
+                "project": proj,
                 "tier": fn["tier"],
                 "unverified": fn["tier"] in ("medium", "low"),
             },
             "cite": fn["cite"],
-        }
+        }, None
     finally:
         conn.close()
 
 
-def lookup_type(path: str | pathlib.Path, name: str) -> dict[str, Any]:
-    conn = open_readonly(path)
-    if conn is None:
+def lookup_function(path: str | pathlib.Path, target: str, *, project: str = "") -> dict[str, Any]:
+    dbs = _select_dbs(path, project)
+    if not dbs:
         raise store.StoreError(404, NOT_LOADED)
-    try:
-        raw = (name or "").strip()
-        cleaned = re.sub(r"^(?:class|struct|union|enum)\s+", "", raw, flags=re.I)
-        cleaned = re.sub(r"^::", "", cleaned)
-        cleaned = re.sub(r"^(?:RE|Spore)::", "", cleaned)
-        row = conn.execute("SELECT * FROM facts_types WHERE name = ? COLLATE NOCASE LIMIT 1", (cleaned,)).fetchone()
-        if not row:
+    tref = store.norm_target(target)
+    first_inside: tuple[str, dict[str, Any]] | None = None
+    for d in dbs:
+        res, inside = _lookup_function_single(d["path"], d["project"], tref)
+        if res is not None:
+            return res
+        if inside and first_inside is None:
+            first_inside = (d["project"], inside)
+    if first_inside:
+        proj, inside = first_inside
+        inside_out = {**inside, "project": proj}
+        raise store.StoreError(
+            404,
+            f"no function starts at {tref}; it is inside {inside['name']} ({inside['address']}, {inside['offset']}, {inside['size']} bytes)",
+            {"inside": inside_out},
+        )
+    raise store.StoreError(404, f"no symbol facts found for {tref}")
+
+
+def lookup_type(path: str | pathlib.Path, name: str, *, project: str = "") -> dict[str, Any]:
+    dbs = _select_dbs(path, project)
+    if not dbs:
+        raise store.StoreError(404, NOT_LOADED)
+    raw = (name or "").strip()
+    cleaned = re.sub(r"^(?:class|struct|union|enum)\s+", "", raw, flags=re.I)
+    cleaned = re.sub(r"^::", "", cleaned)
+    cleaned = re.sub(r"^(?:RE|Spore)::", "", cleaned)
+    all_hints: list[str] = []
+    for d_info in dbs:
+        conn = open_readonly(d_info["path"])
+        if conn is None:
+            continue
+        try:
+            row = conn.execute("SELECT * FROM facts_types WHERE name = ? COLLATE NOCASE LIMIT 1", (cleaned,)).fetchone()
+            if row:
+                d = dict(row)
+                d["bases"] = json.loads(d["bases"] or "[]")
+                d["fields"] = json.loads(d["fields"] or "[]")
+                if d["name"] != raw:
+                    d["resolved_from"] = raw
+                return {"type": d, "project": d_info["project"]}
             esc = cleaned.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-            # Prefer template instantiations (Foo<...>) before general prefix matches
-            hints = [
-                r[0] for r in conn.execute(
-                    "SELECT DISTINCT name FROM facts_types WHERE name LIKE ? ESCAPE '\\' COLLATE NOCASE "
-                    "ORDER BY length(name), name LIMIT 10",
-                    (esc + "<%",),
-                ).fetchall()
-            ]
-            if len(hints) < 10:
-                more = [
-                    r[0] for r in conn.execute(
-                        "SELECT DISTINCT name FROM facts_types WHERE name LIKE ? ESCAPE '\\' COLLATE NOCASE "
-                        "ORDER BY length(name), name LIMIT 10",
-                        (esc + "%",),
-                    ).fetchall()
-                ]
-                hints.extend(x for x in more if x not in hints)
-                hints = hints[:10]
-            raise store.StoreError(404, f"type {raw!r} not found", {"did_you_mean": hints})
-        d = dict(row)
-        d["bases"] = json.loads(d["bases"] or "[]")
-        d["fields"] = json.loads(d["fields"] or "[]")
-        if d["name"] != raw:
-            d["resolved_from"] = raw
-        return {"type": d}
-    finally:
-        conn.close()
+            for pat in (esc + "<%", esc + "%"):
+                for r in conn.execute(
+                    "SELECT DISTINCT name FROM facts_types WHERE name LIKE ? ESCAPE '\\' COLLATE NOCASE ORDER BY length(name), name LIMIT 10",
+                    (pat,),
+                ).fetchall():
+                    if r[0] not in all_hints and len(all_hints) < 10:
+                        all_hints.append(r[0])
+        finally:
+            conn.close()
+    raise store.StoreError(404, f"type {raw!r} not found", {"did_you_mean": all_hints})
 
 
-def lookup_unit(path: str | pathlib.Path, unit: str, limit: int = 500) -> dict[str, Any]:
-    conn = open_readonly(path)
-    if conn is None:
+def lookup_unit(path: str | pathlib.Path, unit: str, limit: int = 500, *, project: str = "") -> dict[str, Any]:
+    dbs = _select_dbs(path, project)
+    if not dbs:
         raise store.StoreError(404, NOT_LOADED)
-    try:
-        u = (unit or "").strip()
-        urow = conn.execute("SELECT * FROM facts_units WHERE unit = ? COLLATE NOCASE", (u,)).fetchone()
-        fns = conn.execute(
-            "SELECT target_ref, name, size, tier, toolchain FROM facts_functions WHERE unit = ? COLLATE NOCASE ORDER BY target_ref LIMIT ?",
-            (u, min(500, max(1, limit))),
-        ).fetchall()
-        if not urow and not fns:
-            raise store.StoreError(404, f"unit {u!r} not found")
-        ud = dict(urow) if urow else {"unit": u, "flags": "[]", "defines": "[]"}
-        ud["flags"] = json.loads(ud.get("flags") or "[]")
-        ud["defines"] = json.loads(ud.get("defines") or "[]")
-        return {"unit": ud, "functions": [dict(f) for f in fns]}
-    finally:
-        conn.close()
+    u = (unit or "").strip()
+    for d_info in dbs:
+        conn = open_readonly(d_info["path"])
+        if conn is None:
+            continue
+        try:
+            urow = conn.execute("SELECT * FROM facts_units WHERE unit = ? COLLATE NOCASE", (u,)).fetchone()
+            fns = conn.execute(
+                "SELECT target_ref, name, size, tier, toolchain FROM facts_functions WHERE unit = ? COLLATE NOCASE ORDER BY target_ref LIMIT ?",
+                (u, min(500, max(1, limit))),
+            ).fetchall()
+            if urow or fns:
+                ud = dict(urow) if urow else {"unit": u, "flags": "[]", "defines": "[]"}
+                ud["flags"] = json.loads(ud.get("flags") or "[]")
+                ud["defines"] = json.loads(ud.get("defines") or "[]")
+                return {"unit": ud, "project": d_info["project"], "functions": [dict(f) for f in fns]}
+        finally:
+            conn.close()
+    raise store.StoreError(404, f"unit {u!r} not found")
 
 
-def search_facts(path: str | pathlib.Path, text: str, limit: int = 25) -> list[dict[str, Any]]:
-    conn = open_readonly(path)
-    if conn is None:
+def search_facts(path: str | pathlib.Path, text: str, limit: int = 25, *, project: str = "") -> list[dict[str, Any]]:
+    dbs = _select_dbs(path, project)
+    if not dbs:
         raise store.StoreError(404, NOT_LOADED)
-    try:
-        words = re.findall(r"[A-Za-z0-9_]{2,}", text or "")
-        if not words:
-            raise store.StoreError(400, "facts search requires at least one searchable word")
-        fts_q = " AND ".join(f'"{w}"*' if i == len(words) - 1 else f'"{w}"' for i, w in enumerate(words))
-        rows = conn.execute(
-            "SELECT name, kind, ref, tier, source FROM facts_fts WHERE facts_fts MATCH ? LIMIT ?",
-            (fts_q, min(50, max(1, int(limit or 25)))),
-        ).fetchall()
-        return [dict(r) for r in rows]
-    finally:
-        conn.close()
+    words = re.findall(r"[A-Za-z0-9_]{2,}", text or "")
+    if not words:
+        raise store.StoreError(400, "facts search requires at least one searchable word")
+    fts_q = " AND ".join(f'"{w}"*' if i == len(words) - 1 else f'"{w}"' for i, w in enumerate(words))
+    cap = min(60, max(1, int(limit or 25)))
+    per_db = max(10, (cap + len(dbs) - 1) // len(dbs)) if len(dbs) > 1 else cap
+    out: list[dict[str, Any]] = []
+    for d_info in dbs:
+        conn = open_readonly(d_info["path"])
+        if conn is None:
+            continue
+        try:
+            rows = conn.execute(
+                "SELECT name, kind, ref, tier, source FROM facts_fts WHERE facts_fts MATCH ? LIMIT ?",
+                (fts_q, per_db),
+            ).fetchall()
+            for r in rows:
+                item = dict(r)
+                item["project"] = d_info["project"]
+                out.append(item)
+        finally:
+            conn.close()
+    return out[:cap]
 
 
-def summary(path: str | pathlib.Path, unit_limit: int = 100) -> dict[str, Any] | None:
-    """Return read-only overview metadata, row counts, and top modules/units for /facts UI."""
-    conn = open_readonly(path)
-    if conn is None:
+def summary(path: str | pathlib.Path, unit_limit: int = 100, *, project: str = "") -> dict[str, Any] | None:
+    """Return read-only overview metadata, row counts, project list, and top modules/units for /facts UI."""
+    all_dbs = list_facts_dbs(path)
+    if not all_dbs:
         return None
-    try:
-        meta = {r[0]: r[1] for r in conn.execute("SELECT key, value FROM facts_meta").fetchall()}
-        counts = {
-            "functions": conn.execute("SELECT COUNT(*) FROM facts_functions").fetchone()[0],
-            "types": conn.execute("SELECT COUNT(*) FROM facts_types").fetchone()[0],
-            "units": conn.execute("SELECT COUNT(*) FROM facts_units").fetchone()[0],
-            "globals": conn.execute("SELECT COUNT(*) FROM facts_globals").fetchone()[0],
+    want = (project or "").strip().lower()
+    if want:
+        sel = [d for d in all_dbs if d["project"] == want]
+        if not sel:
+            return None
+    else:
+        sel = all_dbs
+
+    counts = {"functions": 0, "types": 0, "units": 0, "globals": 0}
+    units: list[dict[str, Any]] = []
+    meta: dict[str, str] = {}
+    per_u = max(20, unit_limit // len(sel)) if len(sel) > 1 else unit_limit
+    for d_info in sel:
+        conn = open_readonly(d_info["path"])
+        if conn is None:
+            continue
+        try:
+            m = {r[0]: r[1] for r in conn.execute("SELECT key, value FROM facts_meta").fetchall()}
+            if len(sel) == 1:
+                meta = m
+            counts["functions"] += conn.execute("SELECT COUNT(*) FROM facts_functions").fetchone()[0]
+            counts["types"] += conn.execute("SELECT COUNT(*) FROM facts_types").fetchone()[0]
+            counts["units"] += conn.execute("SELECT COUNT(*) FROM facts_units").fetchone()[0]
+            counts["globals"] += conn.execute("SELECT COUNT(*) FROM facts_globals").fetchone()[0]
+            for u in conn.execute(
+                "SELECT unit, module, source_file, toolchain, flags, function_count "
+                "FROM facts_units ORDER BY function_count DESC, unit ASC LIMIT ?",
+                (min(500, max(1, per_u)),),
+            ).fetchall():
+                ud = dict(u)
+                ud["flags"] = json.loads(ud.get("flags") or "[]")
+                ud["project"] = d_info["project"]
+                units.append(ud)
+        finally:
+            conn.close()
+
+    if len(sel) > 1:
+        units.sort(key=lambda u: (-int(u.get("function_count") or 0), u["unit"]))
+        units = units[:unit_limit]
+        meta = {
+            "source": f"{len(sel)} read-only project symbol databases",
+            "credit": " · ".join(f"{d['title']} ({d['source']})" for d in sel),
+            "built_at": max((d["built_at"] for d in sel if d["built_at"]), default=""),
         }
-        units = []
-        for u in conn.execute(
-            "SELECT unit, module, source_file, toolchain, flags, function_count "
-            "FROM facts_units ORDER BY function_count DESC, unit ASC LIMIT ?",
-            (min(500, max(1, unit_limit)),),
-        ).fetchall():
-            d = dict(u)
-            d["flags"] = json.loads(d.get("flags") or "[]")
-            units.append(d)
-        return {"meta": meta, "counts": counts, "units": units}
-    finally:
-        conn.close()
+    return {
+        "meta": meta,
+        "counts": counts,
+        "units": units,
+        "projects": all_dbs,
+        "active_project": want if want else ("all" if len(all_dbs) > 1 else all_dbs[0]["project"]),
+    }

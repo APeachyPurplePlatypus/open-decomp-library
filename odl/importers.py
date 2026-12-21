@@ -592,15 +592,15 @@ def import_units_json(
         src_name = str(u.get("source") or u.get("unit") or u.get("name") or "unknown").strip()
         comp_raw = str(u.get("compiler") or "").strip().lower()
         tc = _COMPILER_SLUG_MAP.get(comp_raw, default_toolchain or comp_raw)
-        fl = u.get("flags") or ""
-        flags_str = " ".join(str(x) for x in fl) if isinstance(fl, list) else str(fl)
+        fl = u.get("flags") or []
+        flags_list = [str(x) for x in fl] if isinstance(fl, list) else str(fl).split()
         mod = src_name.split("/")[1] if src_name.startswith("src/") and "/" in src_name[4:] else src_name.split("/")[0]
         u_fns = u.get("functions") or []
         units_out.append({
             "unit": src_name,
             "module": mod,
             "toolchain": tc,
-            "flags": flags_str,
+            "flags": flags_list,
             "function_count": len(u_fns),
         })
         for fn in u_fns:
