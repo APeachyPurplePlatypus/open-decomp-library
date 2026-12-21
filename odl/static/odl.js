@@ -278,8 +278,8 @@
         }
         if (ver) {
           var vPill = doc.createElement("span");
-          vPill.className = "pill ok";
-          vPill.textContent = kit ? ("Verified · " + kit) : "Compiler-verified";
+          vPill.className = "pill sec";
+          vPill.textContent = kit ? ("CERTIFIED // " + kit) : "CERTIFIED";
           rdEye.appendChild(vPill);
         }
         secs.slice(0, 3).forEach(function (sc) {

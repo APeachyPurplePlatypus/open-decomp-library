@@ -42,17 +42,20 @@ class PipBoyTerminalUITests(unittest.TestCase):
                 base = app.base_url
                 st, _, html = _get(f"{base}/")
                 self.assertEqual(st, 200)
-                # Default Pip-Boy Amber phosphor theme + RobCo banner + bottom Pip-Boy HUD bar
+                # Default Amber phosphor theme + clean status banner + bottom status HUD bar
                 self.assertIn('data-theme="amber"', html)
-                self.assertIn("ROBCO ARCHIVE TERMLINK", html)
+                self.assertIn("dot-live", html)
+                self.assertNotIn("ROBCO ARCHIVE TERMLINK", html)
                 self.assertIn('class="pip-status"', html)
                 # Split-pane archive directory + live dossier (ZERO SaaS KPI statcards on /!)
                 self.assertIn('id="odl-proj-list"', html)
                 self.assertIn('id="odl-proj-dossier"', html)
                 self.assertNotIn("fluid-stats", html)
                 self.assertNotIn("(1.10.163) Shelf", html)
-                # Preserved mahogany physical book-spine bookcase + reading desk
+                # Preserved mahogany physical book-spine bookcase + bookbinder seals (no neon spine-pip)
                 self.assertIn('id="odl-bookcase"', html)
+                self.assertIn("spine-seal", html)
+                self.assertNotIn("spine-pip", html)
                 self.assertIn("shelf-plank", html)
                 self.assertIn('class="reading-desk"', html)
                 self.assertIn('data-id="L0001"', html)

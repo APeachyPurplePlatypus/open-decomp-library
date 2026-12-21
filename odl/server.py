@@ -645,8 +645,8 @@ class LibraryApp:
 <body>
 <header class="top">
   <div class="sys-banner">
-    <span class="sys-id"><span class="dot-live" aria-hidden="true"></span>ROBCO ARCHIVE TERMLINK // ODL NODE · PROFILE {ui.esc(p.id).upper()}</span>
-    <span>CLEAN-ROOM PROTOCOL · ZERO BYTES ON WIRE · MCP /mcp ONLINE</span>
+    <span class="sys-id"><span class="dot-live" aria-hidden="true"></span>ONLINE · {ui.esc(p.id).upper()} · {c_cnt} CLAIMS · {mc_cnt} VERIFIED</span>
+    <span>CLEAN-ROOM · ZERO BYTES ON WIRE · MCP /mcp</span>
   </div>
   <div class="bar">
     <a class="brand" href="/">
@@ -976,12 +976,13 @@ class LibraryApp:
             kit_s = _short_kit(mc["kit_version"]) if is_ver else ""
             c_cls = f"c{idx % 8}"
             h_cls = f"h{(idx * 3 + len(c['title'])) % 4 + 1}"
-            pip_cls = "spine-pip ok" if is_ver else "spine-pip"
+            ver_cls = "ver" if is_ver else "unver"
+            seal_html = '<span class="spine-seal" aria-hidden="true"></span>' if is_ver else '<span class="spine-seal off" aria-hidden="true"></span>'
             short_lbl = c["title"][:34]
             secs_csv = ",".join(c["sections"])
             search_hay = f"{c['id']} {c['title']} {c['fix']} {c['isa_pack']} {secs_csv} {' '.join(c['symptoms'])}"
             spine_btns.append(
-                f'<button type="button" class="spine {c_cls} {h_cls}" role="option" aria-selected="false" '
+                f'<button type="button" class="spine {c_cls} {h_cls} {ver_cls}" role="option" aria-selected="false" '
                 f'data-id="{ui.esc(c["id"])}" '
                 f'data-title="{ui.esc(c["title"])}" '
                 f'data-fix="{ui.esc(c["fix"])}" '
@@ -992,7 +993,7 @@ class LibraryApp:
                 f'data-search="{ui.esc(search_hay)}" '
                 f'data-href="/claim/{ui.esc(c["id"])}" '
                 f'title="{ui.esc(c["id"])}: {ui.esc(c["title"])}">'
-                f'<span class="{pip_cls}" aria-hidden="true"></span>'
+                f'{seal_html}'
                 f'<span class="spine-lbl">{ui.esc(short_lbl)}</span>'
                 f'<span class="spine-id">{ui.esc(c["id"])}</span>'
                 '</button>'
@@ -1008,7 +1009,7 @@ class LibraryApp:
             '<div class="bookcase-head">'
             '<div class="bookcase-title"><h2>// THE VERIFIED STACKS</h2>'
             f'<span class="pill" id="odl-stack-count">{len(claims_asc)} shown</span>'
-            '<span class="small muted mono">HOVER OR CLICK ANY SPINE TO PULL ONTO READING DESK</span></div>'
+            '<span class="small muted mono">GOLD FOIL &amp; BRASS CREST = COMPILER-VERIFIED</span></div>'
             '<div class="bookcase-filters" role="group" aria-label="Filter claim spines">'
             f'<button type="button" data-stack-filter="all" aria-pressed="true">All ({len(claims_asc)})</button>'
             '<button type="button" data-stack-filter="x64" aria-pressed="false">x64</button>'
