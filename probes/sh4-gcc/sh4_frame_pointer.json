@@ -11,8 +11,8 @@
   "notes": "Clean-room SH-4 GCC frame pointer probe.",
   "probe": {
     "toolchain": "sh4/gcc",
-    "flags": "-O2 -m4-single -fno-omit-frame-pointer",
-    "flags_b": "-O2 -m4-single -fomit-frame-pointer",
+    "flags": "-O2 -m4 -fno-omit-frame-pointer",
+    "flags_b": "-O2 -m4 -fomit-frame-pointer",
     "symbol": "sh_call",
     "source_a": "extern int sh_ext(int x);\nint sh_call(int x) {\n    return sh_ext(x + 1) + 2;\n}\n",
     "oracle": "asm-contrast",

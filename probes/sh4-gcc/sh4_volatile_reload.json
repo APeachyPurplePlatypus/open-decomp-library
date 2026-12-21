@@ -11,7 +11,7 @@
   "notes": "Clean-room SH-4 GCC volatile memory-reload probe.",
   "probe": {
     "toolchain": "sh4/gcc",
-    "flags": "-O2 -m4-single",
+    "flags": "-O2 -m4",
     "symbol": "read_twice",
     "source_a": "int read_twice(const volatile int* p) {\n    return *p + *p;\n}\n",
     "source_b": "int read_twice(const int* p) {\n    return *p + *p;\n}\n",

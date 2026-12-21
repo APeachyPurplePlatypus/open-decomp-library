@@ -63,7 +63,10 @@ def _probe_gnu_version(exe: str) -> str:
         p = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=10, check=False)
         first = ((p.stdout or "") + "\n" + (p.stderr or "")).strip().splitlines()[0] if (p.stdout or p.stderr) else ""
         m = re.search(r"(\d+\.\d+(?:\.\d+)?)", first)
-        return m.group(1) if m else first[:40]
+        if m:
+            return m.group(1)
+        m2 = re.search(r"\)\s+(\d+(?:-[a-z0-9.]+)?)", first, re.I)
+        return m2.group(1) if m2 else first[:40]
     except (OSError, IndexError):
         return ""
 
