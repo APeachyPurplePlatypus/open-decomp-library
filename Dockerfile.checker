@@ -2,6 +2,20 @@
 # Runs with `network_mode: none`, ZERO API keys, ZERO database access, read-only rootfs,
 # cap_drop: ALL, mem_limit, cpus, and pids_limit. Communicates ONLY via `/spool` JSON files
 # with the network-only `odl-relay` sidecar container.
+
+# Stage 1: Build open-source GPLv2 GBA `agbcc` (pret/agbcc — GCC 2.95 Thumb C compiler)
+FROM python:3.12-slim AS agbcc-builder
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends gcc make ca-certificates curl \
+ && rm -rf /var/lib/apt/lists/* \
+ && curl -fsSL https://github.com/pret/agbcc/archive/refs/heads/master.tar.gz -o /tmp/agbcc.tar.gz \
+ && mkdir -p /tmp/agbcc && tar -xzf /tmp/agbcc.tar.gz -C /tmp/agbcc --strip-components=1 \
+ && make -C /tmp/agbcc/gcc normal -j1 BASE_CFLAGS="-O2 -std=gnu11 -fcommon -Wno-error" \
+ && strip /tmp/agbcc/gcc/agbcc \
+ && cp /tmp/agbcc/gcc/agbcc /usr/local/bin/agbcc \
+ && rm -rf /tmp/agbcc /tmp/agbcc.tar.gz
+
+# Stage 2: Air-gapped multi-architecture open-source compiler runtime (10 live compilers)
 FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -32,6 +46,8 @@ RUN apt-get update \
  && useradd --system --uid 10002 --user-group --home-dir /app --shell /usr/sbin/nologin checker \
  && mkdir -p /spool/workers/linux/inbox /spool/workers/linux/outbox \
  && chown -R 10002:10002 /spool
+
+COPY --from=agbcc-builder /usr/local/bin/agbcc /usr/local/bin/agbcc
 
 WORKDIR /app
 COPY odl/ /app/odl/

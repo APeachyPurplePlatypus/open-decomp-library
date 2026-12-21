@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "arm-agbcc-o2-vs-o0-frame",
+  "title": "On GBA agbcc (Thumb GCC 2.95), -O2 emits a frameless leaf body while -O0 pushes a full r7 frame pointer and stack slots",
+  "sections": ["arm/agbcc"],
+  "isa": "arm-gcc",
+  "symptoms": ["flags", "frame-size"],
+  "patterns": ["push-pop-regs"],
+  "fix": "Verify unit optimization level (-O2 vs -O1/-O0) in GBA Makefiles when leaf functions unexpectedly emit push {r7} / mov r7, sp prologues.",
+  "notes": "Clean-room GBA pret/agbcc optimization-level probe contrasting -O2 leaf codegen against -O0 frame-pointer spilling.",
+  "probe": {
+    "toolchain": "arm/agbcc",
+    "flags": "-O2 -mthumb-interwork",
+    "flags_b": "-O0 -mthumb-interwork",
+    "symbol": "sum_agbcc",
+    "source_a": "int sum_agbcc(int a, int b) {\n    int s = a + b;\n    return s * 4;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_absent": ["^push\\s+"],
+      "b_contains": ["^push\\s+"],
+      "summary": "-O2 compiles leaf arithmetic without pushing registers; -O0 saves r7 and allocates stack locals."
+    }
+  }
+}

@@ -2150,7 +2150,7 @@ class LibraryApp:
             '<button type="button" id="pg-tab-ab" class="pg-tab" role="tab" aria-selected="true" data-pg-mode="ab">A vs B Diff</button>'
             '<button type="button" id="pg-tab-matrix" class="pg-tab" role="tab" aria-selected="false" data-pg-mode="matrix">Multi-Compiler Matrix &amp; Flag Bisector</button>'
             '</div>'
-            '<div id="pg-ab-panel" class="card"><header><h2>Quick-Start Compiler Presets</h2><span class="small muted">20 verified clean-room A/B templates</span></header><div class="body">'
+            '<div id="pg-ab-panel" class="card"><header><h2>Quick-Start Compiler Presets</h2><span class="small muted">22 verified clean-room A/B templates</span></header><div class="body">'
             '<div id="pg-presets" class="pg-presets"><span class="small muted">Loading presets...</span></div>'
             '<div class="pg-toolbar">'
             '<label class="fld pg-tc-fld">Toolchain<select id="pg-toolchain"></select></label>'
@@ -2418,110 +2418,6 @@ class LibraryApp:
                 '</div></div>'
             )
             return self._page("Symbols", body, "facts", theme, density, user=user)
-
-    def render_facts_twins(self, query: dict[str, list[str]], theme: str, density: str, *, user: dict[str, Any] | None = None) -> bytes:
-        all_dbs = factsm.list_facts_dbs(self.facts_path) if self.facts_path else []
-        if not all_dbs:
-            body = (
-                '<div class="head"><div><h1>Cross-Project Middleware Twin Matcher</h1>'
-                '<div class="sub">Compare shared Gamebryo, Havok, Scaleform, and Bethesda symbols side-by-side across mounted projects.</div></div>'
-                '<div class="side"><a class="btn sm" href="/facts">&larr; Symbols</a></div></div>'
-                '<div class="card"><div class="body muted">No read-only symbol databases are currently mounted on this instance.</div></div>'
-            )
-            return self._page("Cross-Project Twins", body, "facts", theme, density, user=user)
-
-        q_str = (query.get("q") or [""])[0].strip() or "NiNode"
-        min_raw = (query.get("min") or [""])[0].strip()
-        try:
-            min_p = max(1, min(len(all_dbs), int(min_raw))) if min_raw else (2 if len(all_dbs) >= 2 else 1)
-        except ValueError:
-            min_p = 2 if len(all_dbs) >= 2 else 1
-
-        preset_chips = "".join(
-            f'<a class="chip" href="/facts/twins?q={ui.esc(urllib.parse.quote(p["query"]))}&amp;min={min_p}"'
-            f'{" aria-current=\"true\"" if q_str.lower() == p["query"].lower() else ""}>'
-            f'{ui.esc(p["label"])} <span class="num">{ui.esc(p["family"])}</span></a>'
-            for p in factsm.TWIN_PRESETS
-        )
-
-        err_msg = ""
-        res: dict[str, Any] | None = None
-        try:
-            res = factsm.find_twins(self.facts_path, q_str, min_projects=min_p, limit=50)
-        except store.StoreError as e:
-            err_msg = e.message
-
-        projs = (res or {}).get("projects") or [{"project": d["project"], "title": d["title"]} for d in all_dbs]
-        twins = (res or {}).get("twins") or []
-
-        # Keep table readable: only render project columns that actually appear in results (or all if empty)
-        present_pids = {pid for t in twins for pid in (t.get("projects") or {}).keys()}
-        col_projs = [p for p in projs if (not present_pids or p["project"] in present_pids)]
-
-        th_projs = "".join(f'<th>{ui.esc(p["title"])}</th>' for p in col_projs)
-        rows_html = []
-        for t in twins:
-            pmap = t.get("projects") or {}
-            cells_html = []
-            for p in col_projs:
-                pid = p["project"]
-                hit = pmap.get(pid)
-                if not hit:
-                    cells_html.append('<td class="muted small">—</td>')
-                    continue
-                hq = f"?project={urllib.parse.quote(pid)}"
-                sz_s = f" · {hit['size']}B" if hit.get("size") else ""
-                ov_s = f" (+{hit['overloads'] - 1})" if int(hit.get("overloads") or 1) > 1 else ""
-                tc_s = f'<div class="small"><span class="pill sec">{ui.esc(hit["toolchain"])}</span></div>' if hit.get("toolchain") else ""
-                cells_html.append(
-                    f'<td class="mono small"><a href="/fn/{ui.esc(hit["target_ref"])}{hq}"><strong>{ui.esc(hit["address"])}</strong></a>'
-                    f'<span class="muted">{ui.esc(sz_s)}{ui.esc(ov_s)}</span>{tc_s}</td>'
-                )
-            rows_html.append(
-                f'<tr><td class="mono"><strong>{ui.esc(t["display"])}</strong></td>'
-                f'<td class="r"><span class="pill {"ok" if t["project_count"] >= 3 else "cert"}">{t["project_count"]}/{len(projs)}</span></td>'
-                f'{"".join(cells_html)}</tr>'
-            )
-
-        min_sel = (
-            '<label class="fld small">Min projects<select name="min">'
-            + "".join(
-                f'<option value="{n}"{" selected" if n == min_p else ""}>{n}+ project{"s" if n > 1 else ""}</option>'
-                for n in range(1, min(len(all_dbs), 5) + 1)
-            )
-            + "</select></label>"
-        )
-        search_card = (
-            '<div class="card"><header><h2>Middleware &amp; Cross-Game Twin Lookup</h2>'
-            f'<span class="pill ok">{len(all_dbs)} mounted symbol DBs · read-only</span></header><div class="body">'
-            f'<div class="chips" role="navigation" aria-label="Middleware presets">{preset_chips}</div>'
-            '<form class="search-bar" method="get" action="/facts/twins">'
-            f'<input type="search" name="q" value="{ui.esc(q_str)}" placeholder="Class or symbol (NiNode, NiAVObject::Update, hkReferencedObject, TESForm, Scaleform::String)...">'
-            f'{min_sel}'
-            '<button type="submit" class="btn primary">Match Twins</button>'
-            '</form>'
-            '<p class="small muted">Normalizes calling conventions, return types, template arguments, and <code class="mono">RE::</code>/<code class="mono">Spore::</code> prefixes to align identical methods across sibling games and compilers. Also available via <code class="mono">GET /api/v1/facts/twins?q=...</code> and MCP <code class="mono">facts_twins</code>.</p>'
-            '</div></div>'
-        )
-        table_card = (
-            f'<div class="notice warn">{ui.esc(err_msg)}</div>' if err_msg else
-            '<div class="card"><header>'
-            f'<h2>Matched Cross-Project Twins for <code class="mono">{ui.esc(q_str)}</code></h2>'
-            f'<span class="small muted">{len(twins)} matched · scanned {(res or {}).get("scanned_functions", 0):,} symbols</span></header><div class="body">'
-            '<div class="tablewrap"><table class="grid" data-sort><thead><tr>'
-            f'<th>Canonical Symbol</th><th class="r" data-kind="num">Shared</th>{th_projs}'
-            '</tr></thead><tbody>'
-            + ("".join(rows_html) or f'<tr><td colspan="{2 + len(col_projs)}" class="muted">No symbols matched across {min_p}+ projects for that query. Try setting Min projects = 1 or choosing a middleware preset above.</td></tr>')
-            + '</tbody></table></div></div></div>'
-        )
-        body = (
-            '<div class="head"><div><h1>Cross-Project Middleware Twin Matcher</h1>'
-            '<div class="sub">Align identical Gamebryo, Havok, Scaleform, and Creation Engine methods side-by-side across games, addresses, and MSVC generations.</div></div>'
-            '<div class="side"><a class="btn sm" href="/facts">&larr; Symbols</a><a class="btn sm" href="/playground?mode=matrix">Compiler Matrix &rarr;</a></div></div>'
-            + search_card
-            + table_card
-        )
-        return self._page(f"Twins: {q_str}", body, "facts", theme, density, user=user)
 
         q_str = (query.get("q") or [""])[0].strip()
         unit_q = (query.get("unit") or [""])[0].strip()

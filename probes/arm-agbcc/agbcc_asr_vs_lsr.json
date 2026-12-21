@@ -1,0 +1,28 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "arm-agbcc-asr-vs-lsr",
+  "title": "On GBA agbcc (Thumb GCC 2.95), signed right shift emits arithmetic asr while unsigned right shift emits logical lsr",
+  "sections": ["arm/agbcc", "arm/gcc"],
+  "isa": "arm-gcc",
+  "symptoms": ["thumb-mode"],
+  "patterns": ["barrel-shift"],
+  "fix": "Match s32 vs u32 signedness whenever Thumb asr disagrees with lsr on right shifts in GBA agbcc builds.",
+  "notes": "Clean-room GBA pret/agbcc Thumb shift signedness probe.",
+  "probe": {
+    "toolchain": "arm/agbcc",
+    "flags": "-O2 -mthumb-interwork",
+    "symbol": "shift_agbcc",
+    "source_a": "int shift_agbcc(int x) {\n    return x >> 3;\n}\n",
+    "source_b": "unsigned int shift_agbcc(unsigned int x) {\n    return x >> 3;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["\\basrs?\\b"],
+      "a_absent": ["\\blsrs?\\b"],
+      "b_contains": ["\\blsrs?\\b"],
+      "b_absent": ["\\basrs?\\b"],
+      "summary": "Signed x >> 3 emits Thumb asr; unsigned x >> 3 emits Thumb lsr."
+    }
+  }
+}

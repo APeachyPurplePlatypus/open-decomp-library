@@ -66,6 +66,10 @@ _MWCC_SAFE_VAL = re.compile(
 _IDO_SAFE_FLAG = re.compile(
     r"^-(?:O[0-3]?|g0|mips[1-3]|G|non_shared|KPIC|signed|unsigned|Xcpluscomm|fullwarn)$"
 )
+_AGBCC_SAFE_FLAG = re.compile(
+    r"^-(?:O[0-2]?|g0|mthumb-interwork|mthumb|f(?:hex-asm|short-enums|signed-char|unsigned-char"
+    r"|(?:no-)?(?:omit-frame-pointer|peephole|unroll-loops|cse-follow-jumps|strength-reduce))|W[a-z-]+)$"
+)
 _SAFE_SYMBOL = re.compile(r"^[A-Za-z_][A-Za-z0-9_:~<>]{0,127}$")
 
 
@@ -100,6 +104,7 @@ def validate_probe_flags(flags: str, toolchain: str, field: str = "flags") -> li
     is_msvc = "msvc" in (toolchain or "").lower()
     is_mwcc = "mwcc" in (toolchain or "").lower()
     is_ido = "ido" in (toolchain or "").lower()
+    is_agbcc = "agbcc" in (toolchain or "").lower()
     try:
         tokens = shlex.split(raw, posix=(not is_msvc))
     except ValueError as e:
@@ -120,6 +125,9 @@ def validate_probe_flags(flags: str, toolchain: str, field: str = "flags") -> li
         elif is_ido:
             if not (_IDO_SAFE_FLAG.match(tok) or (prev == "-G" and re.fullmatch(r"[0-9]{1,3}", tok))):
                 raise ProbeError(f"{field} rejected non-allowlisted IDO flag {tok!r}")
+        elif is_agbcc:
+            if not _AGBCC_SAFE_FLAG.match(tok):
+                raise ProbeError(f"{field} rejected non-allowlisted agbcc flag {tok!r}")
         else:
             if not (_GNU_SAFE_FLAG.match(tok) or (prev == "-G" and re.fullmatch(r"[0-9]{1,3}", tok))):
                 raise ProbeError(f"{field} rejected non-allowlisted GCC/Clang flag {tok!r}")
@@ -566,7 +574,7 @@ def _compile_side(
         ext = ".c"
     elif lang == "cpp":
         ext = ".cpp"
-    elif tc.driver == "ido":
+    elif tc.driver in ("ido", "agbcc"):
         ext = ".c"
     elif tc.driver in ("gcc", "clang") and not tc.compiler.lower().endswith(("++", "++.exe")):
         ext = ".c"
@@ -653,6 +661,33 @@ def _compile_side(
         if dp.returncode != 0:
             raise ProbeError(f"MWCC disassemble failed for {tag}: {_sanitize_error(dp.stderr or dp.stdout, work)[:400]}")
         return extract_mwcc_proc(dp.stdout, symbol)
+
+    if tc.driver == "agbcc":
+        # GBA pret/agbcc (GCC 2.95 Thumb C compiler): optional cpp -> agbcc -> arm-none-eabi-as -> objdump
+        in_file = src_path.name
+        arm_gcc = tcm.shutil.which("arm-none-eabi-gcc")
+        if arm_gcc:
+            pre_path = work / f"{tag}.i"
+            pp = subprocess.run([arm_gcc, "-E", "-nostdinc", "-P", src_path.name, "-o", pre_path.name], **run_kw)
+            if pp.returncode == 0 and pre_path.is_file():
+                in_file = pre_path.name
+        cmd = [*wrap, tc.compiler, "-quiet", *flag_tokens, in_file, "-o", asm_path.name]
+        p = subprocess.run(cmd, **run_kw)
+        if p.returncode != 0 or not asm_path.is_file():
+            msg = _sanitize_error((p.stdout or "") + "\n" + (p.stderr or ""), work)
+            raise ProbeError(f"agbcc compile failed for {tag} (exit {p.returncode}): {msg}")
+        arm_as = tcm.shutil.which("arm-none-eabi-as")
+        dis = _find_disassembler(tc)
+        if arm_as and dis:
+            ap = subprocess.run([arm_as, "-mcpu=arm7tdmi", "-mthumb-interwork", asm_path.name, "-o", obj_path.name], **run_kw)
+            if ap.returncode != 0 or not obj_path.is_file():
+                msg = _sanitize_error((ap.stdout or "") + "\n" + (ap.stderr or ""), work)
+                raise ProbeError(f"agbcc assemble failed for {tag} (exit {ap.returncode}): {msg}")
+            dp = subprocess.run([*dis, "-d", "-r", obj_path.name], **run_kw)
+            if dp.returncode != 0 or not dp.stdout.strip():
+                raise ProbeError(f"agbcc disassemble failed for {tag}: {_sanitize_error(dp.stderr or dp.stdout, work)[:400]}")
+            return extract_objdump_proc(dp.stdout, symbol)
+        return extract_gnu_proc(asm_path.read_text(encoding="utf-8", errors="replace"), symbol)
 
     if tc.driver == "ido":
         # SGI IDO 5.3 MIPS: compile `.c` -> `.o` then disassemble with objdump/llvm-objdump `-d -r`

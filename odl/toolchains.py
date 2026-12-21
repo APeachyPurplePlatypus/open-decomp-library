@@ -256,6 +256,11 @@ def discover_toolchains(config_path: str | pathlib.Path | None = None,
                 ("mips/ido",),
             ),
             (
+                "mips/ido-7.1", "ido", "mips", "mips-ido",
+                ("toolchains/ido-7.1/cc", "toolchains/ido-7.1/cc.exe", "ido-7.1/cc"),
+                ("mips/ido-71", "n64/ido-7.1"),
+            ),
+            (
                 "arm/mwccarm", "mwcc", "arm", "arm-gcc",
                 ("toolchains/mwccarm/mwccarm.exe", "mwccarm/mwccarm.exe"),
                 ("arm/mwcc-nds",),
@@ -294,7 +299,7 @@ def discover_toolchains(config_path: str | pathlib.Path | None = None,
 
     gnu_specs = [
         ("arm/gcc", "gcc", "arm", "arm-gcc", ("arm-none-eabi-gcc",), ("arm-none-eabi-objdump",),
-         ("arm/arm-none-eabi-gcc", "arm/agbcc"), (), True),
+         ("arm/arm-none-eabi-gcc",), (), True),
         ("aarch64/gcc", "gcc", "arm64", "aarch64-gcc",
          ("aarch64-linux-gnu-gcc", "gcc") if is_arm64_host else ("aarch64-linux-gnu-gcc",),
          ("aarch64-linux-gnu-objdump", "objdump"),
@@ -339,6 +344,21 @@ def discover_toolchains(config_path: str | pathlib.Path | None = None,
             disassembler=dis,
             parser="objdump" if dis else "gnu",
             extra_flags=xflags,
+        )
+
+    agbcc_exe = shutil.which("agbcc")
+    if agbcc_exe and "arm/agbcc" not in out:
+        arm_dis = shutil.which("arm-none-eabi-objdump") or llvm_obj
+        out["arm/agbcc"] = Toolchain(
+            id="arm/agbcc",
+            driver="agbcc",
+            arch="arm",
+            isa_pack="arm-gcc",
+            compiler=agbcc_exe,
+            version="agbcc-2.95",
+            aliases=("arm/gba-agbcc", "gba/agbcc"),
+            disassembler=arm_dis,
+            parser="objdump" if arm_dis else "gnu",
         )
 
     for driver, exe, tid in (("clang", "clang++", "host/clang"), ("gcc", "g++", "host/gcc")):

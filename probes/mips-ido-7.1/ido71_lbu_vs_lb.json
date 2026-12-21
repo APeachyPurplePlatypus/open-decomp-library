@@ -1,0 +1,28 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "mips-ido-71-lbu-vs-lb-byte-load",
+  "title": "On MIPS IDO 7.1 (OoT / Majora's Mask), unsigned char emits zero-extending lbu while signed char emits sign-extending lb",
+  "sections": ["mips/ido-7.1"],
+  "isa": "mips-ido",
+  "symptoms": ["load-order", "extent"],
+  "patterns": [],
+  "fix": "Match u8 vs s8 pointer/field signedness whenever lbu disagrees with lb in SGI IDO 7.1 N64 units.",
+  "notes": "Clean-room SGI IDO 7.1 MIPS2 unsigned vs signed byte load probe.",
+  "probe": {
+    "toolchain": "mips/ido-7.1",
+    "flags": "-non_shared -O2 -mips2",
+    "symbol": "read_b71",
+    "source_a": "int read_b71(const unsigned char* p) {\n    return p[0] + p[1];\n}\n",
+    "source_b": "int read_b71(const signed char* p) {\n    return p[0] + p[1];\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["^lbu\\s+"],
+      "a_absent": ["^lb\\s+"],
+      "b_contains": ["^lb\\s+"],
+      "b_absent": ["^lbu\\s+"],
+      "summary": "unsigned char* emits lbu on IDO 7.1; signed char* emits lb."
+    }
+  }
+}

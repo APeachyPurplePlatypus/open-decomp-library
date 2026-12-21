@@ -1,0 +1,28 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "mips-ido-71-sra-vs-srl-shift",
+  "title": "On MIPS IDO 7.1 (OoT / Majora's Mask), signed right shift emits arithmetic sra while unsigned emits logical srl",
+  "sections": ["mips/ido-7.1"],
+  "isa": "mips-ido",
+  "symptoms": ["extent"],
+  "patterns": [],
+  "fix": "Match s32 vs u32 signedness whenever sra disagrees with srl in SGI IDO 7.1 N64 functions.",
+  "notes": "Clean-room SGI IDO 7.1 MIPS2 shift signedness probe.",
+  "probe": {
+    "toolchain": "mips/ido-7.1",
+    "flags": "-O2 -mips2 -non_shared",
+    "symbol": "shift_71",
+    "source_a": "int shift_71(int x) {\n    return x >> 3;\n}\n",
+    "source_b": "unsigned int shift_71(unsigned int x) {\n    return x >> 3;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["^sra\\s+"],
+      "a_absent": ["^srl\\s+"],
+      "b_contains": ["^srl\\s+"],
+      "b_absent": ["^sra\\s+"],
+      "summary": "Signed x >> 3 emits sra on IDO 7.1; unsigned x >> 3 emits srl."
+    }
+  }
+}

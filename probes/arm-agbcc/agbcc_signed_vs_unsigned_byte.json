@@ -1,0 +1,27 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "arm-agbcc-signed-vs-unsigned-byte",
+  "title": "On GBA agbcc (Thumb GCC 2.95), signed char loads emit ldrsb/asr sign-extension while unsigned char emits bare ldrb",
+  "sections": ["arm/agbcc", "arm/gcc"],
+  "isa": "arm-gcc",
+  "symptoms": ["thumb-mode", "extent"],
+  "patterns": ["width-extend"],
+  "fix": "Match s8 (signed char) vs u8 (unsigned char) pointer/field signedness whenever agbcc emits extra lsl/asr or ldrsb sign-extension around a byte load.",
+  "notes": "Clean-room GBA pret/agbcc Thumb-1 probe. ARM7TDMI Thumb ldrsb lacks immediate-offset encoding so signed byte accesses diverge sharply from bare unsigned ldrb.",
+  "probe": {
+    "toolchain": "arm/agbcc",
+    "flags": "-O2 -mthumb-interwork",
+    "symbol": "read_b_agbcc",
+    "source_a": "int read_b_agbcc(const unsigned char* p) {\n    return p[1];\n}\n",
+    "source_b": "int read_b_agbcc(const signed char* p) {\n    return p[1];\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["\\bldrb\\b"],
+      "a_absent": ["\\b(?:ldrsb|asrs?)\\b"],
+      "b_contains": ["\\b(?:ldrsb|asrs?)\\b"],
+      "summary": "unsigned char* emits bare Thumb ldrb; signed char* adds ldrsb or lsl/asr sign-extension."
+    }
+  }
+}
