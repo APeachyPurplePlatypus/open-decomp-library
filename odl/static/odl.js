@@ -11,12 +11,12 @@
     doc.cookie = name + "=" + encodeURIComponent(val) + "; path=/; max-age=31536000; SameSite=Lax";
   }
 
-  // ------------------------------------------------------------------ Theme & Density switches (Amber / Green / Paper)
+  // ------------------------------------------------------------------ Theme & Density switches (Green / Amber / Paper)
   function normTheme(t) {
-    if (t === "dark" || t === "enclave") return "amber";
-    if (t === "robco") return "green";
+    if (t === "dark" || t === "robco") return "green";
+    if (t === "enclave") return "amber";
     if (t === "light") return "paper";
-    return (t === "amber" || t === "green" || t === "paper") ? t : "amber";
+    return (t === "green" || t === "amber" || t === "paper") ? t : "green";
   }
   function applyTheme(t) {
     var nt = normTheme(t);
@@ -278,7 +278,7 @@
         }
         if (ver) {
           var vPill = doc.createElement("span");
-          vPill.className = "pill sec";
+          vPill.className = "pill cert";
           vPill.textContent = kit ? ("CERTIFIED // " + kit) : "CERTIFIED";
           rdEye.appendChild(vPill);
         }

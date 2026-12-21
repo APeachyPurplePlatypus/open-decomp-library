@@ -42,8 +42,8 @@ class PipBoyTerminalUITests(unittest.TestCase):
                 base = app.base_url
                 st, _, html = _get(f"{base}/")
                 self.assertEqual(st, 200)
-                # Default Amber phosphor theme + clean status banner + bottom status HUD bar
-                self.assertIn('data-theme="amber"', html)
+                # Default Green phosphor theme + clean status banner + bottom status HUD bar
+                self.assertIn('data-theme="green"', html)
                 self.assertIn("dot-live", html)
                 self.assertNotIn("ROBCO ARCHIVE TERMLINK", html)
                 self.assertIn('class="pip-status"', html)
@@ -67,12 +67,12 @@ class PipBoyTerminalUITests(unittest.TestCase):
 
                 # Themes + legacy cookie mapping
                 for ck, want in (
-                    ("odl_theme=green", 'data-theme="green"'),
+                    ("odl_theme=amber", 'data-theme="amber"'),
                     ("odl_theme=paper", 'data-theme="paper"'),
                     ("odl_theme=robco", 'data-theme="green"'),
                     ("odl_theme=light", 'data-theme="paper"'),
                     ("odl_theme=enclave", 'data-theme="amber"'),
-                    ("odl_theme=dark", 'data-theme="amber"'),
+                    ("odl_theme=dark", 'data-theme="green"'),
                 ):
                     _, _, thtml = _get(f"{base}/", {"Cookie": ck})
                     self.assertIn(want, thtml, ck)

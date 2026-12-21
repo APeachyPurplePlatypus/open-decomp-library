@@ -49,8 +49,63 @@
   font-display: swap;
 }
 
-/* ------------------------------------------------------------------ Phosphor Palettes: AMBER (default), GREEN (Pip-Boy), PAPER (Field Manual) */
-:root, :root[data-theme="amber"] {
+/* ------------------------------------------------------------------ Phosphor Palettes: GREEN (default), AMBER, PAPER (Field Manual) */
+:root, :root[data-theme="green"] {
+  color-scheme: dark;
+  --page: #030b05;
+  --panel: #061309;
+  --panel-2: #0a1e0f;
+  --panel-3: #102e17;
+  --line: #174524;
+  --line-strong: #2e8446;
+  --ink: #caffda;
+  --ink-2: #7de89d;
+  --ink-3: #469c60;
+  --accent: #42ff7b;
+  --accent-ink: #9effb9;
+  --accent-wash: #0c2e16;
+  --inv-ink: #030b05;
+  --accent-2: #ffb83d;
+  --good: #42ff7b;
+  --warn: #ffb83d;
+  --bad: #ff6b6b;
+  --s1: #42ff7b; --s2: #ffb83d; --s3: #3be8bd; --s4: #a8f058;
+  --s5: #7de89d; --s6: #42ff7b; --s7: #70d6ff; --s8: #ff6b6b;
+  --grid: #0e2915;
+  --sel: #144d24;
+  --hatch-gap: rgb(3 11 5 / 0.55);
+  --track: #0b2111;
+  --tint: 16%;
+  --glow: rgb(66 255 123 / 0.36);
+  --glow-soft: rgb(66 255 123 / 0.12);
+  --scan-alpha: 0.105;
+
+  --rack-top: #374f3d;
+  --rack-face-a: #1a291e;
+  --rack-face-b: #0c140e;
+  --rack-bevel: rgb(140 255 175 / 0.22);
+  --rack-shadow: rgb(0 0 0 / 0.75);
+  /* Warm amber-gold / copper-orange anodized certification lock tab (high contrast against green phosphor) */
+  --tab-grad: linear-gradient(90deg, #b85814 0%, #ffc44d 48%, #d9771e 100%);
+  --tab-border: rgb(255 215 130 / 0.62);
+  --cert-ink: #ffca57;
+  --cert-border: #e89624;
+  --cert-bg: #241706;
+
+  --code-kw: #9effb9;
+  --code-fn: #70e8ff;
+  --code-str: #d9ff85;
+  --code-num: #ffd975;
+  --code-pp: #a9f5c2;
+  --code-cm: #4f9464;
+  --code-op: #a8f0be;
+
+  --font-display: "Katagami Sans", "Segoe UI Variable Display", system-ui, sans-serif;
+  --font-sans: "Katagami Text", "Katagami Sans", "Segoe UI Variable Text", system-ui, sans-serif;
+  --font-mono: "Ioskeley Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
+}
+
+:root[data-theme="amber"] {
   color-scheme: dark;
   --page: #0a0804;
   --panel: #110d06;
@@ -80,7 +135,6 @@
   --glow-soft: rgb(255 182 66 / 0.11);
   --scan-alpha: 0.09;
 
-  /* Brushed gunmetal rack tokens for Holotape Archive Rack */
   --rack-top: #524a3e;
   --rack-face-a: #2b261f;
   --rack-face-b: #16130f;
@@ -88,8 +142,10 @@
   --rack-shadow: rgb(0 0 0 / 0.72);
   --tab-grad: linear-gradient(90deg, #1d7a3d 0%, #5ee68a 48%, #26994d 100%);
   --tab-border: rgb(150 255 185 / 0.55);
+  --cert-ink: #6ee896;
+  --cert-border: #36b562;
+  --cert-bg: #0b2414;
 
-  /* Prism C/C++ syntax tokens (Amber CRT, high readability) */
   --code-kw: #ff9c6e;
   --code-fn: #ffd98a;
   --code-str: #85f09e;
@@ -97,57 +153,6 @@
   --code-pp: #e0a8ff;
   --code-cm: #8f7446;
   --code-op: #e8c789;
-
-  --font-display: "Katagami Sans", "Segoe UI Variable Display", system-ui, sans-serif;
-  --font-sans: "Katagami Text", "Katagami Sans", "Segoe UI Variable Text", system-ui, sans-serif;
-  --font-mono: "Ioskeley Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
-}
-
-:root[data-theme="green"] {
-  color-scheme: dark;
-  --page: #030b05;
-  --panel: #061309;
-  --panel-2: #0a1e0f;
-  --panel-3: #102e17;
-  --line: #174524;
-  --line-strong: #2e8446;
-  --ink: #caffda;
-  --ink-2: #7de89d;
-  --ink-3: #469c60;
-  --accent: #42ff7b;
-  --accent-ink: #9effb9;
-  --accent-wash: #0c2e16;
-  --inv-ink: #030b05;
-  --accent-2: #ffcf5c;
-  --good: #42ff7b;
-  --warn: #ffcf5c;
-  --bad: #ff6b6b;
-  --s1: #42ff7b; --s2: #ffcf5c; --s3: #3be8bd; --s4: #a8f058;
-  --s5: #7de89d; --s6: #42ff7b; --s7: #70d6ff; --s8: #ff6b6b;
-  --grid: #0e2915;
-  --sel: #144d24;
-  --hatch-gap: rgb(3 11 5 / 0.55);
-  --track: #0b2111;
-  --tint: 16%;
-  --glow: rgb(66 255 123 / 0.36);
-  --glow-soft: rgb(66 255 123 / 0.12);
-  --scan-alpha: 0.105;
-
-  --rack-top: #374f3d;
-  --rack-face-a: #1a291e;
-  --rack-face-b: #0c140e;
-  --rack-bevel: rgb(140 255 175 / 0.22);
-  --rack-shadow: rgb(0 0 0 / 0.75);
-  --tab-grad: linear-gradient(90deg, #b88228 0%, #f5d388 48%, #c78d2e 100%);
-  --tab-border: rgb(255 235 180 / 0.52);
-
-  --code-kw: #9effb9;
-  --code-fn: #70e8ff;
-  --code-str: #d9ff85;
-  --code-num: #ffd975;
-  --code-pp: #a9f5c2;
-  --code-cm: #4f9464;
-  --code-op: #a8f0be;
 }
 
 :root[data-theme="paper"] {
@@ -185,8 +190,11 @@
   --rack-face-b: #574f42;
   --rack-bevel: rgb(255 250 240 / 0.55);
   --rack-shadow: rgb(40 32 20 / 0.22);
-  --tab-grad: linear-gradient(90deg, #126131 0%, #2ea65c 48%, #16753b 100%);
-  --tab-border: rgb(180 240 200 / 0.5);
+  --tab-grad: linear-gradient(90deg, #a64d0f 0%, #e6952e 48%, #b85b14 100%);
+  --tab-border: rgb(255 210 150 / 0.55);
+  --cert-ink: #8c4106;
+  --cert-border: #b86214;
+  --cert-bg: #f0dec2;
 
   --code-kw: #a81823;
   --code-fn: #1842a8;
@@ -807,6 +815,7 @@ a.pill:hover { background: var(--accent); color: var(--inv-ink); border-color: v
 .pill.warn { color: var(--warn); border-color: var(--warn); background: color-mix(in oklab, var(--warn) var(--tint), var(--panel)); }
 .pill.bad { color: var(--bad); border-color: var(--bad); background: color-mix(in oklab, var(--bad) var(--tint), var(--panel)); }
 .pill.sec { color: var(--accent-ink); border-color: var(--accent); background: var(--accent-wash); }
+.pill.cert { color: var(--cert-ink); border-color: var(--cert-border); background: var(--cert-bg); font-weight: 700; }
 
 .chips { display: flex; flex-wrap: wrap; gap: 0.3rem; margin-bottom: 0.9rem; }
 .chip {

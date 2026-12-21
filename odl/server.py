@@ -135,10 +135,10 @@ def _read_cookies(headers) -> dict[str, str]:
 
 def _read_prefs(headers) -> tuple[str, str]:
     ck = _read_cookies(headers)
-    raw_t = (ck.get("odl_theme") or "amber").strip().lower()
-    legacy = {"dark": "amber", "enclave": "amber", "robco": "green", "light": "paper"}
+    raw_t = (ck.get("odl_theme") or "green").strip().lower()
+    legacy = {"dark": "green", "robco": "green", "enclave": "amber", "light": "paper"}
     raw_t = legacy.get(raw_t, raw_t)
-    theme = raw_t if raw_t in ("amber", "green", "paper") else "amber"
+    theme = raw_t if raw_t in ("green", "amber", "paper") else "green"
     density = ck.get("odl_density") if ck.get("odl_density") in ("comfortable", "compact", "dense") else "compact"
     return theme, density
 
@@ -597,8 +597,8 @@ class LibraryApp:
             if user.get("is_admin"):
                 nav_html += nav_a("/audit", "Audit", "audit")
 
-        t_amber = "true" if theme not in ("green", "paper") else "false"
-        t_green = "true" if theme == "green" else "false"
+        t_green = "true" if theme not in ("amber", "paper") else "false"
+        t_amber = "true" if theme == "amber" else "false"
         t_paper = "true" if theme == "paper" else "false"
         d_comf = "true" if density == "comfortable" else "false"
         d_comp = "true" if density == "compact" else "false"
@@ -659,8 +659,8 @@ class LibraryApp:
     <div class="tools">
       <button type="button" class="kbtn" data-open-palette>Jump <kbd>Ctrl K</kbd></button>
       <div class="seg" role="group" aria-label="Phosphor theme">
-        <button type="button" data-set-theme="amber" aria-pressed="{t_amber}">Amber</button>
         <button type="button" data-set-theme="green" aria-pressed="{t_green}">Green</button>
+        <button type="button" data-set-theme="amber" aria-pressed="{t_amber}">Amber</button>
         <button type="button" data-set-theme="paper" aria-pressed="{t_paper}">Paper</button>
       </div>
       <div class="seg" role="group" aria-label="Density">
