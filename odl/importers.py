@@ -1145,3 +1145,148 @@ def import_c2_csv(
         units=units_out,
     )
 
+
+def import_portboard(
+    input_dir: str | pathlib.Path,
+    dest_facts_db: str | pathlib.Path,
+    *,
+    project_name: str = "fnv-sugarbombs",
+    toolchain: str = "x86/msvc-2008-sp1",
+    credit: str = "",
+) -> dict[str, Any]:
+    """Import clean-room CC0-1.0 linker/symbol index from SugarBombs Portboard (`wowjinxy/fnv_decomp`).
+
+    Reads `checkpoint.json`, `files-*.json`, and gzipped (or plain JSON) `names-*.bin` — strictly
+    symbol names, Win32 addresses, `.obj` unit hints, and source file paths (zero binary bytes).
+    """
+    import gzip
+
+    root = pathlib.Path(input_dir)
+    cp_path = root / "checkpoint.json"
+    if not cp_path.is_file():
+        raise FileNotFoundError(f"checkpoint.json not found under {root}")
+    cp = json.loads(cp_path.read_text(encoding="utf-8"))
+
+    files_path = root / str(cp.get("publicFiles") or "")
+    names_path = root / str(cp.get("publicNames") or "")
+    if not files_path.is_file() or not names_path.is_file():
+        raise FileNotFoundError(f"Portboard index files missing under {root}")
+
+    file_rows = json.loads(files_path.read_text(encoding="utf-8"))
+    raw_names = names_path.read_bytes()
+    if raw_names[:2] == b"\x1f\x8b":
+        raw_names = gzip.decompress(raw_names)
+    name_rows = json.loads(raw_names.decode("utf-8"))
+
+    kind_prio = {
+        "Same start": 1,
+        "Call placeholder": 2,
+        "No mapped body": 3,
+        "Inside function": 4,
+        "Ambiguous": 5,
+    }
+    fn_by_addr: dict[int, tuple[int, dict[str, Any]]] = {}
+    glob_by_addr: dict[int, tuple[int, dict[str, Any]]] = {}
+
+    for row in name_rows:
+        if not isinstance(row, list) or len(row) < 6:
+            continue
+        raw_sym = str(row[0] or "").strip()
+        kind = str(row[1] or "").strip()
+        addr_s = str(row[2] or "").strip()
+        file_ids = row[5] if isinstance(row[5], list) else []
+        cands = row[6] if len(row) > 6 and isinstance(row[6], list) else []
+        if not raw_sym or not addr_s:
+            continue
+        m = re.match(r"^(?:0x)?([0-9a-fA-F]{4,16})$", addr_s)
+        if not m:
+            continue
+        ai = int(m.group(1), 16)
+        tref = f"0x{ai:08x}"
+
+        # Pick .obj unit hint from linker candidate list, else first mapped source file path
+        unit = ""
+        for cand in cands:
+            if isinstance(cand, list) and len(cand) >= 2 and isinstance(cand[1], list) and cand[1]:
+                unit = str(cand[1][0]).strip()
+                break
+        src_file = ""
+        for fid in file_ids:
+            if isinstance(fid, int) and 0 <= fid < len(file_rows):
+                fp = str((file_rows[fid] or {}).get("path") or "").strip()
+                if fp:
+                    src_file = fp
+                    break
+        if not unit:
+            unit = src_file or "FalloutNV.exe"
+
+        clean_name, cls = _msvc_clean_name(raw_sym) if raw_sym.startswith("?") else (raw_sym, "")
+        if kind in ("Named data", "Data placeholder"):
+            prio = 1 if kind == "Named data" else 2
+            prev = glob_by_addr.get(ai)
+            if prev is None or prio < prev[0]:
+                glob_by_addr[ai] = (prio, {
+                    "target_ref": tref,
+                    "name": clean_name,
+                    "type": "data" if kind == "Named data" else "placeholder",
+                    "section": ".data/.rdata",
+                    "unit": unit,
+                    "tier": "high" if kind == "Named data" else "medium",
+                    "source": f"wowjinxy/fnv_decomp ({kind})",
+                })
+        elif kind in kind_prio:
+            prio = kind_prio[kind]
+            prev = fn_by_addr.get(ai)
+            if prev is None or prio < prev[0]:
+                fn_by_addr[ai] = (prio, {
+                    "target_ref": tref,
+                    "address": tref,
+                    "size": 0,
+                    "name": clean_name,
+                    "decorated": raw_sym if raw_sym.startswith("?") else "",
+                    "unit": unit,
+                    "module": src_file or "FalloutNV.exe",
+                    "toolchain": toolchain,
+                    "class_name": cls,
+                    "tier": "high" if kind == "Same start" else "medium",
+                    "source": f"wowjinxy/fnv_decomp ({kind})",
+                    "cite": f"// @ {tref} (wowjinxy/fnv_decomp CC0-1.0)",
+                })
+
+    fns_out = [v[1] for _, v in sorted(fn_by_addr.items())]
+    globs_out = [v[1] for _, v in sorted(glob_by_addr.items())]
+    unit_counts: dict[str, int] = {}
+    unit_src: dict[str, str] = {}
+    for fn in fns_out:
+        u = fn["unit"]
+        unit_counts[u] = unit_counts.get(u, 0) + 1
+        if u not in unit_src and fn["module"] != "FalloutNV.exe":
+            unit_src[u] = fn["module"]
+
+    units_out = [
+        {
+            "unit": u,
+            "module": "FalloutNV.exe",
+            "source_file": unit_src.get(u, ""),
+            "toolchain": toolchain,
+            "flags": ["/O2", "/Ob2", "/Oi", "/Ot", "/Oy", "/GS-", "/MD", "/EHsc", "/GR"],
+            "defines": [],
+            "function_count": cnt,
+        }
+        for u, cnt in sorted(unit_counts.items())
+    ]
+
+    branch = str(cp.get("branch") or "main")
+    head = str(cp.get("head") or "")[:12]
+    return factsm.build_facts_db(
+        dest_facts_db,
+        meta={
+            "source": f"wowjinxy/fnv_decomp SugarBombs Portboard ({branch}@{head})",
+            "credit": credit or "wowjinxy/fnv_decomp SugarBombs Portboard (CC0-1.0 public Win32 linker & symbol index)",
+            "profile": project_name,
+        },
+        functions=fns_out,
+        units=units_out,
+        globals_=globs_out,
+    )
+

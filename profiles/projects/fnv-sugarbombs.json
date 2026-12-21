@@ -1,0 +1,39 @@
+{
+  "id": "fnv-sugarbombs",
+  "title": "FNV SugarBombs Portboard (Win32 Link) Shelf",
+  "subtitle": "The Open Decompilation Library — Fallout: New Vegas Win32 Full-Link & Gamebryo 2.2 Integration (wowjinxy/fnv_decomp)",
+  "mode": "project",
+  "public_read": true,
+  "default_isa": "x86-msvc",
+  "isa_packs": ["x86-msvc"],
+  "inherits_sections": ["x86/msvc-2008-sp1", "x86/msvc", "mw/havok", "mw/gamebryo", "mw/dinkumware"],
+  "oracles": ["byte-match", "asm-contrast"],
+  "upstream_repo": "wowjinxy/fnv_decomp (CC0-1.0 SugarBombs Portboard)",
+  "sections": [
+    {"slug": "x86/msvc", "kind": "toolchain", "title": "Win32 x86 MSVC", "arch": "x86", "compiler": "msvc", "isa_pack": "x86-msvc"},
+    {"slug": "x86/msvc-2008-sp1", "kind": "toolchain", "title": "MSVC 2008 SP1 x86 (cl 15.00)", "arch": "x86", "compiler": "msvc", "version": "15.00.30729", "isa_pack": "x86-msvc", "parent_slug": "x86/msvc"},
+    {"slug": "mw/gamebryo", "kind": "middleware", "title": "Gamebryo 2.2 / 2.6 Engine", "arch": "x86", "compiler": "msvc", "isa_pack": "x86-msvc"},
+    {"slug": "mw/havok", "kind": "middleware", "title": "Havok Physics", "arch": "x86", "compiler": "msvc", "isa_pack": "x86-msvc"},
+    {"slug": "mw/dinkumware", "kind": "middleware", "title": "Dinkumware VC9 STL", "arch": "x86", "compiler": "msvc", "isa_pack": "x86-msvc"},
+    {"slug": "proj/fnv-sugarbombs", "kind": "project", "title": "FNV SugarBombs Win32 Full-Link", "arch": "x86", "compiler": "msvc", "version": "15.00.30729", "isa_pack": "x86-msvc", "parent_slug": "x86/msvc-2008-sp1"}
+  ],
+  "flag_variants": {
+    "default": "/O2 /Ob2 /Oi /Ot /Oy /GS- /MD /EHsc /GR",
+    "accepted": [
+      "/O2 /Ob2 /Oi /Ot /Oy /GS- /MD /EHsc /GR",
+      "/O2 /Ob2 /Oi /Ot /Oy- /GS- /MD /EHsc /GR"
+    ]
+  },
+  "policy": {
+    "forbidden_note": "Never post FalloutNV.exe binary bytes or disassembly listings. Symbol facts are indexed strictly from public CC0-1.0 SugarBombs Portboard linker metadata (wowjinxy/fnv_decomp)."
+  },
+  "rubric": {
+    "version": "sugarbombs-v1",
+    "summary": "Clean-room linking, Gamebryo integration, and source-hygiene rubric inspired by SugarBombs Portboard.",
+    "checks": [
+      {"id": "SB-1", "severity": "blocker", "title": "Exact linker symbol parity", "rule": "Resolve mangled calling conventions and duplicate definitions cleanly without breaking Win32 ABI parity."},
+      {"id": "SB-2", "severity": "warning", "title": "Source audit hygiene", "rule": "Eliminate unnecessary reinterpret_cast/const_cast, unknown padding fields, and staging placeholders as units mature."},
+      {"id": "SB-3", "severity": "blocker", "title": "Clean-room provenance", "rule": "Zero retail dumps; cite CC0-1.0 wowjinxy/fnv_decomp or momusdigital/fnv_decomp addresses cleanly."}
+    ]
+  }
+}

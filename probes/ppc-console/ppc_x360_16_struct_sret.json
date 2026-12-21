@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "ppc-x360-16-struct-sret-r3",
+  "title": "Xbox 360 Xenon MSVC 16.00 returns a 16-byte struct via hidden r3 sret pointer whereas an int returns directly in r3",
+  "sections": ["ppc/msvc-x360"],
+  "isa": "ppc-mwcc",
+  "symptoms": ["frame-size", "extent"],
+  "patterns": [],
+  "fix": "Check whether a function returns a multi-word struct by value (hidden sret pointer in r3, shifting explicit params to r4+).",
+  "notes": "Clean-room Xbox 360 Xenon ABI hidden sret return contrast.",
+  "probe": {
+    "toolchain": "ppc/msvc-x360",
+    "flags": "/O2",
+    "symbol": "make_val",
+    "source_a": "struct Vec4i { int a, b, c, d; };\nVec4i make_val(int x) {\n    Vec4i v = { x, x + 1, x + 2, x + 3 };\n    return v;\n}\n",
+    "source_b": "int make_val(int x) {\n    return x + 1;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["^stw\\s+.*\\(r3\\)"],
+      "b_absent": ["^stw\\s+"],
+      "summary": "Returning a 16-byte struct writes fields through hidden sret r3; scalar int returns directly in r3."
+    }
+  }
+}

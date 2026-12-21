@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "aarch64-clang-volatile-loop-reload",
+  "title": "On AArch64 Clang (Nintendo Switch), volatile const int* reloads inside the loop whereas plain const int* hoists the load",
+  "sections": ["aarch64/clang"],
+  "isa": "aarch64-gcc",
+  "symptoms": ["load-order", "extent"],
+  "patterns": [],
+  "fix": "Check whether a loop-invariant pointer is reloaded every iteration (volatile / aliasing store) instead of hoisted once before the loop.",
+  "notes": "Clean-room AArch64 Clang volatile reload vs loop-invariant hoisting contrast.",
+  "probe": {
+    "toolchain": "aarch64/clang",
+    "flags": "-O2",
+    "symbol": "sum_arm64",
+    "source_a": "int sum_arm64(volatile const int* p, int n) {\n    int s = 0;\n    for (int i = 0; i < n; ++i) s += *p;\n    return s;\n}\n",
+    "source_b": "int sum_arm64(const int* p, int n) {\n    int s = 0;\n    for (int i = 0; i < n; ++i) s += *p;\n    return s;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["\\bldr\\b"],
+      "b_contains": ["\\bmul\\b"],
+      "summary": "volatile forces per-iteration ldr inside the loop; plain const int* hoists *p and folds the sum to mul."
+    }
+  }
+}

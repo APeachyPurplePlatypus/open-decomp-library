@@ -94,12 +94,15 @@ _PROJECT_TITLES = {
     "spore": "Spore",
     "f3decomp": "Fallout 3",
     "fnvdecomp": "Fallout: New Vegas",
+    "fnv-sugarbombs": "FNV SugarBombs Portboard",
     "f4decomp": "Fallout 4",
     "oblivion": "Oblivion",
     "nwn2-aesir": "Neverwinter Nights 2",
     "nwn1": "Neverwinter Nights 1",
     "msvc2012-c2": "MSVC 2012 c2.dll",
     "saints-row-4": "Saints Row IV",
+    "jedi-outcast": "Jedi Outcast",
+    "jedi-academy": "Jedi Academy",
 }
 
 

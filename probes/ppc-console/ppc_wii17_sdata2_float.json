@@ -1,0 +1,27 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "ppc-wii-17-sdata2-float-threshold",
+  "title": "CodeWarrior Wii 1.7 (4.3) -sdata2 8 loads float literals via r2 SDA21 whereas -sdata2 0 uses lis + lfs",
+  "sections": ["ppc/mwcc-wii-1.7"],
+  "isa": "ppc-mwcc",
+  "symptoms": ["sdata2-reloc", "flags"],
+  "patterns": [],
+  "fix": "Check -sdata2 threshold (usually 8 on Wii SDK) when float constant loads switch between single-instruction lfs (r2) and lis + lfs.",
+  "notes": "Clean-room Wii MWCC 1.7 (Ver 4.3 build 213) .sdata2 threshold contrast.",
+  "probe": {
+    "toolchain": "ppc/mwcc-wii-1.7",
+    "flags": "-O4,p -fp hard -sdata2 8",
+    "flags_b": "-O4,p -fp hard -sdata2 0",
+    "symbol": "scale_wii",
+    "source_a": "float scale_wii(float x) {\n    return x * 1.25f;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["\\(r2\\)"],
+      "b_contains": ["^lis\\s+"],
+      "b_absent": ["\\(r2\\)"],
+      "summary": "-sdata2 8 places the 4-byte float literal in .sdata2 (r2-relative lfs); -sdata2 0 forces lis + lfs."
+    }
+  }
+}

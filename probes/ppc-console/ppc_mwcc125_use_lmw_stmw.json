@@ -1,0 +1,27 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "ppc-mwcc-125n-use-lmw-stmw-vs-savegpr",
+  "title": "CodeWarrior GC 1.2.5n -O4,s -use_lmw_stmw on emits stmw/lmw saves while -use_lmw_stmw off calls _savegpr/_restgpr",
+  "sections": ["ppc/mwcc-1.2.5n"],
+  "isa": "ppc-mwcc",
+  "symptoms": ["flags", "frame-size"],
+  "patterns": ["epilogue-restore"],
+  "fix": "Toggle -use_lmw_stmw on/off on GC MWCC 1.2.5n when prologue/epilogue uses stmw/lmw versus _savegpr/_restgpr.",
+  "notes": "Clean-room GameCube MWCC 1.2.5n (Ver 2.3.3 build 163) register-save contrast.",
+  "probe": {
+    "toolchain": "ppc/mwcc-1.2.5n",
+    "flags": "-O4,s -use_lmw_stmw on",
+    "flags_b": "-O4,s -use_lmw_stmw off",
+    "symbol": "chain_125",
+    "source_a": "extern int ext_fn(int);\nint chain_125(int a, int b) {\n    int s = ext_fn(a);\n    return s + ext_fn(b) + a + b;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["^stmw\\s+", "^lmw\\s+"],
+      "b_contains": ["_savegpr_", "_restgpr_"],
+      "b_absent": ["^stmw\\s+"],
+      "summary": "-use_lmw_stmw on emits stmw/lmw under -O4,s; -use_lmw_stmw off calls _savegpr/_restgpr on GC 1.2.5n."
+    }
+  }
+}

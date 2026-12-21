@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "ppc-wii-17-inline-auto-vs-off",
+  "title": "CodeWarrior Wii 1.7 (4.3) -inline auto folds small static helpers while -inline off keeps bl calls",
+  "sections": ["ppc/mwcc-wii-1.7"],
+  "isa": "ppc-mwcc",
+  "symptoms": ["inlining", "flags"],
+  "patterns": [],
+  "fix": "Toggle -inline auto vs -inline off on Freescale Wii MWCC 1.7 when small static helpers stay out-of-line.",
+  "notes": "Clean-room Wii MWCC 1.7 (Ver 4.3 build 213) inlining toggle contrast.",
+  "probe": {
+    "toolchain": "ppc/mwcc-wii-1.7",
+    "flags": "-O4,p -inline auto",
+    "flags_b": "-O4,p -inline off",
+    "symbol": "caller_wii",
+    "source_a": "static int bump(int x) { return x * 3 + 1; }\nint caller_wii(int a) {\n    return bump(a) + 5;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_absent": ["^bl\\s+"],
+      "b_contains": ["^bl\\s+"],
+      "summary": "-inline auto folds bump() with zero bl calls; -inline off preserves the bl call."
+    }
+  }
+}

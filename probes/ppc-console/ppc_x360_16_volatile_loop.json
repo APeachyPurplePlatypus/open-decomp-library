@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "ppc-x360-16-volatile-loop-reload",
+  "title": "Xbox 360 Xenon MSVC 16.00 reloads a volatile int* inside a loop whereas a plain const int* hoists the load outside",
+  "sections": ["ppc/msvc-x360"],
+  "isa": "ppc-mwcc",
+  "symptoms": ["load-order", "extent"],
+  "patterns": [],
+  "fix": "Inspect whether the target reloads a loop-invariant pointer each iteration (volatile or aliasing store) vs hoisting it into a register.",
+  "notes": "Clean-room Xbox 360 Xenon MSVC 16.00 loop-invariant load hoisting vs volatile reload contrast.",
+  "probe": {
+    "toolchain": "ppc/msvc-x360",
+    "flags": "/O2",
+    "symbol": "sum_loop",
+    "source_a": "int sum_loop(volatile const int* p, int n) {\n    int s = 0;\n    for (int i = 0; i < n; ++i) s += *p;\n    return s;\n}\n",
+    "source_b": "int sum_loop(const int* p, int n) {\n    int s = 0;\n    for (int i = 0; i < n; ++i) s += *p;\n    return s;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["^lwz\\s+"],
+      "b_contains": ["^mullw\\s+|^lwz\\s+"],
+      "summary": "volatile prevents hoisting *p out of the loop while plain const int* hoists and folds the repeated add."
+    }
+  }
+}

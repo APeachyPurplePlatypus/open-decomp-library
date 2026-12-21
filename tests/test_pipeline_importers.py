@@ -234,6 +234,39 @@ class PipelineImportersTests(unittest.TestCase):
             self.assertEqual(hits[0]["ref"], "0x10042540")
             self.assertEqual(hits[0]["project"], "msvc2012-c2")
 
+    def test_import_portboard_and_jedi_profiles(self):
+        import gzip
+
+        for pid in ("fnv-sugarbombs", "jedi-outcast", "jedi-academy"):
+            pr = profiles.load_profile(pid)
+            self.assertEqual(pr.id, pid)
+            self.assertEqual(pr.default_isa, "x86-msvc")
+
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            (root / "checkpoint.json").write_text(json.dumps({
+                "branch": "win32/gamebryo-integration",
+                "head": "c51f42625b7b7da6",
+                "publicFiles": "files-test.json",
+                "publicNames": "names-test.bin",
+            }), encoding="utf-8")
+            (root / "files-test.json").write_text(json.dumps([
+                {"path": "src/gamebryo2.2/corelibs/nimain/niobject.cpp", "module": "Gamebryo"},
+            ]), encoding="utf-8")
+            names = [
+                ["?ContainsTrait@Tile@@QAE_NH@Z", "Same start", "0x00a01230", 3, 1, [0], [["?Shell@@YAXH@Z", ["0089-tile.obj"]]], 1],
+                ["?g_TimeGlobal@@3PAVTimeGlobal@@A", "Named data", "0x011c5680", 1, 1, [0], [], 0],
+            ]
+            (root / "names-test.bin").write_bytes(gzip.compress(json.dumps(names).encode("utf-8")))
+            out_db = root / "fnv-sugarbombs.sqlite3"
+            res = importers.import_portboard(root, out_db)
+            self.assertEqual(res["functions"], 1)
+            self.assertEqual(res["globals"], 1)
+            fn = facts.lookup_function(out_db, "0x00a01230")["function"]
+            self.assertEqual(fn["name"], "Tile::ContainsTrait")
+            self.assertEqual(fn["unit"], "0089-tile.obj")
+            self.assertEqual(fn["toolchain"], "x86/msvc-2008-sp1")
+
 
 if __name__ == "__main__":
     unittest.main()

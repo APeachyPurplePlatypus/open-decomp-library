@@ -1,0 +1,27 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "ppc-wii-17-signed-div-pow2",
+  "title": "CodeWarrior Wii 1.7 (4.3) signed x / 4 emits srawi + addze whereas unsigned x / 4 emits srwi/rlwinm",
+  "sections": ["ppc/mwcc-wii-1.7"],
+  "isa": "ppc-mwcc",
+  "symptoms": ["rlwinm-mask", "extent"],
+  "patterns": [],
+  "fix": "Match signedness on power-of-two division when Wii MWCC 1.7 emits srawi + addze vs a single srwi/rlwinm.",
+  "notes": "Clean-room Wii MWCC 1.7 (Ver 4.3 build 213) signed vs unsigned division contrast.",
+  "probe": {
+    "toolchain": "ppc/mwcc-wii-1.7",
+    "flags": "-O4,p -fp hard",
+    "symbol": "div4_wii",
+    "source_a": "int div4_wii(int x) {\n    return x / 4;\n}\n",
+    "source_b": "unsigned int div4_wii(unsigned int x) {\n    return x / 4;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["^srawi\\s+", "^addze\\s+"],
+      "b_contains": ["^(?:srwi|rlwinm)\\s+"],
+      "b_absent": ["^srawi\\s+"],
+      "summary": "Signed x / 4 emits srawi + addze; unsigned x / 4 emits a single srwi/rlwinm on Wii MWCC 1.7."
+    }
+  }
+}

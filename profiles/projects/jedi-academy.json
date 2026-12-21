@@ -1,0 +1,37 @@
+{
+  "id": "jedi-academy",
+  "title": "Jedi Knight: Jedi Academy (1.01) Shelf",
+  "subtitle": "The Open Decompilation Library — Raven id Tech 3 / Ghoul2 Win32 x86 Profile (VC++ .NET 2002 / 2003)",
+  "mode": "project",
+  "public_read": true,
+  "default_isa": "x86-msvc",
+  "isa_packs": ["x86-msvc"],
+  "inherits_sections": ["x86/msvc-2003", "x86/msvc", "mw/idtech3", "mw/dinkumware"],
+  "oracles": ["byte-match", "asm-contrast"],
+  "upstream_repo": "JACoders/OpenJK (Raven GPL source lineage)",
+  "sections": [
+    {"slug": "x86/msvc", "kind": "toolchain", "title": "Win32 x86 MSVC", "arch": "x86", "compiler": "msvc", "isa_pack": "x86-msvc"},
+    {"slug": "x86/msvc-2003", "kind": "toolchain", "title": "MSVC .NET 2002/2003 x86 (cl 13.00.9466 / 13.10)", "arch": "x86", "compiler": "msvc", "version": "13.00.9466", "isa_pack": "x86-msvc", "parent_slug": "x86/msvc"},
+    {"slug": "mw/idtech3", "kind": "middleware", "title": "id Tech 3 / Raven Ghoul2 Engine", "arch": "x86", "compiler": "msvc", "isa_pack": "x86-msvc"},
+    {"slug": "mw/dinkumware", "kind": "middleware", "title": "Dinkumware VC7 STL", "arch": "x86", "compiler": "msvc", "isa_pack": "x86-msvc"},
+    {"slug": "proj/jedi-academy", "kind": "project", "title": "Jedi Knight: Jedi Academy Win32", "arch": "x86", "compiler": "msvc", "version": "13.00.9466", "isa_pack": "x86-msvc", "parent_slug": "x86/msvc-2003"}
+  ],
+  "flag_variants": {
+    "default": "/O2 /Ob2 /Oi /Ot /GS- /MD /EHsc",
+    "accepted": [
+      "/O2 /Ob2 /Oi /Ot /GS- /MD /EHsc",
+      "/O2 /Ob2 /Oi /Ot /Oy- /GS- /MD /EHsc"
+    ]
+  },
+  "policy": {
+    "forbidden_note": "Never post retail Jedi Academy binary bytes or disassembly listings. Reference clean-room VC++ 7.0/7.1 idioms and GPL OpenJK structure cleanly."
+  },
+  "rubric": {
+    "version": "jedi-academy-v1",
+    "summary": "Clean-room verification rubric for Star Wars Jedi Knight: Jedi Academy (Win32 x86, VC++ .NET 2002 cl 13.00.9466 / VC 2003 era).",
+    "checks": [
+      {"id": "JKA-1", "severity": "blocker", "title": "VC7 x86 ABI fidelity", "rule": "Match jagamex86.dll VC++ .NET 2002 (13.00.9466) x87 float and calling-convention codegen without steering hacks."},
+      {"id": "JKA-2", "severity": "blocker", "title": "Clean-room provenance", "rule": "Zero retail binary dumps or disassembly listings in claims or probes."}
+    ]
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "ppc-x360-16-ob2-vs-ob0-inline",
+  "title": "Xbox 360 Xenon MSVC 16.00 /O2 /Ob2 inlines small static helpers while /O2 /Ob0 preserves bl calls",
+  "sections": ["ppc/msvc-x360"],
+  "isa": "ppc-mwcc",
+  "symptoms": ["inlining", "flags"],
+  "patterns": [],
+  "fix": "Compare /Ob2 vs /Ob0 (or /Ob1) on Xbox 360 Xenon MSVC when small file-local helpers stay out-of-line as bl calls.",
+  "notes": "Clean-room Xbox 360 Xenon MSVC 16.00 /Ob2 vs /Ob0 inlining contrast.",
+  "probe": {
+    "toolchain": "ppc/msvc-x360",
+    "flags": "/O2 /Ob2",
+    "flags_b": "/O2 /Ob0",
+    "symbol": "wrap_x360",
+    "source_a": "static int step(int x) { return x * 3 + 7; }\nint wrap_x360(int a) {\n    return step(a) + 1;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_absent": ["^bl\\s+"],
+      "b_contains": ["^bl\\s+"],
+      "summary": "/Ob2 inlines step() with zero bl calls; /Ob0 emits an explicit bl call."
+    }
+  }
+}

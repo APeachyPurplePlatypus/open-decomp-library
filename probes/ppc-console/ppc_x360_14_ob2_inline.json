@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "ppc-x360-14-ob2-vs-ob0-inline",
+  "title": "Xbox 360 Launch Xenon MSVC 14.00 /O2 /Ob2 inlines small static helpers while /O2 /Ob0 preserves bl calls",
+  "sections": ["ppc/msvc-x360-14.00"],
+  "isa": "ppc-mwcc",
+  "symptoms": ["inlining", "flags"],
+  "patterns": [],
+  "fix": "Compare /Ob2 vs /Ob0 on Xbox 360 Launch MSVC 14.00 when small static helpers stay out-of-line.",
+  "notes": "Clean-room Xbox 360 Launch Xenon MSVC 14.00.2110 inlining toggle contrast.",
+  "probe": {
+    "toolchain": "ppc/msvc-x360-14.00",
+    "flags": "/O2 /Ob2",
+    "flags_b": "/O2 /Ob0",
+    "symbol": "wrap_x360_14",
+    "source_a": "static int step(int x) { return x * 3 + 7; }\nint wrap_x360_14(int a) {\n    return step(a) + 1;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_absent": ["^bl\\s+"],
+      "b_contains": ["^bl\\s+"],
+      "summary": "/Ob2 inlines step() cleanly; /Ob0 emits a bl call on Launch X360 MSVC 14.00."
+    }
+  }
+}

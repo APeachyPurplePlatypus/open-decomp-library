@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "ppc-mwcc-125n-char-sign-extend",
+  "title": "CodeWarrior GC 1.2.5n widens signed char with extsb whereas unsigned char zero-extends without extsb",
+  "sections": ["ppc/mwcc-1.2.5n"],
+  "isa": "ppc-mwcc",
+  "symptoms": ["rlwinm-mask", "extent"],
+  "patterns": [],
+  "fix": "Check signed char (s8) vs unsigned char (u8) when GC MWCC 1.2.5n emits extsb after lbz.",
+  "notes": "Clean-room GameCube MWCC 1.2.5n (Ver 2.3.3 build 163) signed vs unsigned char widening contrast.",
+  "probe": {
+    "toolchain": "ppc/mwcc-1.2.5n",
+    "flags": "-O4,p",
+    "symbol": "widen_125",
+    "source_a": "int widen_125(const signed char* p) {\n    return p[0] + 1;\n}\n",
+    "source_b": "int widen_125(const unsigned char* p) {\n    return p[0] + 1;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["^extsb\\s+"],
+      "b_absent": ["^extsb\\s+"],
+      "summary": "Signed char emits lbz + extsb; unsigned char omits extsb on GC MWCC 1.2.5n."
+    }
+  }
+}

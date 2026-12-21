@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x86-msvc-2008-sp1-fpo-ebp-frame",
+  "title": "On MSVC 2008 SP1 (FNV / Spore), /Oy omits the ebp frame pointer while /Oy- emits push ebp / mov ebp, esp",
+  "sections": ["x86/msvc-2008-sp1", "x86/msvc", "mw/gamebryo", "mw/eastl"],
+  "isa": "x86-msvc",
+  "symptoms": ["ebp-frame", "flags"],
+  "patterns": [],
+  "fix": "Toggle /Oy vs /Oy- on MSVC 2008 SP1 when a Fallout: New Vegas or Spore function unexpectedly keeps push ebp / mov ebp, esp.",
+  "notes": "Clean-room MSVC 2008 SP1 (cl 15.00.30729.01) frame pointer omission contrast.",
+  "probe": {
+    "toolchain": "x86/msvc-2008-sp1",
+    "flags": "/O2 /GS- /Oy",
+    "flags_b": "/O2 /GS- /Oy-",
+    "symbol": "fpo_vs2008",
+    "source_a": "extern \"C\" int ext_work(int x);\nextern \"C\" int fpo_vs2008(int x) {\n    return ext_work(x + 1) + 2;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_absent": ["^push\\s+ebp$"],
+      "b_contains": ["^push\\s+ebp$", "^mov\\s+ebp,\\s*esp$"],
+      "summary": "/Oy omits the ebp frame pointer; /Oy- forces push ebp / mov ebp, esp on MSVC 2008 SP1."
+    }
+  }
+}

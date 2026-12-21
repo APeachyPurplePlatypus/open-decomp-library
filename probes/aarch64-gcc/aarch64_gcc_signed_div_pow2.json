@@ -1,0 +1,27 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "aarch64-gcc-signed-div-pow2",
+  "title": "On AArch64 GCC, signed x / 4 emits negative-bias csel + asr whereas unsigned x / 4 emits a single lsr",
+  "sections": ["aarch64/gcc"],
+  "isa": "aarch64-gcc",
+  "symptoms": ["extent"],
+  "patterns": ["width-extend"],
+  "fix": "Check signed vs unsigned integer types on AArch64 when division by a power of two adds csel/cmp bias + asr vs a single lsr.",
+  "notes": "Clean-room AArch64 GCC signed vs unsigned power-of-two division contrast.",
+  "probe": {
+    "toolchain": "aarch64/gcc",
+    "flags": "-O2",
+    "symbol": "div4_arm64",
+    "source_a": "int div4_arm64(int x) {\n    return x / 4;\n}\n",
+    "source_b": "unsigned int div4_arm64(unsigned int x) {\n    return x / 4;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["\\basr\\b"],
+      "b_contains": ["\\blsr\\b"],
+      "b_absent": ["\\basr\\b"],
+      "summary": "Signed x / 4 adds a negative-dividend bias before asr; unsigned x / 4 compiles to one lsr."
+    }
+  }
+}

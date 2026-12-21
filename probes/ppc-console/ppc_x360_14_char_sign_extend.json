@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "ppc-x360-14-char-sign-extend",
+  "title": "Xbox 360 Launch Xenon MSVC 14.00 widens signed char with extsb whereas unsigned char omits extsb",
+  "sections": ["ppc/msvc-x360-14.00"],
+  "isa": "ppc-mwcc",
+  "symptoms": ["rlwinm-mask", "extent"],
+  "patterns": [],
+  "fix": "Check signed char vs unsigned char when Xbox 360 Launch MSVC 14.00 emits extsb on one side only.",
+  "notes": "Clean-room Xbox 360 Launch Xenon MSVC 14.00.2110 byte sign-extension contrast.",
+  "probe": {
+    "toolchain": "ppc/msvc-x360-14.00",
+    "flags": "/O2",
+    "symbol": "widen_byte14",
+    "source_a": "int widen_byte14(const signed char* p) {\n    return p[0] + 1;\n}\n",
+    "source_b": "int widen_byte14(const unsigned char* p) {\n    return p[0] + 1;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["^extsb\\s+"],
+      "b_absent": ["^extsb\\s+"],
+      "summary": "Signed char emits extsb after lbz; unsigned char omits extsb on Launch X360 MSVC 14.00."
+    }
+  }
+}

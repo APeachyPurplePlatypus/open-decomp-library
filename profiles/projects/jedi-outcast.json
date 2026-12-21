@@ -1,0 +1,37 @@
+{
+  "id": "jedi-outcast",
+  "title": "Jedi Knight II: Jedi Outcast (1.04) Shelf",
+  "subtitle": "The Open Decompilation Library — Raven id Tech 3 / Ghoul2 Win32 x86 Profile (VC++ 6.0 SP5)",
+  "mode": "project",
+  "public_read": true,
+  "default_isa": "x86-msvc",
+  "isa_packs": ["x86-msvc"],
+  "inherits_sections": ["x86/msvc-6.0", "x86/msvc-2003", "x86/msvc", "mw/idtech3", "mw/dinkumware"],
+  "oracles": ["byte-match", "asm-contrast"],
+  "upstream_repo": "JACoders/OpenJK (Raven GPL source lineage)",
+  "sections": [
+    {"slug": "x86/msvc", "kind": "toolchain", "title": "Win32 x86 MSVC", "arch": "x86", "compiler": "msvc", "isa_pack": "x86-msvc"},
+    {"slug": "x86/msvc-6.0", "kind": "toolchain", "title": "MSVC 6.0 SP5 x86 (cl 12.00.9044)", "arch": "x86", "compiler": "msvc", "version": "12.00.9044", "isa_pack": "x86-msvc", "parent_slug": "x86/msvc"},
+    {"slug": "mw/idtech3", "kind": "middleware", "title": "id Tech 3 / Raven Ghoul2 Engine", "arch": "x86", "compiler": "msvc", "isa_pack": "x86-msvc"},
+    {"slug": "mw/dinkumware", "kind": "middleware", "title": "Dinkumware VC6 STL", "arch": "x86", "compiler": "msvc", "isa_pack": "x86-msvc"},
+    {"slug": "proj/jedi-outcast", "kind": "project", "title": "Jedi Knight II: Jedi Outcast Win32", "arch": "x86", "compiler": "msvc", "version": "12.00.9044", "isa_pack": "x86-msvc", "parent_slug": "x86/msvc-6.0"}
+  ],
+  "flag_variants": {
+    "default": "/O2 /Ob2 /Oi /Ot /MD /GX",
+    "accepted": [
+      "/O2 /Ob2 /Oi /Ot /MD /GX",
+      "/O2 /Ob2 /Oi /Ot /Oy- /MD /GX"
+    ]
+  },
+  "policy": {
+    "forbidden_note": "Never post retail Jedi Outcast binary bytes or disassembly listings. Reference clean-room VC++ 6.0 SP5 idioms and GPL OpenJK structure cleanly."
+  },
+  "rubric": {
+    "version": "jedi-outcast-v1",
+    "summary": "Clean-room verification rubric for Star Wars Jedi Knight II: Jedi Outcast (Win32 x86, VC++ 6.0 SP5 cl 12.00.9044).",
+    "checks": [
+      {"id": "JK2-1", "severity": "blocker", "title": "VC++ 6.0 SP5 ABI fidelity", "rule": "Match x87 FPU float rounding, __cdecl/__thiscall conventions, and VC6 C++/C90 codegen without steering hacks."},
+      {"id": "JK2-2", "severity": "blocker", "title": "Clean-room provenance", "rule": "Zero retail binary dumps or disassembly listings in claims or probes."}
+    ]
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "mingw-x86-ffast-math-div-to-mul",
+  "title": "On MinGW Win32 x86 GCC, -ffast-math turns x / 3.0f into a reciprocal multiply while default math emits division",
+  "sections": ["x86/mingw-gcc", "x86/msvc"],
+  "isa": "x86-msvc",
+  "symptoms": ["flags", "x87-fpu-stack"],
+  "patterns": [],
+  "fix": "Compare -ffast-math / -freciprocal-math vs default IEEE division when float division by a constant turns into reciprocal multiplication.",
+  "notes": "Clean-room MinGW Win32 x86 GCC -ffast-math constant division contrast.",
+  "probe": {
+    "toolchain": "x86/mingw-gcc",
+    "flags": "-O2 -ffast-math",
+    "flags_b": "-O2 -fno-fast-math",
+    "symbol": "div3_mingw",
+    "source_a": "float div3_mingw(float x) {\n    return x / 3.0f;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["\\bf?muls?"],
+      "b_contains": ["\\bf?divs?"],
+      "summary": "-ffast-math replaces constant float division with reciprocal multiplication; -fno-fast-math keeps division."
+    }
+  }
+}

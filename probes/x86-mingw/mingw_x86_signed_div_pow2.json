@@ -1,0 +1,27 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "mingw-x86-signed-div-pow2",
+  "title": "On MinGW Win32 x86 GCC, signed x / 4 emits bias + sar whereas unsigned x / 4 emits shr",
+  "sections": ["x86/mingw-gcc", "x86/msvc"],
+  "isa": "x86-msvc",
+  "symptoms": ["extent"],
+  "patterns": ["width-extend"],
+  "fix": "Check signed vs unsigned integer types on MinGW x86 GCC when power-of-two division emits test/cmov or lea bias + sar vs shr.",
+  "notes": "Clean-room MinGW Win32 x86 GCC signed vs unsigned power-of-two division contrast.",
+  "probe": {
+    "toolchain": "x86/mingw-gcc",
+    "flags": "-O2",
+    "symbol": "div4_mingw",
+    "source_a": "int div4_mingw(int x) {\n    return x / 4;\n}\n",
+    "source_b": "unsigned int div4_mingw(unsigned int x) {\n    return x / 4;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["\\bsar\\b"],
+      "b_contains": ["\\bshr\\b"],
+      "b_absent": ["\\bsar\\b"],
+      "summary": "Signed x / 4 emits negative rounding fixup + sar; unsigned x / 4 compiles to shr on MinGW x86."
+    }
+  }
+}
