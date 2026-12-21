@@ -2885,8 +2885,9 @@ class LibraryApp:
             f'<div class="notice warn">{ui.esc(err_msg)}</div>' if err_msg else
             '<div class="card"><header>'
             f'<h2>Matched Cross-Project Twins for <code class="mono">{ui.esc(q_str)}</code></h2>'
-            f'<span class="small muted">{len(twins)} matched · scanned {(res or {}).get("scanned_functions", 0):,} symbols</span></header><div class="body">'
-            '<div class="tablewrap"><table class="grid" data-sort><thead><tr>'
+            f'<div class="pg-res-actions"><span class="small muted">{len(twins)} matched · scanned {(res or {}).get("scanned_functions", 0):,} symbols</span>'
+            f'<button type="button" class="btn sm" data-copy-table-md="twins-grid" data-copy-title="ODL Cross-Project Twins: {ui.esc(q_str)}">Copy Markdown</button></div></header><div class="body">'
+            '<div class="tablewrap"><table id="twins-grid" class="grid" data-sort><thead><tr>'
             f'<th>Canonical Symbol</th><th class="r" data-kind="num">Shared</th>{th_projs}'
             '</tr></thead><tbody>'
             + ("".join(rows_html) or f'<tr><td colspan="{2 + len(col_projs)}" class="muted">No symbols matched across {min_p}+ projects for that query. Try setting Min projects = 1 or choosing a middleware preset above.</td></tr>')

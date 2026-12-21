@@ -266,6 +266,37 @@
     });
     right.appendChild(shareBtn);
 
+    var mdBtn = mk("button", "btn sm", "Copy Markdown");
+    mdBtn.type = "button";
+    mdBtn.addEventListener("click", function () {
+      var pr = job.probe || {};
+      var u = window.location.origin + "/playground?job=" + encodeURIComponent(job.id);
+      var rows = (job.diff && job.diff.rows) || [];
+      var lines = [
+        "### ODL Compiler A/B Diff — `" + (job.toolchain || "") + "`" + (res.compiler_version ? (" (" + res.compiler_version + ")") : ""),
+        "- **Symbol:** `" + (res.symbol || job.symbol || "probe_fn") + "` | **ISA:** `" + (job.isa_pack || "base") + "`",
+        "- **Side A flags:** `" + (pr.flags || "") + "` (" + (res.a_count || 0) + " insns)",
+        "- **Side B flags:** `" + (pr.flags_b || pr.flags || "") + "` (" + (res.b_count || 0) + " insns)",
+        "- **Permalink:** " + u,
+        "",
+        "| | Side A | Side B |",
+        "|---|---|---|",
+      ];
+      rows.slice(0, 60).forEach(function (r) {
+        var mkC = r.kind === "same" ? " " : (r.kind === "changed" ? "!" : (r.kind === "only_a" ? "-" : "+"));
+        var ca = (r.a || "").replace(/\|/g, "\\|");
+        var cb = (r.b || "").replace(/\|/g, "\\|");
+        lines.push("| `" + mkC + "` | `" + ca + "` | `" + cb + "` |");
+      });
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(lines.join("\n")).then(function () {
+          mdBtn.textContent = "Copied MD!";
+          setTimeout(function () { mdBtn.textContent = "Copy Markdown"; }, 1800);
+        }).catch(function () {});
+      }
+    });
+    right.appendChild(mdBtn);
+
     var promBtn = mk("button", "btn primary sm", "Promote to Claim →");
     promBtn.type = "button";
     promBtn.id = "pg-promote";
@@ -276,39 +307,6 @@
     bar.appendChild(left);
     bar.appendChild(right);
     outBox.appendChild(bar);
-
-    // 1b. Client-Side Zero-Leak Fingerprint Leaderboard (if user pasted local target ASM)
-    if (fpRanked.length) {
-      var fpCard = mk("div", "card");
-      var fph = mk("header");
-      fph.appendChild(mk("h2", "", "Zero-Leak Local Compiler Fingerprint (" + localTarget.length + " target insns · 0 bytes uploaded)"));
-      fph.appendChild(mk("span", "pill ok", "BEST: " + fpRanked[0].cell.label + " · " + fpRanked[0].sc.label));
-      fpCard.appendChild(fph);
-      var fpb = mk("div", "body");
-      var fpt = mk("table", "grid");
-      var fpth = mk("thead");
-      var fphr = mk("tr");
-      ["Rank", "Cell", "Toolchain & Flags", "Score", "Exact", "Mnemonic"].forEach(function (h) { fphr.appendChild(mk("th", "", h)); });
-      fpth.appendChild(fphr);
-      fpt.appendChild(fpth);
-      var fptb = mk("tbody");
-      fpRanked.forEach(function (it, rank) {
-        var rtr = mk("tr");
-        rtr.appendChild(mk("td", "mono", "#" + (rank + 1)));
-        rtr.appendChild(mk("td", "mono", it.cell.label));
-        rtr.appendChild(mk("td", "mono small muted", it.cell.toolchain + " · " + (it.cell.flags || "")));
-        var stTd = mk("td");
-        stTd.appendChild(mk("span", "pill " + it.sc.tone, it.sc.label));
-        rtr.appendChild(stTd);
-        rtr.appendChild(mk("td", "mono small", it.sc.exactPct + "%"));
-        rtr.appendChild(mk("td", "mono small", it.sc.mnemPct + "%"));
-        fptb.appendChild(rtr);
-      });
-      fpt.appendChild(fptb);
-      fpb.appendChild(fpt);
-      fpCard.appendChild(fpb);
-      outBox.appendChild(fpCard);
-    }
 
     // 2. Side-by-side Assembly Diff Card
     var diffCard = mk("div", "card");
@@ -778,6 +776,39 @@
       }
     });
     right.appendChild(shareBtn);
+
+    var mxMdBtn = mk("button", "btn sm", "Copy Markdown");
+    mxMdBtn.type = "button";
+    mxMdBtn.addEventListener("click", function () {
+      var u = window.location.origin + "/playground?matrix=" + encodeURIComponent(mx.id);
+      var lines = [
+        "### ODL Multi-Compiler Matrix — " + (mx.title || mx.symbol || "probe_fn"),
+        "- **Permalink:** " + u,
+        "",
+        "| # | Label | Toolchain | Flags | Group | Insns |",
+        "|---:|---|---|---|---|---:|",
+      ];
+      cells.forEach(function (c, i) {
+        var r = c.result || {};
+        var g = cellGroups[String(i)] || "—";
+        var n = (c.status === "done" && r.ok) ? String(r.a_count || 0) : c.status;
+        lines.push("| " + (i + 1) + " | " + (c.label || "").replace(/\|/g, "\\|") + " | `" + (c.toolchain || "") + "` | `" + (c.flags || "") + "` | " + g + " | " + n + " |");
+      });
+      if (transitions.length) {
+        lines.push("", "**Divergence boundaries:**");
+        transitions.forEach(function (tr) {
+          lines.push("- `" + tr.from_label + "` [GRP " + tr.from_group + "] → `" + tr.to_label + "` [GRP " + tr.to_group + "] (" + tr.diff_rows + " differing rows)");
+        });
+      }
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(lines.join("\n")).then(function () {
+          mxMdBtn.textContent = "Copied MD!";
+          setTimeout(function () { mxMdBtn.textContent = "Copy Markdown"; }, 1800);
+        }).catch(function () {});
+      }
+    });
+    right.appendChild(mxMdBtn);
+
     bar.appendChild(left);
     bar.appendChild(right);
     outBox.appendChild(bar);

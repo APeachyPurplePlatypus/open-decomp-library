@@ -873,4 +873,38 @@
     timer = setInterval(checkStatus, 4000);
     setTimeout(checkStatus, 1500);
   }
+
+  // ------------------------------------------------------------------ One-click Copy Markdown for data tables (e.g. /facts/twins)
+  doc.querySelectorAll("[data-copy-table-md]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var tid = btn.getAttribute("data-copy-table-md");
+      var tbl = tid ? doc.getElementById(tid) : null;
+      if (!tbl) return;
+      var title = btn.getAttribute("data-copy-title") || doc.title || "ODL Table";
+      var clean = function (el) {
+        return (el.textContent || "").replace(/\s+/g, " ").trim().replace(/\|/g, "\\|");
+      };
+      var ths = Array.prototype.slice.call(tbl.querySelectorAll("thead th")).map(clean);
+      var rows = Array.prototype.slice.call(tbl.querySelectorAll("tbody tr")).map(function (tr) {
+        return Array.prototype.slice.call(tr.querySelectorAll("td")).map(clean);
+      });
+      var out = [
+        "### " + title,
+        "- **Source:** " + window.location.href,
+        "",
+        "| " + ths.join(" | ") + " |",
+        "|" + ths.map(function () { return "---"; }).join("|") + "|",
+      ];
+      rows.slice(0, 60).forEach(function (r) {
+        if (r.length === ths.length) out.push("| " + r.join(" | ") + " |");
+      });
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        var orig = btn.textContent;
+        navigator.clipboard.writeText(out.join("\n")).then(function () {
+          btn.textContent = "Copied MD!";
+          setTimeout(function () { btn.textContent = orig; }, 1800);
+        }).catch(function () {});
+      }
+    });
+  });
 })();
