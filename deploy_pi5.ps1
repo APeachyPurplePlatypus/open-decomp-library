@@ -127,6 +127,11 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /spool/capabilities.json"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
     labels:
       com.centurylinklabs.watchtower.enable: "false"
     logging:
@@ -153,6 +158,11 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /spool/capabilities.json"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
     labels:
       com.centurylinklabs.watchtower.enable: "false"
     logging:
