@@ -3,11 +3,16 @@ GitHub OAuth + PRG /keys + web contribution forms, verified machine-check badges
 static font/CSS/JS serving, and Desk + Pi Hub + GOG Shelves HTML UI."""
 from __future__ import annotations
 
+import base64
+import collections
+import hashlib
 import hmac
 import http.cookies
 import http.server
 import json
+import math
 import pathlib
+import re
 import secrets
 import threading
 import time
@@ -25,8 +30,8 @@ READ_TOOLS = {
     "pending_checks",
 }
 WRITE_TOOLS = {
-    "post_claim", "confirm", "post_check", "challenge", "applied",
-    "tried", "record_match", "create_section", "create_roadmap", "review_submit",
+    "post_claim", "amend_claim", "confirm", "post_check", "challenge", "resolve_challenge",
+    "retire_claim", "applied", "tried", "record_match", "create_section", "create_roadmap", "review_submit",
 }
 
 STATIC_DIR = pathlib.Path(__file__).resolve().parent / "static"
@@ -147,6 +152,48 @@ def _short_kit(kit_version: str) -> str:
     return s or "compiler"
 
 
+def safe_next(p: str | None) -> str:
+    """Only allow relative in-site redirects (blocks //evil.com, backslashes, CRLF)."""
+    if not isinstance(p, str) or not p.startswith("/") or p.startswith("//") or "\\" in p or "\n" in p or "\r" in p:
+        return "/"
+    return p
+
+
+class RateLimiter:
+    """Thread-safe sliding-window rate limiter (learned from f4decomp/board commit 88f5862)."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._hits: dict[tuple[Any, ...], collections.deque[float]] = collections.defaultdict(collections.deque)
+
+    def _prune(self, q: collections.deque[float], now: float, window: float) -> None:
+        cutoff = now - window
+        while q and q[0] <= cutoff:
+            q.popleft()
+
+    def allow(self, bucket: tuple[Any, ...], limit: int, window: float = 60.0) -> tuple[bool, int]:
+        if limit <= 0:
+            return True, 0
+        now = time.monotonic()
+        with self._lock:
+            q = self._hits[bucket]
+            self._prune(q, now, window)
+            if len(q) >= limit:
+                wait = max(1, int(math.ceil(window - (now - q[0]))))
+                return False, wait
+            q.append(now)
+            return True, 0
+
+    def used(self, bucket: tuple[Any, ...], window: float = 60.0) -> int:
+        now = time.monotonic()
+        with self._lock:
+            q = self._hits.get(bucket)
+            if not q:
+                return 0
+            self._prune(q, now, window)
+            return len(q)
+
+
 class LibraryApp:
     """Thread-safe application state holding SQLite path, profile, auth config, and optional facts DB."""
 
@@ -168,10 +215,18 @@ class LibraryApp:
             base_url=self._base_url, default_open=profile.public_read
         )
         self.oauth_opener = oauth_opener
+        self.limiter = RateLimiter()
         self.write_lock = threading.Lock()
         self._key_lock = threading.Lock()
         self._new_keys: dict[str, tuple[float, str, str]] = {}
         self._static_cache: dict[str, bytes] = {}
+        self._static_versions: dict[str, str] = {}
+        for name in ("style.css", "odl.js", "search.js"):
+            fp = STATIC_DIR / name
+            if fp.is_file():
+                blob = fp.read_bytes()
+                self._static_cache[name] = blob
+                self._static_versions[name] = hashlib.sha256(blob).hexdigest()[:12]
         conn = store.connect(self.db_path)
         try:
             store.init_db(conn, profile)
@@ -201,6 +256,53 @@ class LibraryApp:
                 return None
             self._static_cache[rel_path] = full.read_bytes()
         return self._static_cache[rel_path], ctype, cache_ctl
+
+    def asset_url(self, rel_path: str) -> str:
+        v = self._static_versions.get(rel_path)
+        return f"/static/{rel_path}?v={v}" if v else f"/static/{rel_path}"
+
+    def client_ip(self, headers, peer_ip: str) -> str:
+        if self.auth_cfg.trust_proxy:
+            fwd = headers.get("CF-Connecting-IP") or (headers.get("X-Forwarded-For") or "").split(",")[0].strip()
+            if fwd and re.match(r"^[0-9A-Fa-f:.]{2,45}$", fwd):
+                return fwd
+        return peer_ip
+
+    def check_rate_limit(self, key: dict[str, Any] | None, ip: str, *, is_write: bool) -> tuple[bool, int, str | None]:
+        ident = ("key", key["id"]) if key is not None else ("ip", ip)
+        ok, wait = self.limiter.allow(("req", ident), self.auth_cfg.rate_per_min)
+        if not ok:
+            return False, wait, "requests"
+        if is_write:
+            ok, wait = self.limiter.allow(("wrt", ident), self.auth_cfg.writes_per_min)
+            if not ok:
+                return False, wait, "writes"
+        return True, 0, None
+
+    def limit_error(self, which: str | None, wait: int) -> dict[str, Any]:
+        what = {
+            "requests": f"{self.auth_cfg.rate_per_min} API calls a minute",
+            "writes": f"{self.auth_cfg.writes_per_min} writes a minute",
+            "web": f"{self.auth_cfg.writes_per_min} web form writes a minute",
+        }.get(which or "", "rate limit")
+        return {
+            "ok": False,
+            "error": f"rate limit reached ({what}); retry in {wait} seconds.",
+            "limit": which or "requests",
+            "retry_after": wait,
+        }
+
+    def remaining_limits(self, key: dict[str, Any] | None, ip: str = "") -> dict[str, Any]:
+        ident = ("key", key["id"]) if key is not None else ("ip", ip or "anon")
+        return {
+            "requests_per_min": self.auth_cfg.rate_per_min,
+            "writes_per_min": self.auth_cfg.writes_per_min,
+            "per": "key" if key is not None else "ip",
+            "remaining": {
+                "requests_this_minute": max(0, self.auth_cfg.rate_per_min - self.limiter.used(("req", ident))),
+                "writes_this_minute": max(0, self.auth_cfg.writes_per_min - self.limiter.used(("wrt", ident))),
+            },
+        }
 
     # ------------------------------------------------------------------------ Auth, Sessions, Cookies, PRG Stash
 
@@ -291,7 +393,7 @@ class LibraryApp:
 
     # ------------------------------------------------------------------------ JSON / MCP Tools
 
-    def execute_tool(self, tool: str, data: dict[str, Any], key: dict[str, Any] | None) -> tuple[int, dict[str, Any]]:
+    def execute_tool(self, tool: str, data: dict[str, Any], key: dict[str, Any] | None, *, client_ip: str = "") -> tuple[int, dict[str, Any]]:
         if tool not in READ_TOOLS and tool not in WRITE_TOOLS:
             return 404, {"ok": False, "error": f"unknown tool {tool!r}"}
         if tool in WRITE_TOOLS:
@@ -315,6 +417,7 @@ class LibraryApp:
                 conn = self._conn()
                 try:
                     conn.execute("BEGIN IMMEDIATE")
+                    store.touch_api_key(conn, int(key["id"]), key.get("last_used_at"))
                     res = self._dispatch_write(conn, actor, tool, data)
                     conn.execute("COMMIT")
                     return 200, {"ok": True, **res}
@@ -331,18 +434,22 @@ class LibraryApp:
             return 401, {"ok": False, "error": "this shelf requires Authorization: Bearer <key>"}
         conn = self._conn()
         try:
-            res = self._dispatch_read(conn, key, tool, data)
+            if key is not None:
+                store.touch_api_key(conn, int(key["id"]), key.get("last_used_at"))
+            res = self._dispatch_read(conn, key, tool, data, client_ip=client_ip)
             return 200, {"ok": True, **res}
         except store.StoreError as e:
             return e.status, {"ok": False, "error": e.message, **e.extra}
         finally:
             conn.close()
 
-    def _dispatch_read(self, conn, key: dict[str, Any] | None, tool: str, data: dict[str, Any]) -> dict[str, Any]:
+    def _dispatch_read(self, conn, key: dict[str, Any] | None, tool: str, data: dict[str, Any], *, client_ip: str = "") -> dict[str, Any]:
         if tool == "whoami":
             return {
                 "login": key["login"] if key else "anonymous (public-read)",
                 "authenticated": key is not None,
+                "admin": bool(key["is_admin"]) if key else False,
+                "limits": self.remaining_limits(key, client_ip),
                 "profile": self.profile.to_dict(),
                 "facts_loaded": bool(self.facts_path and factsm.get_meta(self.facts_path)),
                 "read_tools": sorted(READ_TOOLS),
@@ -387,6 +494,8 @@ class LibraryApp:
     def _dispatch_write(self, conn, actor: store.Actor, tool: str, data: dict[str, Any]) -> dict[str, Any]:
         if tool == "post_claim":
             return {"claim": store.post_claim(conn, self.profile, actor, data)}
+        if tool == "amend_claim":
+            return {"claim": store.amend_claim(conn, actor, data)}
         if tool == "confirm":
             return {"claim": store.confirm_claim(conn, actor, data, is_machine=False)}
         if tool == "post_check":
@@ -395,6 +504,10 @@ class LibraryApp:
             return {"claim": store.confirm_claim(conn, actor, data, is_machine=True)}
         if tool == "challenge":
             return store.challenge_claim(conn, actor, data)
+        if tool == "resolve_challenge":
+            return {"claim": store.resolve_challenge(conn, actor, data)}
+        if tool == "retire_claim":
+            return {"claim": store.retire_claim(conn, actor, data)}
         if tool == "applied":
             return store.record_applied(conn, actor, data)
         if tool == "tried":
@@ -440,6 +553,7 @@ class LibraryApp:
         nav_html = (
             nav_a("/", "Shelves", "shelves")
             + nav_a("/catalog", "Catalog", "catalog", c_cnt)
+            + (nav_a(f"/catalog?author={urllib.parse.quote(str(user['login']))}", "My claims", "myclaims") if user else "")
             + nav_a("/search", "Search & Diff", "search")
             + nav_a("/sections", "Sections", "sections", s_cnt)
             + nav_a("/roadmaps", "Roadmaps", "roadmaps", r_cnt)
@@ -449,6 +563,8 @@ class LibraryApp:
         )
         if user:
             nav_html += nav_a("/keys", "API Keys", "keys")
+            if user.get("is_admin"):
+                nav_html += nav_a("/audit", "Audit", "audit")
 
         t_dark = "true" if theme == "dark" else "false"
         t_light = "true" if theme == "light" else "false"
@@ -460,7 +576,7 @@ class LibraryApp:
             auth_html = (
                 '<span class="who">'
                 '<a class="btn primary sm" href="/new">+ New claim</a>'
-                f'<span class="pill sec">{ui.esc(user["login"])}</span>'
+                f'<a class="pill sec" href="/catalog?author={ui.esc(urllib.parse.quote(str(user["login"])))}">{ui.esc(user["login"])}</a>'
                 f'<form method="post" action="/logout"><input type="hidden" name="csrf" value="{ui.esc(user["csrf"])}">'
                 '<button type="submit" class="btn sm">Sign out</button></form>'
                 '</span>'
@@ -478,7 +594,7 @@ class LibraryApp:
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{ui.esc(title)} — {ui.esc(p.title)}</title>
-<link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="{ui.esc(self.asset_url('style.css'))}">
 </head>
 <body>
 <header class="top">
@@ -515,7 +631,7 @@ class LibraryApp:
   <div class="phead"><input id="odl-pinput" type="search" placeholder="Jump to project shelf, compiler section, claim L0001, roadmap..." autocomplete="off"></div>
   <ul id="odl-plist"></ul>
 </dialog>
-<script src="/static/odl.js" defer></script>{"".join(f'<script src="/static/{ui.esc(sc)}" defer></script>' for sc in extra_scripts)}
+<script src="{ui.esc(self.asset_url('odl.js'))}" defer></script>{"".join(f'<script src="{ui.esc(self.asset_url(sc))}" defer></script>' for sc in extra_scripts)}
 </body></html>"""
         return doc.encode("utf-8")
 
@@ -792,12 +908,14 @@ class LibraryApp:
         try:
             sec_f = (query.get("section") or [""])[0]
             isa_f = (query.get("isa") or [""])[0]
-            claims = store.list_claims(conn, {"section": sec_f, "isa": isa_f, "limit": 200})
+            author_f = (query.get("author") or [""])[0].strip()
+            claims = store.list_claims(conn, {"section": sec_f, "isa": isa_f, "author": author_f, "limit": 200})
             secs = store.list_sections(conn)
         finally:
             conn.close()
 
-        chips_html = ['<a class="chip" href="/catalog"' + (' aria-current="true"' if not sec_f and not isa_f else "") + '>All</a>']
+        is_mine = bool(user and author_f and author_f.lower() == str(user["login"]).lower())
+        chips_html = ['<a class="chip" href="/catalog"' + (' aria-current="true"' if not sec_f and not isa_f and not author_f else "") + '>All</a>']
         for s in secs:
             if s["claim_count"] > 0 or s["slug"] == sec_f:
                 cur = ' aria-current="true"' if sec_f == s["slug"] else ""
@@ -805,7 +923,7 @@ class LibraryApp:
 
         rows_html = []
         for c in claims:
-            st_cls = "ok" if c["status"] == "confirmed" else ("bad" if c["status"] == "disputed" else "warn")
+            st_cls = "ok" if c["status"] == "confirmed" else ("bad" if c["status"] in ("disputed", "retired") else "warn")
             sec_pills = "".join(f'<a class="pill sec" href="/catalog?section={ui.esc(s)}">{ui.esc(s)}</a>' for s in c["sections"])
             sym_pills = "".join(f'<span class="pill">{ui.esc(s)}</span>' for s in c["symptoms"])
             mc = c.get("latest_machine_check")
@@ -827,9 +945,18 @@ class LibraryApp:
             )
 
         new_btn = '<a class="btn primary sm" href="/new">+ New claim</a>' if user else ""
+        h1_txt = "Your Claims" if is_mine else "Claims Catalog"
+        sub_bits = []
+        if author_f:
+            sub_bits.append(f"Author {author_f}")
+        if sec_f:
+            sub_bits.append(f"Section {sec_f}")
+        if isa_f:
+            sub_bits.append(f"ISA {isa_f}")
+        sub_txt = " · ".join(sub_bits) if sub_bits else "All verified compiler & decompilation claims"
         head = (
             '<div class="head">'
-            f'<div><h1>Claims Catalog</h1><div class="sub">' + (f'Filtered by section {ui.esc(sec_f)}' if sec_f else 'All verified compiler & decompilation claims') + '</div></div>'
+            f'<div><h1>{ui.esc(h1_txt)}</h1><div class="sub">{ui.esc(sub_txt)} ({len(claims)} shown)</div></div>'
             f'<div class="side">{new_btn}<div class="seg" role="group" aria-label="View">'
             '<a href="/">Shelves</a><a href="/catalog" aria-current="page">Catalog table</a>'
             '</div></div></div>'
@@ -845,7 +972,7 @@ class LibraryApp:
             + ("".join(rows_html) or '<tr><td colspan="6" class="muted">No claims match this filter yet.</td></tr>')
             + '</tbody></table></div></div></div>'
         )
-        return self._page("Catalog", body, "catalog", theme, density, user=user)
+        return self._page(h1_txt, body, "myclaims" if is_mine else "catalog", theme, density, user=user)
 
     def render_shelf_detail(self, profile_id: str, theme: str, density: str, *, user: dict[str, Any] | None = None) -> tuple[int, bytes]:
         try:
@@ -1044,8 +1171,14 @@ class LibraryApp:
                 '<label class="fld">Reason<textarea name="reason" required placeholder="Why does this claim fail or mislead?"></textarea></label>'
                 f'{cp_hint}'
                 '<button type="submit" class="btn bad">Submit challenge</button></form></details></div></div>'
-            )
-            actions_html = confirm_block + applied_block + challenge_block
+            ) if c["status"] not in ("retired", "superseded") else ""
+            retire_block = (
+                '<div class="card"><div class="body"><details class="fold"><summary>Admin: retire claim</summary>'
+                f'<form class="f" method="post" action="/claim/{ui.esc(c["id"])}/retire">{csrf_in}'
+                '<label class="fld">Retirement reason<input type="text" name="reason" required maxlength="500" placeholder="Duplicate of L0001 / superseded / invalid"></label>'
+                '<button type="submit" class="btn bad">Retire claim</button></form></details></div></div>'
+            ) if (user.get("is_admin") and c["status"] not in ("retired", "superseded")) else ""
+            actions_html = confirm_block + applied_block + challenge_block + retire_block
         else:
             actions_html = (
                 '<div class="card"><div class="body">'
@@ -1323,7 +1456,16 @@ class LibraryApp:
         )
         return self._page("Rubric", body, "rubric", theme, density, user=user)
 
-    def render_login(self, theme: str, density: str, *, user: dict[str, Any] | None = None, notice: tuple[str, str] | None = None) -> bytes:
+    def render_login(
+        self,
+        theme: str,
+        density: str,
+        *,
+        user: dict[str, Any] | None = None,
+        notice: tuple[str, str] | None = None,
+        next_path: str = "/",
+    ) -> bytes:
+        nxt = safe_next(next_path)
         if user:
             body = (
                 '<div class="head"><div><h1>Signed In</h1>'
@@ -1337,11 +1479,12 @@ class LibraryApp:
 
         cards = []
         if self.auth_cfg.github_configured:
+            gh_href = "/auth/github" + (f"?next={urllib.parse.quote(nxt)}" if nxt != "/" else "")
             cards.append(
                 '<div class="card"><header><h2>Sign in with GitHub</h2></header><div class="body">'
                 '<p class="small muted">Uses OAuth scope <code class="mono">read:user</code> only to read your GitHub username and numeric ID. '
                 'GitHub&rsquo;s access token is discarded immediately and never stored.</p>'
-                '<a class="btn primary" href="/auth/github">Continue with GitHub</a>'
+                f'<a class="btn primary" href="{ui.esc(gh_href)}">Continue with GitHub</a>'
                 '</div></div>'
             )
         else:
@@ -1360,6 +1503,7 @@ class LibraryApp:
                 '<div class="card"><header><h2>Local Development Sign-In</h2><span class="pill warn">127.0.0.1 only</span></header><div class="body">'
                 '<p class="small muted">Enabled only because <code class="mono">ODL_DEV_LOGIN=1</code> is bound to loopback.</p>'
                 '<form class="f" method="post" action="/dev-login">'
+                f'<input type="hidden" name="next" value="{ui.esc(nxt)}">'
                 '<label class="fld">Username<input type="text" name="login" required value="dev" placeholder="alice"></label>'
                 '<div><button type="submit" class="btn primary">Sign in locally</button></div>'
                 '</form></div></div>'
@@ -1370,6 +1514,36 @@ class LibraryApp:
             f'<div class="stack">{"".join(cards)}</div>'
         )
         return self._page("Sign in", body, "login", theme, density, user=None, notice=notice)
+
+    def render_audit(self, theme: str, density: str, *, user: dict[str, Any]) -> bytes:
+        conn = self._conn()
+        try:
+            entries = store.list_audit(conn, limit=200)
+        finally:
+            conn.close()
+        rows = []
+        for a in entries:
+            st_pill = '<span class="pill ok">ok</span>' if a["ok"] else '<span class="pill bad">err</span>'
+            tgt = a["target"] or ""
+            tgt_html = f"<a class='mono' href='/claim/{ui.esc(tgt)}'>{ui.esc(tgt)}</a>" if re.match(r"^L\d{4,}$", tgt) else f"<span class='mono'>{ui.esc(tgt or '—')}</span>"
+            who = a["login"] or "—"
+            if a.get("key_label"):
+                who = f"{who} ({a['key_label']})"
+            rows.append(
+                f"<tr><td class='small muted mono'>{ui.esc((a['ts'] or '')[:19].replace('T', ' '))}</td>"
+                f"<td class='small'>{ui.esc(who)}</td>"
+                f"<td class='mono small'>{ui.esc(a['action'])}</td>"
+                f"<td>{tgt_html}</td><td>{st_pill}</td>"
+                f"<td class='small muted'>{ui.esc(a['detail'] or '')}</td></tr>"
+            )
+        body = (
+            '<div class="head"><div><h1>Admin Audit Log</h1><div class="sub">Append-only record of logins, API writes, retirements, and challenges (latest 200).</div></div></div>'
+            '<div class="card"><div class="body"><div class="tablewrap">'
+            '<table class="grid"><thead><tr><th>UTC Time</th><th>Actor / Key</th><th>Action</th><th>Target</th><th>Status</th><th>Detail</th></tr></thead>'
+            f'<tbody>{"".join(rows) or "<tr><td colspan=6 class=muted>No audit records yet.</td></tr>"}</tbody></table>'
+            '</div></div></div>'
+        )
+        return self._page("Audit", body, "audit", theme, density, user=user)
 
     def render_keys(
         self,
@@ -1419,6 +1593,7 @@ class LibraryApp:
             rows.append(
                 f"<tr><td class='mono'><strong>{ui.esc(k['key_id'])}</strong></td>"
                 f"<td>{ui.esc(k['label'])}</td><td>{role_pill}</td><td>{st_cell}</td>"
+                f"<td class='r small muted'>{ui.uk_date(k['last_used_at'])}</td>"
                 f"<td class='r small muted'>{ui.uk_date(k['created_at'])}</td><td class='r'>{act_cell}</td></tr>"
             )
 
@@ -1427,8 +1602,8 @@ class LibraryApp:
             + reveal_html
             + '<div class="split"><div class="stack">'
             + '<div class="card"><header><h2>Your Keys</h2></header><div class="body"><div class="tablewrap">'
-            + '<table class="grid"><thead><tr><th>Key ID</th><th>Label</th><th>Role</th><th>Status</th><th class="r">Created</th><th class="r">Action</th></tr></thead>'
-            + f'<tbody>{"".join(rows) or "<tr><td colspan=6 class=muted>No keys minted yet.</td></tr>"}</tbody></table></div></div></div>'
+            + '<table class="grid"><thead><tr><th>Key ID</th><th>Label</th><th>Role</th><th>Status</th><th class="r">Last used</th><th class="r">Created</th><th class="r">Action</th></tr></thead>'
+            + f'<tbody>{"".join(rows) or "<tr><td colspan=7 class=muted>No keys minted yet.</td></tr>"}</tbody></table></div></div></div>'
             + '<div class="card"><header><h2>CLI &amp; Agent Usage</h2></header><div class="body">'
             + f'<pre>export ODL_URL={ui.esc(self.base_url)}\nexport ODL_API_KEY=odl_...\npython -m odl diff --isa {ui.esc(self.profile.default_isa)} diff.json --query</pre>'
             + '</div></div>'
@@ -1445,8 +1620,17 @@ class LibraryApp:
 
 def make_handler(app: LibraryApp):
     class Handler(http.server.BaseHTTPRequestHandler):
+        server_version = "odl"
+        sys_version = ""
+
+        def version_string(self):
+            return "odl"
+
         def log_message(self, fmt, *args):
             pass
+
+        def _peer_ip(self) -> str:
+            return app.client_ip(self.headers, self.client_address[0] if self.client_address else "127.0.0.1")
 
         def _send(self, status: int, body: bytes, ctype: str, extra_headers: list[tuple[str, str]] | None = None):
             self.send_response(status)
@@ -1455,14 +1639,29 @@ def make_handler(app: LibraryApp):
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("X-Frame-Options", "DENY")
             self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Cross-Origin-Opener-Policy", "same-origin")
+            self.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
             self.send_header(
                 "Content-Security-Policy",
-                "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:",
+                "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; "
+                "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
             )
-            for k, v in extra_headers or ():
+            hdrs = list(extra_headers or ())
+            if not any(k.lower() == "cache-control" for k, _ in hdrs):
+                self.send_header("Cache-Control", "no-store")
+            for k, v in hdrs:
                 self.send_header(k, v)
             self.end_headers()
-            self.wfile.write(body)
+            if self.command != "HEAD":
+                try:
+                    self.wfile.write(body)
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                    self.close_connection = True
+
+        def do_HEAD(self):
+            self._send(405, b"", "text/plain; charset=utf-8", [("Allow", "GET, POST")])
+
+        do_PUT = do_DELETE = do_PATCH = do_OPTIONS = do_HEAD
 
         def _redirect(self, location: str, status: int = 303, extra_headers: list[tuple[str, str]] | None = None):
             hdrs = [("Location", location)] + list(extra_headers or ())
@@ -1489,13 +1688,25 @@ def make_handler(app: LibraryApp):
             if not app.verify_csrf(user, form):
                 self._send(403, app._page("Invalid CSRF token", '<div class="card"><div class="body">Security token missing or expired. Reload the page and try again.</div></div>', "login", theme, density, user=user), "text/html; charset=utf-8")
                 return None, ""
+            ok, wait = app.limiter.allow(("web", user["id"]), app.auth_cfg.writes_per_min)
+            if not ok:
+                self._send(429, app._page("Rate limited", f'<div class="card"><div class="body">Too many writes; retry in {wait} seconds.</div></div>', "catalog", theme, density, user=user), "text/html; charset=utf-8", [("Retry-After", str(wait))])
+                return None, ""
             return user, tok
 
         def do_GET(self):
+            if len(self.path) > 4096:
+                return self._send(414, b"URI too long", "text/plain; charset=utf-8")
             u = urllib.parse.urlsplit(self.path)
             path = urllib.parse.unquote(u.path) or "/"
             query = urllib.parse.parse_qs(u.query)
             theme, density = _read_prefs(self.headers)
+
+            if path == "/robots.txt":
+                return self._send(200, b"User-agent: *\nAllow: /\n", "text/plain; charset=utf-8", [("Cache-Control", "public, max-age=86400")])
+
+            if path.startswith("/api/v1/") or path == "/mcp":
+                return self._send_json(405, {"ok": False, "error": "use POST with a JSON body"}, [("Allow", "POST")])
 
             if path.startswith("/static/"):
                 st_res = app.get_static(path[8:])
@@ -1533,14 +1744,17 @@ def make_handler(app: LibraryApp):
 
             # Auth endpoints (always reachable, even on private shelves)
             if path == "/login":
-                return self._send(200, app.render_login(theme, density, user=user), "text/html; charset=utf-8")
+                nxt = safe_next((query.get("next") or ["/"])[0])
+                return self._send(200, app.render_login(theme, density, user=user, next_path=nxt), "text/html; charset=utf-8")
 
             if path == "/auth/github":
                 if not app.auth_cfg.github_configured:
                     return self._send(503, app.render_login(theme, density, notice=("bad", "GitHub OAuth is not configured on this server.")), "text/html; charset=utf-8")
                 state = secrets.token_urlsafe(24)
+                nxt = safe_next((query.get("next") or ["/"])[0])
+                nxt_b64 = base64.urlsafe_b64encode(nxt.encode("utf-8")).decode("ascii").rstrip("=")
                 url = authm.github_authorize_url(app.auth_cfg, state)
-                ck = app.make_cookie(app.auth_cfg.oauth_cookie_name, state, max_age=600)
+                ck = app.make_cookie(app.auth_cfg.oauth_cookie_name, f"{state}.{nxt_b64}", max_age=600)
                 return self._redirect(url, status=302, extra_headers=[("Set-Cookie", ck)])
 
             if path == "/auth/callback":
@@ -1552,13 +1766,20 @@ def make_handler(app: LibraryApp):
                     return self._send(400, app.render_login(theme, density, notice=("bad", f"GitHub sign-in cancelled: {err_txt}")), "text/html; charset=utf-8", [clr_oauth])
                 code = (query.get("code") or [""])[0].strip()
                 state = (query.get("state") or [""])[0].strip()
-                want_state = _read_cookies(self.headers).get(app.auth_cfg.oauth_cookie_name) or ""
+                raw_cookie = _read_cookies(self.headers).get(app.auth_cfg.oauth_cookie_name) or ""
+                want_state, _, nxt_b64 = raw_cookie.partition(".")
                 if not code or not state or not want_state or not hmac.compare_digest(state, want_state):
                     return self._send(400, app.render_login(theme, density, notice=("bad", "Invalid or expired OAuth state. Please try signing in again.")), "text/html; charset=utf-8", [clr_oauth])
+                try:
+                    nxt = safe_next(base64.urlsafe_b64decode(nxt_b64 + "=" * (-len(nxt_b64) % 4)).decode("utf-8")) if nxt_b64 else "/"
+                except Exception:
+                    nxt = "/"
                 try:
                     gid, login, gh_created = authm.exchange_github_code(app.auth_cfg, code, opener=app.oauth_opener)
                 except Exception as e:
                     return self._send(502, app.render_login(theme, density, notice=("bad", f"GitHub authentication failed: {e}")), "text/html; charset=utf-8", [clr_oauth])
+                if not isinstance(login, str) or not login or not isinstance(gid, int) or gid <= 0:
+                    return self._send(502, app.render_login(theme, density, notice=("bad", "GitHub returned an unexpected user record.")), "text/html; charset=utf-8", [clr_oauth])
                 with app.write_lock:
                     conn = app._conn()
                     try:
@@ -1571,35 +1792,47 @@ def make_handler(app: LibraryApp):
                             trust_all=app.auth_cfg.trust_all,
                         )
                         raw_tok, _ = store.create_session(conn, int(member["id"]), days=app.auth_cfg.session_days)
+                        actor = store.Actor(member_id=int(member["id"]), login=login, is_admin=bool(member["is_admin"]), via="web")
+                        store.log_audit(conn, actor, "login.github", login, True, self._peer_ip())
                         conn.execute("COMMIT")
                     except store.StoreError as e:
                         conn.execute("ROLLBACK")
+                        conn.execute("BEGIN IMMEDIATE")
+                        store.log_audit(conn, None, "login.refused", login, False, e.message)
+                        conn.execute("COMMIT")
                         return self._send(e.status, app.render_login(theme, density, notice=("bad", e.message)), "text/html; charset=utf-8", [clr_oauth])
                     finally:
                         conn.close()
                 set_sess = ("Set-Cookie", app.make_cookie(app.auth_cfg.session_cookie_name, raw_tok, max_age=app.auth_cfg.session_days * 86400))
-                return self._redirect("/", status=303, extra_headers=[clr_oauth, set_sess])
+                return self._redirect(nxt, status=303, extra_headers=[clr_oauth, set_sess])
 
             # Private shelf gate (allows Bearer key OR valid browser session)
             if not app.profile.public_read and app.authenticate(self.headers) is None and user is None:
                 if "text/html" in (self.headers.get("Accept") or ""):
-                    return self._redirect("/login", status=303)
+                    return self._redirect("/login?next=" + urllib.parse.quote(path), status=303)
                 return self._send_json(401, {"ok": False, "error": "private shelf: pass Authorization: Bearer <key>"})
 
             if path == "/keys":
                 if not user:
-                    return self._redirect("/login", status=303)
+                    return self._redirect("/login?next=/keys", status=303)
                 reveal = app.take_new_key(session_tok)
                 return self._send(200, app.render_keys(theme, density, user=user, reveal=reveal), "text/html; charset=utf-8", [("Cache-Control", "no-store")])
 
+            if path == "/audit":
+                if not user:
+                    return self._redirect("/login?next=/audit", status=303)
+                if not user.get("is_admin"):
+                    return self._send(403, app._page("Forbidden", '<div class="card"><div class="body">Only an admin can view the audit log.</div></div>', "audit", theme, density, user=user), "text/html; charset=utf-8")
+                return self._send(200, app.render_audit(theme, density, user=user), "text/html; charset=utf-8")
+
             if path == "/new":
                 if not user:
-                    return self._redirect("/login", status=303)
+                    return self._redirect("/login?next=/new", status=303)
                 return self._send(200, app.render_new_claim(theme, density, user=user), "text/html; charset=utf-8")
 
             if path == "/roadmaps/new":
                 if not user:
-                    return self._redirect("/login", status=303)
+                    return self._redirect("/login?next=/roadmaps/new", status=303)
                 return self._send(200, app.render_new_roadmap(theme, density, user=user), "text/html; charset=utf-8")
 
             if path == "/jump.json":
@@ -1633,23 +1866,30 @@ def make_handler(app: LibraryApp):
             return self._send(404, b"Not found", "text/plain; charset=utf-8")
 
         def do_POST(self):
+            if len(self.path) > 4096:
+                return self._send(414, b"URI too long", "text/plain; charset=utf-8")
             u = urllib.parse.urlsplit(self.path)
             path = urllib.parse.unquote(u.path) or "/"
             raw, too_large = self._read_body()
             if too_large:
                 return self._send_json(413, {"ok": False, "error": "request body too large (max 256 KB)"})
 
-            # 1. MCP & JSON API routes (Bearer auth)
+            peer_ip = self._peer_ip()
+
+            # 1. MCP & JSON API routes (Bearer auth + named sliding-window rate limits)
             if path == "/mcp":
                 key = app.authenticate(self.headers)
                 if not app.profile.public_read and key is None:
                     return self._send_json(401, {"ok": False, "error": "Authorization: Bearer <key> required for private shelf"},
                                            [("WWW-Authenticate", f'Bearer realm="odl-{app.profile.id}"')])
+                ok, wait, which = app.check_rate_limit(key, peer_ip, is_write=False)
+                if not ok:
+                    return self._send_json(429, app.limit_error(which, wait), [("Retry-After", str(wait))])
                 try:
                     payload = json.loads(raw.decode("utf-8"))
                 except (UnicodeDecodeError, ValueError):
                     return self._send_json(400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}})
-                exec_fn = lambda tname, targs: app.execute_tool(tname, targs, key)
+                exec_fn = lambda tname, targs: app.execute_tool(tname, targs, key, client_ip=peer_ip)
                 note = (app.profile.policy or {}).get("forbidden_note", "")
                 if isinstance(payload, list):
                     outs = [
@@ -1671,13 +1911,16 @@ def make_handler(app: LibraryApp):
             if path.startswith("/api/v1/"):
                 key = app.authenticate(self.headers)
                 tool = path[8:].strip("/")
+                ok, wait, which = app.check_rate_limit(key, peer_ip, is_write=(tool in WRITE_TOOLS))
+                if not ok:
+                    return self._send_json(429, app.limit_error(which, wait), [("Retry-After", str(wait))])
                 try:
                     data = json.loads(raw.decode("utf-8")) if raw else {}
                 except (UnicodeDecodeError, ValueError) as e:
                     return self._send_json(400, {"ok": False, "error": f"invalid JSON: {e}"})
                 if not isinstance(data, dict):
                     return self._send_json(400, {"ok": False, "error": "body must be a JSON object"})
-                st, obj = app.execute_tool(tool, data, key)
+                st, obj = app.execute_tool(tool, data, key, client_ip=peer_ip)
                 return self._send_json(st, obj)
 
             # 2. Browser HTML form POST routes (session cookie + CSRF)
@@ -1702,7 +1945,7 @@ def make_handler(app: LibraryApp):
                     finally:
                         conn.close()
                 ck = app.make_cookie(app.auth_cfg.session_cookie_name, raw_tok, max_age=app.auth_cfg.session_days * 86400)
-                return self._redirect("/", status=303, extra_headers=[("Set-Cookie", ck)])
+                return self._redirect(safe_next(_f1(form, "next", "/")), status=303, extra_headers=[("Set-Cookie", ck)])
 
             if path == "/logout":
                 user, tok = self._require_web_post(form, theme, density)
@@ -1825,7 +2068,7 @@ def make_handler(app: LibraryApp):
             if path.startswith("/claim/"):
                 rest = path[7:]
                 parts = rest.split("/", 1)
-                if len(parts) == 2 and parts[1] in ("confirm", "applied", "challenge"):
+                if len(parts) == 2 and parts[1] in ("confirm", "applied", "challenge", "retire"):
                     cid, act = parts
                     user, _ = self._require_web_post(form, theme, density)
                     if not user:
@@ -1839,6 +2082,11 @@ def make_handler(app: LibraryApp):
                                 "target": _f1(form, "target"),
                                 "verdict": _f1(form, "verdict"),
                                 "note": _f1(form, "note"),
+                            }))
+                        elif act == "retire":
+                            app.run_web_write(user, lambda conn, actor: store.retire_claim(conn, actor, {
+                                "id": cid,
+                                "reason": _f1(form, "reason"),
                             }))
                         elif act == "challenge":
                             cp_raw = _fraw(form, "counter_probe_json").strip()
@@ -1925,5 +2173,9 @@ def make_handler(app: LibraryApp):
     return Handler
 
 
+class ODLServer(http.server.ThreadingHTTPServer):
+    daemon_threads = True
+
+
 def create_server(app: LibraryApp, host: str = "127.0.0.1", port: int = 8080) -> http.server.ThreadingHTTPServer:
-    return http.server.ThreadingHTTPServer((host, port), make_handler(app))
+    return ODLServer((host, port), make_handler(app))

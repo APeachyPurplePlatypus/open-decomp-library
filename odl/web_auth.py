@@ -39,6 +39,9 @@ class AuthConfig:
     trust_all: bool = False
     dev_login_requested: bool = False
     session_days: int = 30
+    trust_proxy: bool = False
+    rate_per_min: int = 300
+    writes_per_min: int = 60
 
     @property
     def github_configured(self) -> bool:
@@ -77,6 +80,9 @@ class AuthConfig:
             trust_all=_flag(e.get("ODL_TRUST_ALL"), default=False),
             dev_login_requested=_flag(e.get("ODL_DEV_LOGIN"), default=False),
             session_days=max(1, int(e.get("ODL_SESSION_DAYS") or 30)),
+            trust_proxy=_flag(e.get("ODL_TRUST_PROXY"), default=False),
+            rate_per_min=max(1, int(e.get("ODL_RATE_PER_MIN") or 300)),
+            writes_per_min=max(1, int(e.get("ODL_WRITES_PER_MIN") or 60)),
         )
 
 

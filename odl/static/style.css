@@ -434,7 +434,7 @@ a.pill:hover { color: var(--ink); border-color: var(--line-strong); text-decorat
 
 .tablewrap { overflow-x: auto; }
 table.grid { width: 100%; border-collapse: collapse; }
-table.grid th, table.grid td { text-align: left; padding: 0.55rem 0.65rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+table.grid th, table.grid td { text-align: left; padding: 0.55rem 0.65rem; border-bottom: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
 table.grid th { color: var(--ink-3); font-size: 0.74rem; font-weight: 600; user-select: none; }
 table.grid[data-sort] th { cursor: pointer; }
 table.grid[data-sort] th:hover { color: var(--ink); }

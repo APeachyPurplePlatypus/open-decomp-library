@@ -142,10 +142,10 @@ class AuthFormsAndCheckerTests(unittest.TestCase):
                 st, _, _ = br.post_form("/dev-login", {"login": "hacker"})
                 self.assertEqual(st, 404)
 
-                # /keys redirects to /login when signed out
+                # /keys redirects to /login?next=/keys when signed out
                 st, hdrs, _ = br.get("/keys")
                 self.assertEqual(st, 303)
-                self.assertEqual(hdrs.get("Location"), "/login")
+                self.assertEqual(hdrs.get("Location"), "/login?next=/keys")
 
                 # Start OAuth -> 302 to stub GitHub with state cookie
                 st, hdrs, _ = br.get("/auth/github")

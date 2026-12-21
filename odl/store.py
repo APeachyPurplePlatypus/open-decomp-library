@@ -488,6 +488,33 @@ def revoke_api_key(conn: sqlite3.Connection, member_id: int, key_id: str, *, is_
     return True
 
 
+def touch_api_key(conn: sqlite3.Connection, key_pk: int, last_used_at: str | None = None, *, min_interval: int = 60) -> None:
+    """Stamp api_keys.last_used_at at most once per `min_interval` seconds (best-effort, never fails reads)."""
+    cutoff = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=min_interval)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    if last_used_at and last_used_at > cutoff:
+        return
+    try:
+        conn.execute("UPDATE api_keys SET last_used_at = ? WHERE id = ?", (utc_now(), key_pk))
+    except sqlite3.OperationalError:
+        pass
+
+
+def log_audit(conn: sqlite3.Connection, actor: Actor | None, action: str, target: str, ok: bool, detail: str = "") -> None:
+    _log_audit(conn, actor, action, target, ok, detail)
+
+
+def list_audit(conn: sqlite3.Connection, limit: int = 200) -> list[dict[str, Any]]:
+    rows = conn.execute(
+        "SELECT a.*, m.login, k.label AS key_label "
+        "FROM audit a "
+        "LEFT JOIN members m ON m.id = a.member_id "
+        "LEFT JOIN api_keys k ON k.id = a.key_id "
+        "ORDER BY a.id DESC LIMIT ?",
+        (min(500, max(1, int(limit or 200))),),
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
 def create_session(conn: sqlite3.Connection, member_id: int, days: int = 30) -> tuple[str, str]:
     raw_tok = secrets.token_urlsafe(32)
     tok_hash = hashlib.sha256(raw_tok.encode("utf-8")).hexdigest()
@@ -830,6 +857,19 @@ def post_claim(conn: sqlite3.Connection, profile: profm.ProjectProfile, actor: A
     body = _check_clean("body", data.get("body"))
     if not body:
         raise StoreError(400, "'body' is required")
+
+    # Spam & placeholder title guards (learned from f4decomp/board commit 88c48d5)
+    if actor.harness not in ("seed", "odl init", "odl serve"):
+        if not actor.is_admin and re.match(r"^(?:TEST_FUN_\w+|FUN_(?:VERIFIED_TEST|EXACT_MATCH|TEST_SOLVED)\b)", title, re.I):
+            raise StoreError(400, "test placeholder titles are not accepted on the live library.")
+        day_ago = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        dup_n = conn.execute(
+            "SELECT COUNT(*) FROM claims WHERE author_id = ? AND LOWER(TRIM(title)) = LOWER(TRIM(?)) "
+            "AND status NOT IN ('retired','superseded') AND created_at >= ?",
+            (actor.member_id, title, day_ago),
+        ).fetchone()[0]
+        if dup_n >= 2:
+            raise StoreError(409, "duplicate title: you already have active claims with this exact title today; amend an existing claim instead.")
     kind = str(data.get("kind") or "inferred").strip().lower()
     if kind not in KINDS:
         raise StoreError(400, f"'kind' must be one of {KINDS}")
@@ -974,6 +1014,125 @@ def challenge_claim(conn: sqlite3.Connection, actor: Actor, data: dict[str, Any]
     _log_event(conn, "claim.challenge", cid, actor, f"{cid} challenged: {reason[:120]}")
     _log_audit(conn, actor, "challenge", cid, True)
     return {"challenge_id": cur.lastrowid, "claim": _hydrate_claim(conn, conn.execute("SELECT * FROM claims WHERE id = ?", (cid,)).fetchone(), full=True)}
+
+
+def retire_claim(conn: sqlite3.Connection, actor: Actor, data: dict[str, Any]) -> dict[str, Any]:
+    """Admins only: retire an active claim (and close open challenges as upheld) without deleting audit history."""
+    if not actor.is_admin:
+        raise StoreError(403, "only an admin can retire a claim directly.")
+    cid = resolve_claim_id(conn, str(data.get("id") or ""))
+    row = conn.execute("SELECT * FROM claims WHERE id = ?", (cid,)).fetchone()
+    if row["status"] in ("retired", "superseded"):
+        raise StoreError(409, f"claim {cid} is already {row['status']}.")
+    reason = _check_clean("reason", data.get("reason"))
+    if not reason or len(reason) > 2000:
+        raise StoreError(400, "retiring a claim requires a 'reason' (max 2000 chars).")
+    ts = utc_now()
+    new_rev = int(row["revision"]) + 1
+    conn.execute("UPDATE claims SET status = 'retired', revision = ?, updated_at = ? WHERE id = ?", (new_rev, ts, cid))
+    conn.execute(
+        "UPDATE challenges SET status = 'upheld', resolved_by = ?, resolution = ?, resolved_at = ? "
+        "WHERE claim_id = ? AND status = 'open'",
+        (actor.member_id, f"claim retired by admin: {reason}"[:2000], ts, cid),
+    )
+    snap = json.dumps({"status": "retired", "title": row["title"], "reason": reason})
+    conn.execute(
+        "INSERT INTO revisions(claim_id, revision, snapshot, editor_id, model, harness, reason, created_at) VALUES(?,?,?,?,?,?,?,?)",
+        (cid, new_rev, snap, actor.member_id, actor.model, actor.harness, f"retired by admin: {reason}"[:400], ts),
+    )
+    _log_event(conn, "claim.retire", cid, actor, f"{cid} retired by admin {actor.login}: {reason[:160]}")
+    _log_audit(conn, actor, "retire_claim", cid, True, reason[:200])
+    return _hydrate_claim(conn, conn.execute("SELECT * FROM claims WHERE id = ?", (cid,)).fetchone(), full=True)
+
+
+def amend_claim(conn: sqlite3.Connection, actor: Actor, data: dict[str, Any]) -> dict[str, Any]:
+    """Author or admin amends an active claim, bumping revision and recording an immutable snapshot."""
+    cid = resolve_claim_id(conn, str(data.get("id") or ""))
+    row = conn.execute("SELECT * FROM claims WHERE id = ?", (cid,)).fetchone()
+    if row["status"] in ("retired", "superseded"):
+        raise StoreError(409, f"claim {cid} is {row['status']} and cannot be amended.")
+    if row["author_id"] != actor.member_id and not actor.is_admin:
+        raise StoreError(403, "only the author or an admin can amend this claim.")
+    reason = _check_clean("reason", data.get("reason"))
+    if not reason:
+        raise StoreError(400, "amending a claim requires a 'reason'.")
+
+    title = _check_clean("title", data.get("title")) if data.get("title") is not None else row["title"]
+    if not title or len(title) > 200 or "\n" in title:
+        raise StoreError(400, "'title' must be a single line (max 200 chars).")
+    body = _check_clean("body", data.get("body")) if data.get("body") is not None else row["body"]
+    if not body:
+        raise StoreError(400, "'body' cannot be empty.")
+    fix = _check_clean("fix", data.get("fix")) if data.get("fix") is not None else row["fix"]
+    if len(fix) > 300 or "\n" in fix:
+        raise StoreError(400, "'fix' must be one line of at most 300 chars.")
+
+    pack = isam.load_pack(row["isa_pack"])
+    syms = json.loads(row["symptoms"] or "[]")
+    pats = json.loads(row["patterns"] or "[]")
+    if data.get("symptoms") is not None:
+        syms = [str(s).strip().lower() for s in (data.get("symptoms") or []) if str(s).strip()]
+        for s in syms:
+            if s not in set(pack.symptom_ids):
+                raise StoreError(400, f"symptom {s!r} not in ISA pack {pack.id!r}")
+    if data.get("patterns") is not None:
+        pats = [str(p).strip().lower() for p in (data.get("patterns") or []) if str(p).strip()]
+        for p in pats:
+            if p not in set(pack.pattern_ids):
+                raise StoreError(400, f"pattern {p!r} not in ISA pack {pack.id!r}")
+
+    probe_json = row["probe"]
+    if data.get("probe") is not None:
+        probe_json = json.dumps(_validate_probe_payload(data["probe"]))
+
+    ts = utc_now()
+    new_rev = int(row["revision"]) + 1
+    conn.execute(
+        "UPDATE claims SET title=?, body=?, fix=?, symptoms=?, patterns=?, probe=?, revision=?, updated_at=? WHERE id=?",
+        (title, body, fix, json.dumps(syms), json.dumps(pats), probe_json, new_rev, ts, cid),
+    )
+    secs = [r[0] for r in conn.execute("SELECT section_slug FROM claim_sections WHERE claim_id = ?", (cid,)).fetchall()]
+    tags = [r[0] for r in conn.execute("SELECT tag FROM claim_tags WHERE claim_id = ?", (cid,)).fetchall()]
+    snap = json.dumps({"title": title, "body": body, "fix": fix, "symptoms": syms, "patterns": pats, "sections": secs})
+    conn.execute(
+        "INSERT INTO revisions(claim_id, revision, snapshot, editor_id, model, harness, reason, created_at) VALUES(?,?,?,?,?,?,?,?)",
+        (cid, new_rev, snap, actor.member_id, actor.model, actor.harness, reason[:400], ts),
+    )
+    _fts_upsert(conn, "claim", cid, title, " ".join([cid] + secs + tags + syms + pats), f"{fix}\n{body}")
+    _log_event(conn, "claim.amend", cid, actor, f"{cid} rev {new_rev}: {reason[:160]}")
+    _log_audit(conn, actor, "amend_claim", cid, True, reason[:200])
+    return _hydrate_claim(conn, conn.execute("SELECT * FROM claims WHERE id = ?", (cid,)).fetchone(), full=True)
+
+
+def resolve_challenge(conn: sqlite3.Connection, actor: Actor, data: dict[str, Any]) -> dict[str, Any]:
+    """Admin or original challenger resolves an open challenge ('upheld' retires claim, 'dismissed' restores status)."""
+    ch_id = int(data.get("challenge_id") or 0)
+    ch = conn.execute("SELECT * FROM challenges WHERE id = ?", (ch_id,)).fetchone()
+    if not ch:
+        raise StoreError(404, f"challenge {ch_id} not found")
+    if ch["status"] != "open":
+        raise StoreError(409, f"challenge {ch_id} is already {ch['status']}")
+    if not actor.is_admin and ch["member_id"] != actor.member_id:
+        raise StoreError(403, "only an admin or the original challenger can resolve this challenge.")
+    outcome = str(data.get("outcome") or "").strip().lower()
+    if outcome not in ("upheld", "dismissed"):
+        raise StoreError(400, "outcome must be 'upheld' or 'dismissed'.")
+    resolution = _check_clean("resolution", data.get("resolution"))
+    if not resolution:
+        raise StoreError(400, "resolving a challenge requires a 'resolution'.")
+    ts = utc_now()
+    conn.execute(
+        "UPDATE challenges SET status = ?, resolved_by = ?, resolution = ?, resolved_at = ? WHERE id = ?",
+        (outcome, actor.member_id, resolution[:2000], ts, ch_id),
+    )
+    cid = ch["claim_id"]
+    if outcome == "upheld":
+        conn.execute("UPDATE claims SET status = 'retired', updated_at = ? WHERE id = ?", (ts, cid))
+    else:
+        _recompute_claim_status(conn, cid)
+    _log_event(conn, "challenge.resolve", cid, actor, f"Challenge #{ch_id} on {cid} {outcome}")
+    _log_audit(conn, actor, "resolve_challenge", cid, True, f"#{ch_id} {outcome}")
+    return _hydrate_claim(conn, conn.execute("SELECT * FROM claims WHERE id = ?", (cid,)).fetchone(), full=True)
 
 
 def record_applied(conn: sqlite3.Connection, actor: Actor, data: dict[str, Any]) -> dict[str, Any]:
@@ -1208,6 +1367,9 @@ def list_claims(conn: sqlite3.Connection, data: dict[str, Any] | None = None) ->
     if d.get("symptom"):
         where.append("c.symptoms LIKE ?")
         params.append(f'%"{str(d["symptom"]).strip().lower()}"%')
+    if d.get("author"):
+        where.append("EXISTS (SELECT 1 FROM members m WHERE m.id = c.author_id AND m.login = ? COLLATE NOCASE)")
+        params.append(str(d["author"]).strip())
     limit = min(200, max(1, int(d.get("limit") or 50)))
     rows = conn.execute(
         f"SELECT c.* FROM claims c WHERE {' AND '.join(where)} ORDER BY c.seq DESC LIMIT ?",

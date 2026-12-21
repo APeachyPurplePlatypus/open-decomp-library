@@ -59,6 +59,7 @@ services:
       ODL_BASE_URL: $BaseUrl
       ODL_ADMINS: `${ODL_ADMINS:-chaosen3}
       ODL_OPEN_MEMBERSHIP: `${ODL_OPEN_MEMBERSHIP:-1}
+      ODL_TRUST_PROXY: "1"
       GITHUB_CLIENT_ID: `${GITHUB_CLIENT_ID:-}
       GITHUB_CLIENT_SECRET: `${GITHUB_CLIENT_SECRET:-}
     ports:

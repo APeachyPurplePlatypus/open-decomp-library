@@ -236,6 +236,31 @@ def takedown(path: str | pathlib.Path) -> bool:
     return False
 
 
+def _containing_function(conn: sqlite3.Connection, addr: str) -> dict[str, Any] | None:
+    """If `addr` falls inside a known function body [start, start + size), return its info."""
+    if not addr.startswith("0x"):
+        return None
+    try:
+        a = int(addr, 16)
+    except ValueError:
+        return None
+    for r in conn.execute(
+        "SELECT target_ref, address, name, size FROM facts_functions "
+        "WHERE length(address) = ? AND address < ? ORDER BY address DESC LIMIT 4",
+        (len(addr), addr),
+    ).fetchall():
+        sz = r["size"] or 0
+        if sz <= 0:
+            continue
+        try:
+            start = int(r["address"], 16)
+        except ValueError:
+            continue
+        if start < a < start + sz:
+            return {"target": r["target_ref"], "address": r["address"], "name": r["name"], "size": sz, "offset": f"+0x{a - start:x}"}
+    return None
+
+
 def lookup_function(path: str | pathlib.Path, target: str) -> dict[str, Any]:
     conn = open_readonly(path)
     if conn is None:
@@ -247,6 +272,13 @@ def lookup_function(path: str | pathlib.Path, target: str) -> dict[str, Any]:
             "SELECT * FROM facts_functions WHERE target_ref = ? OR address = ? LIMIT 1", (tref, tref)
         ).fetchone()
         if not row:
+            inside = _containing_function(conn, tref)
+            if inside:
+                raise store.StoreError(
+                    404,
+                    f"no function starts at {tref}; it is inside {inside['name']} ({inside['address']}, {inside['offset']}, {inside['size']} bytes)",
+                    {"inside": inside},
+                )
             raise store.StoreError(404, f"no symbol facts found for {tref}")
         fn = dict(row)
         for k in ("params", "locals", "inlined"):
@@ -290,19 +322,34 @@ def lookup_type(path: str | pathlib.Path, name: str) -> dict[str, Any]:
     try:
         raw = (name or "").strip()
         cleaned = re.sub(r"^(?:class|struct|union|enum)\s+", "", raw, flags=re.I)
+        cleaned = re.sub(r"^::", "", cleaned)
         cleaned = re.sub(r"^(?:RE|Spore)::", "", cleaned)
         row = conn.execute("SELECT * FROM facts_types WHERE name = ? COLLATE NOCASE LIMIT 1", (cleaned,)).fetchone()
         if not row:
+            esc = cleaned.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            # Prefer template instantiations (Foo<...>) before general prefix matches
             hints = [
                 r[0] for r in conn.execute(
-                    "SELECT name FROM facts_types WHERE name LIKE ? COLLATE NOCASE LIMIT 10", (cleaned + "%",)
+                    "SELECT DISTINCT name FROM facts_types WHERE name LIKE ? ESCAPE '\\' COLLATE NOCASE "
+                    "ORDER BY length(name), name LIMIT 10",
+                    (esc + "<%",),
                 ).fetchall()
             ]
+            if len(hints) < 10:
+                more = [
+                    r[0] for r in conn.execute(
+                        "SELECT DISTINCT name FROM facts_types WHERE name LIKE ? ESCAPE '\\' COLLATE NOCASE "
+                        "ORDER BY length(name), name LIMIT 10",
+                        (esc + "%",),
+                    ).fetchall()
+                ]
+                hints.extend(x for x in more if x not in hints)
+                hints = hints[:10]
             raise store.StoreError(404, f"type {raw!r} not found", {"did_you_mean": hints})
         d = dict(row)
         d["bases"] = json.loads(d["bases"] or "[]")
         d["fields"] = json.loads(d["fields"] or "[]")
-        if cleaned != raw:
+        if d["name"] != raw:
             d["resolved_from"] = raw
         return {"type": d}
     finally:
