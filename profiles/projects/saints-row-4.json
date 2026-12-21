@@ -1,0 +1,37 @@
+{
+  "id": "saints-row-4",
+  "title": "Saints Row IV (Re-Elected x64) Shelf",
+  "subtitle": "The Open Decompilation Library — Volition CTG Engine Win64 x64 Profile",
+  "mode": "project",
+  "public_read": true,
+  "default_isa": "x64-msvc",
+  "isa_packs": ["x64-msvc"],
+  "inherits_sections": ["x64/msvc", "x64/msvc-17.00", "mw/havok", "mw/bink", "mw/dinkumware"],
+  "oracles": ["byte-match", "asm-contrast"],
+  "upstream_repo": "",
+  "sections": [
+    {"slug": "x64/msvc", "kind": "toolchain", "title": "Win64 x64 MSVC", "arch": "x64", "compiler": "msvc", "isa_pack": "x64-msvc"},
+    {"slug": "mw/havok", "kind": "middleware", "title": "Havok Physics & Animation SDK", "arch": "x64", "compiler": "msvc", "isa_pack": "x64-msvc"},
+    {"slug": "mw/bink", "kind": "middleware", "title": "RAD Bink Video (binkw64.dll)", "arch": "x64", "compiler": "msvc", "isa_pack": "x64-msvc"},
+    {"slug": "mw/dinkumware", "kind": "middleware", "title": "Dinkumware C++ STL (MSVC)", "arch": "x64", "compiler": "msvc", "isa_pack": "x64-msvc"},
+    {"slug": "proj/saints-row-4", "kind": "project", "title": "Saints Row IV Re-Elected (Win64)", "arch": "x64", "compiler": "msvc", "isa_pack": "x64-msvc", "parent_slug": "x64/msvc"}
+  ],
+  "flag_variants": {
+    "default": "/O2 /Ob2 /Oi /Ot /GS- /MD /EHsc /GR",
+    "accepted": [
+      "/O2 /Ob2 /Oi /Ot /GS- /MD /EHsc /GR",
+      "/O2 /Ob2 /Oi /Ot /GS /MD /EHsc /GR"
+    ]
+  },
+  "policy": {
+    "forbidden_note": "Never post retail Saints Row IV binary bytes, disassembly listings, or proprietary game data. Share clean-room Win64 MSVC / Havok / Bink compiler quirks and synthetic probes only."
+  },
+  "rubric": {
+    "version": "sr4-x64-v1",
+    "summary": "Clean-room verification rubric for Saints Row IV Re-Elected (Win64 x64 MSVC, Volition CTG + Havok + Bink).",
+    "checks": [
+      {"id": "SR-1", "severity": "blocker", "title": "Clean-room Win64 MSVC provenance", "rule": "Zero retail binary dumps, disassembly listings, or copyrighted game assets in claims or probes."},
+      {"id": "SR-2", "severity": "blocker", "title": "Exact Win64 ABI compliance", "rule": "Preserve Microsoft x64 fastcall register assignment (rcx/rdx/r8/r9, xmm0-xmm3), 32-byte home space, and unwind metadata."}
+    ]
+  }
+}

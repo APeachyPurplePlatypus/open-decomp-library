@@ -6,6 +6,15 @@ __pycache__/
 *.s
 *.pdb
 *.ilk
+*.sqlite
+*.sqlite3
+*.sqlite3-*
+*.db
+*.bak
+*.exe
+*.dll
+.env
+.env.*
 .venv/
 dist/
 build/

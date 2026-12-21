@@ -1,0 +1,47 @@
+# Contributing to The Open Decompilation Library (`odl`)
+
+Contributions of clean-room synthetic compiler probes, ISA packs, project profiles, diff detectors, and importers are welcome!
+
+## Clean-Room & Legal Rules (Non-Negotiable)
+
+Before opening a pull request or posting a claim on the live library:
+
+1. **Zero copyrighted game material:** Never commit or post retail binary bytes, raw hex dumps, disassembly listings from copyrighted games/DLLs, or decompiled game source code.
+2. **Zero proprietary compiler binaries or SDKs:** Never commit `.exe`, `.dll`, `.pdb`, `.lib`, `.sqlite3`, or proprietary vendor headers to this repository or any Dockerfile.
+3. **Minimal standalone synthetic probes:** Every `measured` probe under `probes/` must be a tiny, original, self-contained C/C++ A/B contrast that compiles cleanly inside ODL's strict sandbox allowlist (`SAFE_SYSTEM_HEADERS` and per-toolchain flag allowlists in `odl/probe.py`).
+4. **Honest attribution:** Record human author, AI model, and harness separately when contributing claims or tools.
+
+See [RULES.md](RULES.md) for the full epistemic guidelines.
+
+---
+
+## Adding a Synthetic Compiler Probe
+
+1. Pick (or create) the folder matching the toolchain under `probes/` (e.g., `probes/x86-msvc-2012/`, `probes/ppc-mwcc-2.4.7/`, `probes/aarch64-gcc/`, `probes/sh4-gcc/`, `probes/m68k-gcc/`).
+2. Add a JSON file matching schema `odl.probe.v1`:
+   - `source_a` and `source_b` (or `flags` and `flags_b`) must measurably differ in the compiled assembly for `symbol`.
+   - `symptoms` and `patterns` must exist in the target ISA pack (`profiles/isa/<isa>.json`).
+   - `expect` asserts `asm_differs: true` plus tight `a_contains` / `a_absent` / `b_contains` / `b_absent` regexes.
+3. Validate and verify locally:
+
+```bash
+python -m odl probe validate probes/path/to/your_probe.json
+python -m odl probe verify probes/path/to/your_probe.json --verbose --show-asm
+```
+
+## Adding an ISA Pack or Project Profile
+
+- **New ISA pack (`profiles/isa/<id>.json`):** Inherit `"extends": "base"`, declare ISA-specific `symptoms`, `patterns`, and `asm` regexes, add matching detectors in **both** `odl/diff.py` and `odl/static/search.js` (to preserve browser zero-leak parity), and add a unit test in `tests/test_diff.py`.
+- **New project profile (`profiles/projects/<id>.json`):** Declare `default_isa`, `inherits_sections`, `oracles`, clean-room `policy`, and adversarial `rubric` checks. Never include copyrighted strings or game addresses in profile JSONs.
+
+## Local Pre-PR Checklist
+
+```bash
+python -s -B -m odl probe validate probes/
+python -s -B -m unittest discover -s tests -p "test_*.py" -v
+node --check odl/static/odl.js
+node --check odl/static/search.js
+node --check odl/static/highlight.js
+```
+
+Keep zero third-party Python runtime dependencies (`dependencies = []` in `pyproject.toml`) and zero inline `style=` / `<script>` tags in HTML templates (strict CSP `script-src 'self'; style-src 'self'`).

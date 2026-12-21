@@ -20,16 +20,19 @@ jobs:
       - name: Validate all clean-room synthetic probes
         run: python -m odl probe validate probes/
 
+      - name: Live-verify x64 GCC & Clang probes on runner compilers
+        run: python -m odl probe verify probes/x64-gcc/ --verbose
+
       - name: Run full stdlib test suite
         run: python -m unittest discover -s tests -p "test_*.py" -v
 
-      - name: Syntax-check vendored/progressive JS assets
+      - name: Syntax-check progressive JS assets
         run: |
           node --check odl/static/odl.js
           node --check odl/static/search.js
           node --check odl/static/highlight.js
 
-      - name: Clean-room repository hygiene check
+      - name: Clean-room repository hygiene & zero-network worker check
         run: |
           python -c "
           import pathlib, sys
@@ -38,10 +41,10 @@ jobs:
           for p in root.rglob('*'):
               if '.git' in p.parts or not p.is_file():
                   continue
-              if p.suffix.lower() in ('.sqlite', '.sqlite3', '.db', '.exe', '.dll', '.pdb'):
+              if p.suffix.lower() in ('.sqlite', '.sqlite3', '.db', '.exe', '.dll', '.pdb', '.env', '.key', '.pem'):
                   bad.append(str(p))
           if bad:
-              print('Forbidden binary/DB artifacts in repo:', bad, file=sys.stderr)
+              print('Forbidden binary/DB/secret artifacts in repo:', bad, file=sys.stderr)
               sys.exit(1)
           print('Clean-room hygiene check passed.')
           "

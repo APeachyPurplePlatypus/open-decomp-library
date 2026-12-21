@@ -934,7 +934,7 @@ class LibraryApp:
         fov = factsm.summary(self.facts_path, unit_limit=1) if self.facts_path else None
         fn_cnt = fov["counts"]["functions"] if fov else 0
 
-        proj_order = ("f4decomp", "fnvdecomp", "f3decomp", "oblivion", "spore", "nwn2-aesir", "nwn1", "msvc2012-c2")
+        proj_order = ("f4decomp", "fnvdecomp", "f3decomp", "oblivion", "spore", "nwn2-aesir", "nwn1", "msvc2012-c2", "saints-row-4")
         all_projs = [pid for pid in profm.list_profiles() if pid != "commons"]
         all_projs.sort(key=lambda pid: (proj_order.index(pid) if pid in proj_order else 99, pid))
         loaded_projs = [profm.load_profile(pid) for pid in all_projs]
