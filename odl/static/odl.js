@@ -11,14 +11,22 @@
     doc.cookie = name + "=" + encodeURIComponent(val) + "; path=/; max-age=31536000; SameSite=Lax";
   }
 
-  // ------------------------------------------------------------------ Theme & Density switches
+  // ------------------------------------------------------------------ Theme & Density switches (Enclave / RobCo / Daylight)
+  function normTheme(t) {
+    if (t === "dark") return "enclave";
+    return (t === "enclave" || t === "robco" || t === "light") ? t : "enclave";
+  }
   function applyTheme(t) {
-    root.setAttribute("data-theme", t);
-    try { localStorage.setItem("odl_theme", t); } catch (_) {}
-    setCookie("odl_theme", t);
+    var nt = normTheme(t);
+    root.setAttribute("data-theme", nt);
+    try { localStorage.setItem("odl_theme", nt); } catch (_) {}
+    setCookie("odl_theme", nt);
     doc.querySelectorAll("[data-set-theme]").forEach(function (b) {
-      b.setAttribute("aria-pressed", String(b.getAttribute("data-set-theme") === t));
+      b.setAttribute("aria-pressed", String(b.getAttribute("data-set-theme") === nt));
     });
+    try {
+      window.dispatchEvent(new CustomEvent("odl-theme-change", { detail: { theme: nt } }));
+    } catch (_) {}
   }
   function applyDensity(d) {
     root.setAttribute("data-density", d);
@@ -199,6 +207,7 @@
   doc.querySelectorAll("[data-open-palette]").forEach(function (b) {
     b.addEventListener("click", openPalette);
   });
+  window.addEventListener("odl-open-palette", openPalette);
   if (pinput) {
     pinput.addEventListener("input", function () { renderPalette(pinput.value); });
     pinput.addEventListener("keydown", function (e) {

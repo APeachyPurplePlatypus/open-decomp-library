@@ -50,105 +50,163 @@
   font-display: swap;
 }
 
-/* ------------------------------------------------------------------ Tokens: Dark default (GOG shelves + Pi Hub), Light matches f4decomp Desk */
-:root {
+/* ------------------------------------------------------------------ Tokens: Enclave Vault-Archive (default), RobCo Pip-Green, and Daylight Archive */
+:root, :root[data-theme="enclave"] {
   color-scheme: dark;
-  --page: #09090b;
-  --panel: #121215;
-  --panel-2: #1a1a1e;
-  --panel-3: #222227;
-  --line: #232328;
-  --line-strong: #33333a;
-  --ink: #f4f4f5;
-  --ink-2: #c4c4c9;
-  --ink-3: #8e8e96;
-  --accent: #4b8df0;
-  --accent-ink: #93bdf7;
-  --accent-wash: #15233a;
-  --accent-2: #ff7a1a;
-  --good: #34c759;
-  --warn: #f0a92a;
-  --bad: #f06b6b;
-  --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500;
-  --s5: #d55181; --s6: #0ca30c; --s7: #9085e9; --s8: #e66767;
-  --grid: #202024;
-  --sel: #1c3a5f;
-  --hatch-gap: rgb(0 0 0 / 0.35);
-  --track: #1f1f23;
-  --tint: 20%;
-  --card-shadow: none;
+  --page: #090c10;
+  --panel: #11161d;
+  --panel-2: #171e27;
+  --panel-3: #1f2834;
+  --line: #24303e;
+  --line-strong: #37495e;
+  --ink: #f1f4f8;
+  --ink-2: #c2cdd9;
+  --ink-3: #8395a8;
+  --accent: #eea638;
+  --accent-ink: #ffd180;
+  --accent-wash: #291e0d;
+  --accent-2: #4ab3f4;
+  --good: #3ed57a;
+  --warn: #f0b23a;
+  --bad: #f06565;
+  --s1: #4ab3f4; --s2: #e57a3c; --s3: #2bbf87; --s4: #eea638;
+  --s5: #dc6394; --s6: #3ed57a; --s7: #968cf0; --s8: #eb6a6a;
+  --grid: #1c242f;
+  --sel: #352814;
+  --hatch-gap: rgb(0 0 0 / 0.38);
+  --track: #1a222c;
+  --tint: 18%;
+  --card-shadow: 0 2px 10px rgb(0 0 0 / 0.28);
+  --hud-bg: rgb(11 16 22 / 0.84);
+  --hud-glow: 0 0 18px rgb(238 166 56 / 0.14);
+  --scan-alpha: 0.055;
 
-  /* GOG-inspired warm oak shelf plank tokens (dark theme) */
-  --shelf-top: #c28d54;
-  --shelf-surface-a: #9f6d3c;
-  --shelf-surface-b: #7b4e27;
-  --shelf-face-a: #68411f;
-  --shelf-face-b: #4b2d13;
-  --shelf-bevel: rgb(255 224 180 / 0.34);
-  --shelf-shadow: rgb(0 0 0 / 0.52);
-  --vol-bg: #17171b;
-  --vol-shadow: 0 4px 12px rgb(0 0 0 / 0.42);
-  --vol-hover-shadow: 0 10px 22px rgb(0 0 0 / 0.56);
+  /* Mahogany / walnut floor-to-ceiling library shelf planks (Enclave Archive) */
+  --shelf-top: #b98249;
+  --shelf-surface-a: #8f5c2d;
+  --shelf-surface-b: #683e1b;
+  --shelf-face-a: #512e13;
+  --shelf-face-b: #341c0b;
+  --shelf-bevel: rgb(255 224 176 / 0.34);
+  --shelf-shadow: rgb(0 0 0 / 0.58);
+  --vol-bg: #131921;
+  --vol-shadow: 0 4px 14px rgb(0 0 0 / 0.48);
+  --vol-hover-shadow: 0 10px 24px rgb(0 0 0 / 0.62);
 
   /* Prism C/C++ syntax tokens (dark, WCAG AA+) */
-  --code-kw: #ff8fb1;
-  --code-fn: #79b8ff;
+  --code-kw: #ff94b2;
+  --code-fn: #7dc4ff;
   --code-str: #7ee787;
-  --code-num: #f2cc60;
+  --code-num: #ffd180;
   --code-pp: #d2a8ff;
-  --code-cm: #8b949e;
-  --code-op: #c9d1d9;
+  --code-cm: #8b9bb0;
+  --code-op: #d2dbe6;
 
   --font-display: "Katagami Sans", "Segoe UI Variable Display", system-ui, -apple-system, sans-serif;
   --font-sans: "Katagami Text", "Katagami Sans", "Segoe UI Variable Text", system-ui, -apple-system, sans-serif;
   --font-mono: "Ioskeley Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
 }
 
+:root[data-theme="robco"] {
+  color-scheme: dark;
+  --page: #050c07;
+  --panel: #0a170e;
+  --panel-2: #102316;
+  --panel-3: #16301e;
+  --line: #1d4228;
+  --line-strong: #2f6c42;
+  --ink: #d9ffe4;
+  --ink-2: #93f2af;
+  --ink-3: #57a670;
+  --accent: #3eff7f;
+  --accent-ink: #8dffb3;
+  --accent-wash: #0e2e19;
+  --accent-2: #f0b840;
+  --good: #3eff7f;
+  --warn: #f0c24b;
+  --bad: #ff6b6b;
+  --s1: #3eff7f; --s2: #f0b840; --s3: #2be6b3; --s4: #c6e85a;
+  --s5: #7de39c; --s6: #3eff7f; --s7: #66d4ff; --s8: #ff7878;
+  --grid: #112618;
+  --sel: #174527;
+  --hatch-gap: rgb(0 0 0 / 0.42);
+  --track: #0e2215;
+  --tint: 18%;
+  --card-shadow: 0 0 18px rgb(62 255 127 / 0.06);
+  --hud-bg: rgb(5 15 9 / 0.88);
+  --hud-glow: 0 0 22px rgb(62 255 127 / 0.18);
+  --scan-alpha: 0.085;
+
+  /* Dark bunker walnut shelves under phosphor glow */
+  --shelf-top: #73885a;
+  --shelf-surface-a: #52633e;
+  --shelf-surface-b: #38462a;
+  --shelf-face-a: #29351e;
+  --shelf-face-b: #182112;
+  --shelf-bevel: rgb(160 255 190 / 0.24);
+  --shelf-shadow: rgb(0 0 0 / 0.65);
+  --vol-bg: #0c1b11;
+  --vol-shadow: 0 4px 14px rgb(0 0 0 / 0.55);
+  --vol-hover-shadow: 0 8px 22px rgb(62 255 127 / 0.14);
+
+  --code-kw: #8dffb3;
+  --code-fn: #66e0ff;
+  --code-str: #d6ff8a;
+  --code-num: #ffd975;
+  --code-pp: #a9f5c2;
+  --code-cm: #5c9e72;
+  --code-op: #b9f5cc;
+}
+
 :root[data-theme="light"] {
   color-scheme: light;
-  --page: #fbfbfa;
-  --panel: #f3f3f2;
-  --panel-2: #e9e9e7;
+  --page: #f7f4ec;
+  --panel: #efeae0;
+  --panel-2: #e6dfd2;
   --panel-3: #ffffff;
-  --line: #e4e4e1;
-  --line-strong: #d2d2ce;
-  --ink: #111111;
-  --ink-2: #4a4a48;
-  --ink-3: #686865;
-  --accent: #2a5fe0;
-  --accent-ink: #1d4bc0;
-  --accent-wash: #dfe8fb;
-  --accent-2: #eb6834;
-  --good: #0a7d0a;
-  --warn: #9a6200;
-  --bad: #c03030;
-  --s1: #2a78d6; --s2: #eb6834; --s3: #1baf7a; --s4: #eda100;
-  --s5: #e87ba4; --s6: #008300; --s7: #6250d6; --s8: #e34948;
-  --grid: #e3e3e0;
-  --sel: #cde2fb;
+  --line: #dbd4c5;
+  --line-strong: #c7beac;
+  --ink: #161412;
+  --ink-2: #46423c;
+  --ink-3: #6c665c;
+  --accent: #1f50b5;
+  --accent-ink: #163d8f;
+  --accent-wash: #dce6fa;
+  --accent-2: #b8701a;
+  --good: #0d7a36;
+  --warn: #945d00;
+  --bad: #bd2d2d;
+  --s1: #1f50b5; --s2: #c95a22; --s3: #14855c; --s4: #b8701a;
+  --s5: #b84273; --s6: #0d7a36; --s7: #5745c2; --s8: #c43d3d;
+  --grid: #e3ddd0;
+  --sel: #d2e2fa;
   --hatch-gap: rgb(255 255 255 / 0.55);
-  --track: #e6e6e4;
+  --track: #e2dcd0;
   --tint: 13%;
+  --card-shadow: 0 2px 8px rgb(40 30 15 / 0.06);
+  --hud-bg: rgb(247 244 236 / 0.88);
+  --hud-glow: 0 4px 16px rgb(40 30 15 / 0.10);
+  --scan-alpha: 0;
 
-  /* Warm birch/ash shelf plank tokens (light desk theme) */
-  --shelf-top: #e8cca4;
-  --shelf-surface-a: #d8b587;
-  --shelf-surface-b: #bf9866;
-  --shelf-face-a: #ae8757;
-  --shelf-face-b: #926d42;
-  --shelf-bevel: rgb(255 248 235 / 0.65);
+  /* Warm cathedral oak shelf plank tokens (Daylight Archive) */
+  --shelf-top: #e2c295;
+  --shelf-surface-a: #cea673;
+  --shelf-surface-b: #b38853;
+  --shelf-face-a: #9c7240;
+  --shelf-face-b: #7e592d;
+  --shelf-bevel: rgb(255 248 232 / 0.65);
   --shelf-shadow: rgb(60 40 15 / 0.16);
   --vol-bg: #ffffff;
   --vol-shadow: 0 3px 8px rgb(20 15 8 / 0.10);
   --vol-hover-shadow: 0 8px 18px rgb(20 15 8 / 0.16);
 
-  /* Prism C/C++ syntax tokens (light, >= 4.9:1 contrast on --page/#fbfbfa) */
-  --code-kw: #b31d28;
-  --code-fn: #1d4bc0;
-  --code-str: #116329;
-  --code-num: #7c4a03;
-  --code-pp: #6639ba;
-  --code-cm: #57606a;
+  /* Prism C/C++ syntax tokens (light, >= 4.9:1 contrast on --page/#f7f4ec) */
+  --code-kw: #a81823;
+  --code-fn: #1842a8;
+  --code-str: #0f5c26;
+  --code-num: #754400;
+  --code-pp: #5f32b0;
+  --code-cm: #525962;
   --code-op: #24292f;
 }
 
@@ -254,7 +312,9 @@ main { max-width: 1380px; margin: 0 auto; padding: 1.25rem 1.75rem 3rem; }
   margin-bottom: 1.5rem;
 }
 .card {
-  background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+  background: var(--panel); border: 1px solid var(--line);
+  border-top: 2px solid color-mix(in oklab, var(--accent) 28%, var(--line));
+  border-radius: 8px;
   box-shadow: var(--card-shadow); min-width: 0; display: flex; flex-direction: column;
 }
 .card > header {
@@ -623,7 +683,205 @@ pre code { background: none; padding: 0; border: 0; font-size: inherit; color: i
 .prov-grid .pk { font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--ink-3); }
 .prov-grid .pv { font-size: 0.82rem; color: var(--ink); word-break: break-word; }
 
+/* ------------------------------------------------------------------ Enclave Vault-Archive 3D Library Hall */
+.hall-stage {
+  position: relative;
+  height: clamp(500px, calc(100vh - 10.6rem), 840px);
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-top: 2px solid var(--accent);
+  background: radial-gradient(ellipse at 50% 35%, color-mix(in oklab, var(--accent) 12%, var(--panel)) 0%, var(--page) 78%);
+  box-shadow: var(--hud-glow), 0 18px 42px rgb(0 0 0 / 0.45);
+  margin-bottom: 1.5rem;
+  user-select: none;
+}
+.hall-canvas-host {
+  position: absolute; inset: 0; width: 100%; height: 100%; cursor: grab;
+}
+.hall-canvas-host.dragging { cursor: grabbing; }
+.hall-canvas-host.pointing { cursor: pointer; }
+.hall-canvas-host canvas { display: block; width: 100%; height: 100%; }
+
+/* Subtle Enclave/RobCo CRT scanline vignette overlay (zero pointer interference) */
+.hall-crt-scan {
+  position: absolute; inset: 0; pointer-events: none; z-index: 3;
+  background:
+    repeating-linear-gradient(
+      0deg,
+      transparent 0px,
+      transparent 2px,
+      rgb(0 0 0 / var(--scan-alpha)) 2px,
+      rgb(0 0 0 / var(--scan-alpha)) 4px
+    ),
+    radial-gradient(ellipse at center, transparent 58%, rgb(0 0 0 / 0.34) 100%);
+}
+:root[data-theme="light"] .hall-crt-scan {
+  background: radial-gradient(ellipse at center, transparent 68%, rgb(30 22 10 / 0.12) 100%);
+}
+
+/* Corner terminal brackets */
+.hall-stage::before, .hall-stage::after {
+  content: ""; position: absolute; width: 18px; height: 18px; pointer-events: none; z-index: 6;
+  border-color: var(--accent); border-style: solid; opacity: 0.72;
+}
+.hall-stage::before { top: 8px; left: 8px; border-width: 2px 0 0 2px; }
+.hall-stage::after { bottom: 8px; right: 8px; border-width: 0 2px 2px 0; }
+
+/* Top floating Enclave telemetry bar */
+.hall-hud-top {
+  position: absolute; top: 0.85rem; left: 1rem; right: 1rem; z-index: 5;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.55rem;
+  pointer-events: none;
+}
+.hall-hud-pill {
+  pointer-events: auto;
+  display: inline-flex; align-items: center; gap: 0.55rem;
+  padding: 0.38rem 0.75rem; border-radius: 6px;
+  background: var(--hud-bg); backdrop-filter: blur(8px);
+  border: 1px solid var(--line-strong);
+  font-family: var(--font-mono); font-size: 0.73rem; color: var(--ink-2);
+  box-shadow: var(--hud-glow);
+}
+.hall-hud-pill .dot-live {
+  width: 0.5rem; height: 0.5rem; border-radius: 999px; background: var(--good);
+  box-shadow: 0 0 8px var(--good); flex: none;
+}
+.hall-hud-pill strong { color: var(--accent-ink); font-weight: 600; letter-spacing: 0.03em; }
+.hall-hud-actions { pointer-events: auto; display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap; }
+.hall-btn {
+  display: inline-flex; align-items: center; gap: 0.35rem;
+  height: 1.95rem; padding: 0 0.7rem; border-radius: 5px;
+  border: 1px solid var(--line-strong); background: var(--hud-bg); backdrop-filter: blur(8px);
+  color: var(--ink); font-family: var(--font-mono); font-size: 0.72rem; cursor: pointer;
+  transition: border-color 140ms, background-color 140ms, color 140ms;
+}
+.hall-btn:hover { border-color: var(--accent); color: var(--accent-ink); text-decoration: none; }
+.hall-btn.active { background: var(--accent-wash); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+
+/* Hover Targeting Reticle Readout (bottom-left above dock) */
+.hall-reticle {
+  position: absolute; left: 1rem; bottom: 4.35rem; z-index: 5;
+  max-width: min(26rem, calc(100% - 2rem));
+  padding: 0.65rem 0.85rem; border-radius: 6px;
+  background: var(--hud-bg); backdrop-filter: blur(10px);
+  border: 1px solid var(--accent);
+  border-left: 3px solid var(--accent);
+  box-shadow: var(--hud-glow), 0 8px 24px rgb(0 0 0 / 0.45);
+  pointer-events: none;
+  opacity: 0; transform: translateY(6px);
+  transition: opacity 150ms ease, transform 150ms ease;
+}
+.hall-reticle[data-visible="true"] { opacity: 1; transform: none; }
+.hall-reticle .hr-top {
+  display: flex; align-items: center; justify-content: space-between; gap: 0.5rem;
+  font-family: var(--font-mono); font-size: 0.71rem; color: var(--accent-ink); margin-bottom: 0.25rem;
+}
+.hall-reticle .hr-title { font-family: var(--font-display); font-size: 0.92rem; font-weight: 600; color: var(--ink); line-height: 1.25; }
+.hall-reticle .hr-fix { margin-top: 0.25rem; font-size: 0.75rem; color: var(--ink-2); line-height: 1.35; }
+.hall-reticle .hr-cta { margin-top: 0.35rem; font-family: var(--font-mono); font-size: 0.68rem; color: var(--ink-3); text-transform: uppercase; letter-spacing: 0.05em; }
+
+/* Bottom Bay Teleport Terminal Dock */
+.hall-dock {
+  position: absolute; left: 1rem; right: 1rem; bottom: 0.85rem; z-index: 5;
+  display: flex; align-items: center; justify-content: space-between; gap: 0.55rem; flex-wrap: wrap;
+  pointer-events: none;
+}
+.hall-bays {
+  pointer-events: auto;
+  display: flex; align-items: center; gap: 0.3rem; flex-wrap: wrap;
+  padding: 0.28rem; border-radius: 7px;
+  background: var(--hud-bg); backdrop-filter: blur(8px);
+  border: 1px solid var(--line-strong);
+}
+.hall-bays button {
+  border: 1px solid transparent; background: transparent; color: var(--ink-2);
+  border-radius: 5px; padding: 0.28rem 0.58rem;
+  font-family: var(--font-mono); font-size: 0.71rem; cursor: pointer;
+  transition: background-color 140ms, border-color 140ms, color 140ms;
+}
+.hall-bays button:hover { color: var(--ink); background: color-mix(in oklab, var(--panel-3) 70%, transparent); }
+.hall-bays button[aria-pressed="true"] {
+  background: var(--accent-wash); border-color: var(--accent); color: var(--accent-ink); font-weight: 600;
+}
+.hall-hint {
+  pointer-events: auto;
+  padding: 0.32rem 0.65rem; border-radius: 6px;
+  background: var(--hud-bg); backdrop-filter: blur(8px);
+  border: 1px solid var(--line);
+  font-family: var(--font-mono); font-size: 0.69rem; color: var(--ink-3);
+}
+.hall-hint kbd {
+  padding: 0 4px; border-radius: 3px; border: 1px solid var(--line-strong);
+  background: var(--panel-2); color: var(--ink-2); font-size: 0.66rem;
+}
+
+/* Right Slide-Out Enclave Terminal Book Reader Drawer */
+.hall-drawer {
+  position: absolute; top: 3.4rem; right: 0.9rem; bottom: 4.1rem; z-index: 7;
+  width: min(26.5rem, calc(100% - 1.8rem));
+  display: flex; flex-direction: column;
+  border-radius: 8px;
+  background: var(--hud-bg); backdrop-filter: blur(14px);
+  border: 1px solid var(--accent);
+  border-top: 3px solid var(--accent);
+  box-shadow: -8px 14px 36px rgb(0 0 0 / 0.58), var(--hud-glow);
+  transform: translateX(calc(100% + 1.5rem));
+  opacity: 0; pointer-events: none;
+  transition: transform 240ms cubic-bezier(.22, 1, .36, 1), opacity 200ms ease;
+}
+.hall-drawer[data-open="true"] { transform: none; opacity: 1; pointer-events: auto; }
+.hall-drawer-head {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 0.6rem;
+  padding: 0.85rem 1rem 0.65rem; border-bottom: 1px solid var(--line);
+}
+.hall-drawer-eyebrow {
+  font-family: var(--font-mono); font-size: 0.7rem; text-transform: uppercase;
+  letter-spacing: 0.06em; color: var(--accent-ink); margin-bottom: 0.2rem;
+}
+.hall-drawer-head h3 {
+  margin: 0; font-family: var(--font-display); font-size: 1.05rem; font-weight: 600;
+  line-height: 1.25; color: var(--ink);
+}
+.hall-drawer-body {
+  flex: 1; overflow-y: auto; padding: 0.85rem 1rem; display: grid; gap: 0.7rem; align-content: start;
+  font-size: 0.82rem; color: var(--ink-2);
+}
+.hall-drawer-body pre {
+  margin: 0; max-height: 12.5rem; overflow: auto; font-size: 0.72rem; line-height: 1.45;
+  padding: 0.65rem 0.75rem; border-radius: 6px; border: 1px solid var(--line-strong);
+  background: color-mix(in oklab, var(--page) 88%, var(--panel));
+}
+.hall-drawer-foot {
+  display: flex; align-items: center; justify-content: space-between; gap: 0.5rem;
+  padding: 0.7rem 1rem; border-top: 1px solid var(--line);
+}
+.hall-drawer-pills { display: flex; flex-wrap: wrap; gap: 0.3rem; }
+
+/* Loading & Graceful Fallback inside 3D stage */
+.hall-status {
+  position: absolute; inset: 0; z-index: 4;
+  display: grid; place-items: center; text-align: center; padding: 1.5rem;
+  pointer-events: none; transition: opacity 260ms ease;
+}
+.hall-status[data-hidden="true"] { opacity: 0; }
+.hall-status-box {
+  pointer-events: auto;
+  padding: 0.9rem 1.3rem; border-radius: 8px;
+  background: var(--hud-bg); border: 1px solid var(--line-strong);
+  font-family: var(--font-mono); font-size: 0.78rem; color: var(--ink-2);
+}
+.hall-below-head {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 0.75rem;
+  flex-wrap: wrap; margin: 0.5rem 0 1.2rem; padding-top: 0.8rem; border-top: 1px solid var(--line);
+}
+@media (max-width: 720px) {
+  .hall-stage { height: 460px; }
+  .hall-hint { display: none; }
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .hall-crt-scan { display: none; }
   *, *::before, *::after { transition-duration: 1ms !important; }
   .statcard, .volume, svg.hbar .fill, svg.hbar .stripes, svg.hbar .closedfill { animation: none !important; }
 }
