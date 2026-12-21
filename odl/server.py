@@ -35,6 +35,7 @@ STATIC_DIR = pathlib.Path(__file__).resolve().parent / "static"
 STATIC_FILES: dict[str, tuple[str, str]] = {
     "style.css": ("text/css; charset=utf-8", "public, max-age=3600"),
     "odl.js": ("application/javascript; charset=utf-8", "public, max-age=3600"),
+    "search.js": ("application/javascript; charset=utf-8", "public, max-age=3600"),
     "fonts/KatagamiSans-Var.ttf": ("font/ttf", "public, max-age=31536000, immutable"),
     "fonts/KatagamiText-Var.ttf": ("font/ttf", "public, max-age=31536000, immutable"),
     "fonts/IoskeleyMono-Regular.woff2": ("font/woff2", "public, max-age=31536000, immutable"),
@@ -420,6 +421,7 @@ class LibraryApp:
         *,
         user: dict[str, Any] | None = None,
         notice: tuple[str, str] | None = None,
+        extra_scripts: tuple[str, ...] = (),
     ) -> bytes:
         p = self.profile
         conn = self._conn()
@@ -438,6 +440,7 @@ class LibraryApp:
         nav_html = (
             nav_a("/", "Shelves", "shelves")
             + nav_a("/catalog", "Catalog", "catalog", c_cnt)
+            + nav_a("/search", "Search & Diff", "search")
             + nav_a("/sections", "Sections", "sections", s_cnt)
             + nav_a("/roadmaps", "Roadmaps", "roadmaps", r_cnt)
             + '<li class="sep" aria-hidden="true"></li>'
@@ -512,9 +515,139 @@ class LibraryApp:
   <div class="phead"><input id="odl-pinput" type="search" placeholder="Jump to project shelf, compiler section, claim L0001, roadmap..." autocomplete="off"></div>
   <ul id="odl-plist"></ul>
 </dialog>
-<script src="/static/odl.js" defer></script>
+<script src="/static/odl.js" defer></script>{"".join(f'<script src="/static/{ui.esc(sc)}" defer></script>' for sc in extra_scripts)}
 </body></html>"""
         return doc.encode("utf-8")
+
+    def build_isa_packs_json(self) -> dict[str, Any]:
+        packs = []
+        for pid in isam.list_packs():
+            p = isam.load_pack(pid)
+            packs.append({
+                "id": p.id,
+                "arch": p.arch,
+                "description": p.description,
+                "symptoms": [{"id": s.id, "help": s.help} for s in p.symptoms],
+                "patterns": [{"id": x.id, "help": x.help} for x in p.patterns],
+                "asm": {
+                    "registers": p.asm.registers.pattern,
+                    "frame_ops": p.asm.frame_ops.pattern,
+                    "fp_setup": p.asm.fp_setup.pattern,
+                    "store_ops": p.asm.store_ops.pattern,
+                    "load_ops": p.asm.load_ops.pattern,
+                    "branch_cond": p.asm.branch_cond.pattern,
+                    "branch_uncond": p.asm.branch_uncond.pattern,
+                    "call_ops": p.asm.call_ops.pattern,
+                    "ret_ops": p.asm.ret_ops.pattern,
+                    "const_load": p.asm.const_load.pattern,
+                    "stack_slot": p.asm.stack_slot.pattern,
+                    "extra_detectors": list(p.asm.extra_detectors),
+                },
+            })
+        return {"packs": packs}
+
+    def render_search(self, query: dict[str, list[str]], theme: str, density: str, *, user: dict[str, Any] | None = None) -> bytes:
+        q_str = (query.get("q") or [""])[0].strip()
+        isa_sel = (query.get("isa") or [self.profile.default_isa])[0].strip()
+        fts_hits: list[dict[str, Any]] = []
+        fts_err = ""
+        conn = self._conn()
+        try:
+            secs = store.list_sections(conn)
+            if q_str:
+                try:
+                    fts_hits = store.search_library(conn, q_str, limit=30)
+                except store.StoreError as e:
+                    fts_err = e.message
+        finally:
+            conn.close()
+
+        pack_ids = [pid for pid in isam.list_packs() if pid != "base"] + ["base"]
+        if isa_sel not in pack_ids:
+            isa_sel = self.profile.default_isa
+        isa_opts = "".join(
+            f'<option value="{ui.esc(pid)}"' + (" selected" if pid == isa_sel else "") + f'>{ui.esc(pid)}</option>'
+            for pid in pack_ids
+        )
+        sec_opts = '<option value="">Any toolchain / section</option>' + "".join(
+            f'<option value="{ui.esc(s["slug"])}">{ui.esc(s["slug"])} ({s["claim_count"]})</option>'
+            for s in secs
+        )
+
+        fts_rows = []
+        for h in fts_hits:
+            href = (
+                f"/claim/{h['ref_id']}" if h["kind"] == "claim"
+                else (f"/roadmap/{h['ref_id']}" if h["kind"] == "roadmap"
+                      else (f"/catalog?section={h['ref_id']}" if h["kind"] == "section" else "/catalog"))
+            )
+            fts_rows.append(
+                f"<tr><td><span class='pill'>{ui.esc(h['kind'])}</span></td>"
+                f"<td class='mono'><a href='{ui.esc(href)}'><strong>{ui.esc(h['ref_id'])}</strong></a></td>"
+                f"<td><a href='{ui.esc(href)}'>{ui.esc(h['title'])}</a>"
+                f"<div class='small muted'>{ui.esc(h.get('snippet') or '')}</div></td></tr>"
+            )
+        fts_section = ""
+        if q_str:
+            if fts_err:
+                fts_section = f'<div class="notice warn">{ui.esc(fts_err)}</div>'
+            else:
+                fts_section = (
+                    '<div class="tablewrap"><table class="grid"><thead><tr><th>Kind</th><th>Ref</th><th>Match</th></tr></thead>'
+                    f'<tbody>{"".join(fts_rows) or "<tr><td colspan=3 class=muted>No full-text hits for that query.</td></tr>"}</tbody></table></div>'
+                )
+
+        body = (
+            '<div class="head"><div><h1>Search &amp; Zero-Leak Diff Analyzer</h1>'
+            '<div class="sub">Full-text search across claims, roadmaps, and sections — plus a local browser-side multi-ISA diff matcher.</div></div></div>'
+            '<div class="card"><header><h2>Full-Text Library Search (FTS5)</h2></header><div class="body">'
+            '<form class="search-bar" method="get" action="/search">'
+            f'<input type="search" name="q" value="{ui.esc(q_str)}" placeholder="Search compiler idioms, flags (/EHsc, /fp:fast), middleware (Havok, Gamebryo, Umbra), roadmaps...">'
+            '<button type="submit" class="btn primary">Search</button>'
+            '</form>'
+            + (f'<div class="stack">{fts_section}</div>' if fts_section else '<p class="small muted">Press Enter to search across every claim, fix, roadmap spec, and section.</p>')
+            + '</div></div>'
+            '<section id="odl-diff-app" class="stack">'
+            '<div class="zero-leak-bar">'
+            '<span><strong>Zero-leak local diff analyzer:</strong> your pasted diff is parsed strictly in browser memory. '
+            'The textarea has no form <code class="mono">name</code> and never crosses the network — only ticked vocabulary words and known library terms are sent to <code class="mono">/api/v1/find_fix</code>.</span>'
+            '<span class="pill ok">0 bytes uploaded</span></div>'
+            '<div class="split"><div class="stack">'
+            '<div class="card"><header><h2>Paste a Diff (objdiff JSON, f4check, or unified ASM)</h2></header><div class="body">'
+            '<div class="diff-controls">'
+            f'<label class="fld">ISA pack<select id="odl-diff-isa">{isa_opts}</select></label>'
+            f'<label class="fld">Toolchain / section boost<select id="odl-diff-sec">{sec_opts}</select></label>'
+            '<button type="button" id="odl-diff-run" class="btn primary">Analyze &amp; Find Fixes</button>'
+            '<button type="button" id="odl-diff-clear" class="btn">Clear</button>'
+            '</div>'
+            '<textarea id="odl-diff-input" class="diff-box" spellcheck="false" autocomplete="off" '
+            'placeholder="Paste objdiff JSON, f4check aligned rows, or +/- assembly diff here (stays 100% in your browser)..."></textarea>'
+            '<div class="demo-row"><span>Try a clean-room synthetic demo:</span>'
+            '<button type="button" class="btn sm" data-demo-isa="x64-msvc">x64 MSVC</button>'
+            '<button type="button" class="btn sm" data-demo-isa="x86-msvc">x86 Spore / FNV</button>'
+            '<button type="button" class="btn sm" data-demo-isa="ppc-mwcc">PPC GameCube</button>'
+            '<button type="button" class="btn sm" data-demo-isa="mips-ido">MIPS N64</button>'
+            '</div>'
+            '<div class="small muted"><strong>Symptoms</strong> (auto-detected in green; click any chip to toggle)</div>'
+            '<div id="odl-sym-rack" class="chip-rack"></div>'
+            '<div class="small muted"><strong>Patterns</strong></div>'
+            '<div id="odl-pat-rack" class="chip-rack"></div>'
+            '<div id="odl-diff-reasons"></div>'
+            '</div></div>'
+            '<div class="card"><header><h2>Matching Library Fixes</h2><span id="odl-diff-status" class="small muted">Waiting for diff or symptom selection.</span></header>'
+            '<div class="body"><div id="odl-diff-results" class="res-list"><div class="muted small">Paste a diff or click a symptom chip above to rank matching claims.</div></div></div></div>'
+            '</div><div class="stack">'
+            '<div class="card"><header><h3>Exact Wire Query Audit</h3><span class="pill ok">clean-room</span></header><div class="body">'
+            '<p class="small muted">This exact JSON is the ONLY payload ever sent to <code class="mono">POST /api/v1/find_fix</code>:</p>'
+            '<pre id="odl-wire-preview" class="wire-box">{}</pre>'
+            '</div></div>'
+            '<div class="card"><header><h3>Prefer the CLI?</h3></header><div class="body">'
+            '<p class="small muted">Run the identical zero-leak analyzer straight from your terminal or agent loop:</p>'
+            f'<pre>python -m odl diff --isa {ui.esc(self.profile.default_isa)} diff.json --query --url {ui.esc(self.base_url)}</pre>'
+            '</div></div>'
+            '</div></div></section>'
+        )
+        return self._page("Search & Diff", body, "search", theme, density, user=user, extra_scripts=("search.js",))
 
     def build_jump_index(self) -> dict[str, Any]:
         conn = self._conn()
@@ -1471,6 +1604,10 @@ def make_handler(app: LibraryApp):
 
             if path == "/jump.json":
                 return self._send_json(200, app.build_jump_index(), [("Cache-Control", "private, max-age=60")])
+            if path == "/isa_packs.json":
+                return self._send_json(200, app.build_isa_packs_json(), [("Cache-Control", "public, max-age=3600")])
+            if path == "/search":
+                return self._send(200, app.render_search(query, theme, density, user=user), "text/html; charset=utf-8")
             if path == "/":
                 if (query.get("view") or [""])[0] == "catalog" or query.get("section") or query.get("isa"):
                     return self._send(200, app.render_catalog(query, theme, density, user=user), "text/html; charset=utf-8")

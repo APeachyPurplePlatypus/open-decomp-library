@@ -537,6 +537,57 @@ details.fold[open] summary { margin-bottom: 0.75rem; }
   word-break: break-all; margin: 0.5rem 0;
 }
 
+/* ------------------------------------------------------------------ /search & Zero-Leak Paste-a-Diff */
+.zero-leak-bar {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.6rem;
+  padding: 0.65rem 0.95rem; margin-bottom: 1rem; border-radius: 10px;
+  border: 1px solid color-mix(in oklab, var(--good) 45%, var(--line));
+  border-left: 4px solid var(--good);
+  background: color-mix(in oklab, var(--good) var(--tint), var(--panel));
+  font-size: 0.8rem;
+}
+.search-bar { display: flex; gap: 0.55rem; flex-wrap: wrap; }
+.search-bar input[type="search"] {
+  flex: 1 1 16rem; border-radius: 6px; border: 1px solid var(--line-strong);
+  background: var(--page); color: var(--ink); padding: 0.5rem 0.75rem; font-size: 0.88rem;
+}
+.diff-controls { display: flex; flex-wrap: wrap; gap: 0.65rem; align-items: flex-end; margin-bottom: 0.8rem; }
+.diff-controls label.fld { display: grid; gap: 0.25rem; font-size: 0.75rem; color: var(--ink-2); font-weight: 500; }
+.diff-controls select {
+  border-radius: 6px; border: 1px solid var(--line-strong); background: var(--page);
+  color: var(--ink); padding: 0.4rem 0.6rem; font-size: 0.82rem; font-family: var(--font-mono);
+}
+.diff-box {
+  width: 100%; min-height: 10.5rem; resize: vertical; border-radius: 8px;
+  border: 1px solid var(--line-strong); background: var(--page); color: var(--ink);
+  padding: 0.75rem 0.85rem; font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.5;
+}
+.demo-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; margin: 0.65rem 0; font-size: 0.75rem; color: var(--ink-3); }
+.chip-rack { display: flex; flex-wrap: wrap; gap: 0.35rem; margin: 0.45rem 0 0.75rem; }
+.vchip {
+  border: 1px solid var(--line); background: var(--panel-2); color: var(--ink-2);
+  border-radius: 5px; padding: 0.22rem 0.58rem; font-family: var(--font-mono); font-size: 0.73rem;
+  cursor: pointer; transition: border-color 120ms, background-color 120ms, color 120ms;
+}
+.vchip:hover { border-color: var(--line-strong); color: var(--ink); }
+.vchip[aria-pressed="true"] {
+  background: var(--accent-wash); color: var(--accent-ink); border-color: var(--accent); font-weight: 600;
+}
+.vchip.auto[aria-pressed="true"] {
+  background: color-mix(in oklab, var(--good) var(--tint), var(--panel));
+  color: var(--good); border-color: color-mix(in oklab, var(--good) 55%, var(--line));
+}
+.reason-list { margin: 0.4rem 0 0; padding-left: 1.15rem; font-size: 0.78rem; color: var(--ink-2); display: grid; gap: 0.2rem; }
+.wire-box { max-height: 13rem; overflow: auto; font-size: 0.74rem; margin: 0.4rem 0 0; }
+.res-list { display: grid; gap: 0.65rem; }
+.res-item {
+  border: 1px solid var(--line); border-radius: 8px; padding: 0.7rem 0.85rem;
+  background: var(--panel-2); display: grid; gap: 0.32rem;
+}
+.res-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.45rem; }
+.res-pills { display: inline-flex; flex-wrap: wrap; gap: 0.3rem; }
+.res-fix { font-size: 0.82rem; color: var(--ink); }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: 1ms !important; }
   .statcard, .volume, svg.hbar .fill, svg.hbar .stripes, svg.hbar .closedfill { animation: none !important; }
