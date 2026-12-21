@@ -573,6 +573,7 @@ def _compile_side(
         "env": env,
         "capture_output": True,
         "text": True,
+        "errors": "replace",
         "timeout": COMPILE_TIMEOUT,
     }
     preexec = _posix_rlimit_preexec()
@@ -580,6 +581,9 @@ def _compile_side(
         run_kw["preexec_fn"] = preexec
 
     if tc.driver == "msvc":
+        cl_dir = pathlib.Path(tc.compiler).parent
+        extra_paths = [str(cl_dir), str(cl_dir.parent)]
+        env["PATH"] = os.pathsep.join(extra_paths + ([env["PATH"]] if env.get("PATH") else []))
         if tc.include_dirs:
             prev = env.get("INCLUDE", "")
             # Always use Windows ';' separator so cl.exe works under wibo/Wine on Linux too
