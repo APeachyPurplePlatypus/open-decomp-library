@@ -2,7 +2,7 @@ param(
     [int]$Tag = 1,
     [string]$Profile = 'commons',
     [int]$Port = 8096,
-    [string]$BaseUrl = '',
+    [string]$BaseUrl = 'https://odl.hashemlabs.com',
     [string]$ContextTar = '',
     [switch]$BuildOnly
 )
