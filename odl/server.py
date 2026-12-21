@@ -41,6 +41,11 @@ STATIC_FILES: dict[str, tuple[str, str]] = {
     "style.css": ("text/css; charset=utf-8", "public, max-age=3600"),
     "odl.js": ("application/javascript; charset=utf-8", "public, max-age=3600"),
     "search.js": ("application/javascript; charset=utf-8", "public, max-age=3600"),
+    "favicon.svg": ("image/svg+xml; charset=utf-8", "public, max-age=86400"),
+    "favicon.ico": ("image/x-icon", "public, max-age=86400"),
+    "favicon-32.png": ("image/png", "public, max-age=86400"),
+    "apple-touch-icon.png": ("image/png", "public, max-age=86400"),
+    "icon-512.png": ("image/png", "public, max-age=86400"),
     "fonts/KatagamiSans-Var.ttf": ("font/ttf", "public, max-age=31536000, immutable"),
     "fonts/KatagamiText-Var.ttf": ("font/ttf", "public, max-age=31536000, immutable"),
     "fonts/IoskeleyMono-Regular.woff2": ("font/woff2", "public, max-age=31536000, immutable"),
@@ -221,7 +226,7 @@ class LibraryApp:
         self._new_keys: dict[str, tuple[float, str, str]] = {}
         self._static_cache: dict[str, bytes] = {}
         self._static_versions: dict[str, str] = {}
-        for name in ("style.css", "odl.js", "search.js"):
+        for name in ("style.css", "odl.js", "search.js", "favicon.svg"):
             fp = STATIC_DIR / name
             if fp.is_file():
                 blob = fp.read_bytes()
@@ -594,13 +599,16 @@ class LibraryApp:
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{ui.esc(title)} — {ui.esc(p.title)}</title>
+<link rel="icon" type="image/svg+xml" href="{ui.esc(self.asset_url('favicon.svg'))}">
+<link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32.png">
+<link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png">
 <link rel="stylesheet" href="{ui.esc(self.asset_url('style.css'))}">
 </head>
 <body>
 <header class="top">
   <div class="bar">
     <a class="brand" href="/">
-      <span class="brand-mark">ODL</span>
+      <span class="brand-mark"><img src="{ui.esc(self.asset_url('favicon.svg'))}" alt="" width="34" height="34"></span>
       <span class="brand-text">
         <span class="name">{ui.esc(p.title)}</span>
         <span class="tag2">{ui.esc(p.subtitle or 'Open Decompilation Library')}</span>
@@ -1704,6 +1712,13 @@ def make_handler(app: LibraryApp):
 
             if path == "/robots.txt":
                 return self._send(200, b"User-agent: *\nAllow: /\n", "text/plain; charset=utf-8", [("Cache-Control", "public, max-age=86400")])
+
+            if path in ("/favicon.ico", "/apple-touch-icon.png"):
+                st_res = app.get_static(path[1:])
+                if st_res is None:
+                    return self._send(404, b"Not found", "text/plain; charset=utf-8")
+                blob, ctype, cache_ctl = st_res
+                return self._send(200, blob, ctype, [("Cache-Control", cache_ctl)])
 
             if path.startswith("/api/v1/") or path == "/mcp":
                 return self._send_json(405, {"ok": False, "error": "use POST with a JSON body"}, [("Allow", "POST")])

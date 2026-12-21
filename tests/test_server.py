@@ -89,6 +89,11 @@ class LiveServerTests(unittest.TestCase):
                 for asset in (
                     "/static/style.css",
                     "/static/odl.js",
+                    "/static/favicon.svg",
+                    "/static/favicon-32.png",
+                    "/static/apple-touch-icon.png",
+                    "/static/icon-512.png",
+                    "/favicon.ico",
                     "/static/fonts/IoskeleyMono-Regular.woff2",
                     "/static/fonts/KatagamiSans-Var.ttf",
                     "/static/fonts/Katagami-OFL.txt",
