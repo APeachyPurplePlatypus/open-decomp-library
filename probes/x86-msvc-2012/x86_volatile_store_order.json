@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x86-msvc-17-volatile-store-order",
+  "title": "On Win32 x86 MSVC, a volatile member preserves both stores across an intervening write instead of dead-store elimination",
+  "sections": ["x86/msvc-17.00", "x86/msvc"],
+  "isa": "x86-msvc",
+  "symptoms": ["store-order", "dead-store"],
+  "patterns": [],
+  "fix": "Mark the ordered member volatile when MSVC merges or eliminates an earlier store to the same field.",
+  "notes": "Clean-room x86 MSVC volatile store-pinning probe paralleling the x64 MSVC 2012 probe.",
+  "probe": {
+    "toolchain": "x86/msvc-17.00",
+    "flags": "/O2 /GS- /Oy /GR-",
+    "symbol": "init_node_x86",
+    "source_a": "struct Node {\n    int tag;\n    volatile int state;\n    int payload;\n};\nextern \"C\" void init_node_x86(Node* n, int v) {\n    n->state = 0;\n    n->payload = v;\n    n->state = 1;\n}\n",
+    "source_b": "struct Node {\n    int tag;\n    int state;\n    int payload;\n};\nextern \"C\" void init_node_x86(Node* n, int v) {\n    n->state = 0;\n    n->payload = v;\n    n->state = 1;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_min_count": {"^mov\\s+dword ptr \\[": 3},
+      "b_max_count": {"^mov\\s+dword ptr \\[": 2},
+      "summary": "With volatile state, MSVC x86 emits all three member stores in order; without volatile, dead-store elimination removes state=0."
+    }
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x64-msvc-17-volatile-member-store-order",
+  "title": "A volatile member pins store ordering and prevents MSVC 2012 from folding or hoisting writes across a flag update",
+  "sections": ["x64/msvc-17.00", "x64/msvc"],
+  "isa": "x64-msvc",
+  "symptoms": ["store-order", "dead-store"],
+  "patterns": [],
+  "fix": "Mark the ordered member volatile when the compiler hoists or merges stores across adjacent member writes.",
+  "notes": "Clean-room synthetic reproducer of MSVC 2012 x64 volatile store pinning (inspired by empirical f4decomp L0207 findings).",
+  "probe": {
+    "toolchain": "x64/msvc-17.00",
+    "flags": "/O2 /GS- /GR",
+    "symbol": "init_node",
+    "source_a": "struct Node {\n    int tag;\n    volatile int state;\n    int payload;\n};\nextern \"C\" void init_node(Node* n, int v) {\n    n->state = 0;\n    n->payload = v;\n    n->state = 1;\n}\n",
+    "source_b": "struct Node {\n    int tag;\n    int state;\n    int payload;\n};\nextern \"C\" void init_node(Node* n, int v) {\n    n->state = 0;\n    n->payload = v;\n    n->state = 1;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_min_count": {"^mov\\s+dword ptr \\[": 3},
+      "b_max_count": {"^mov\\s+dword ptr \\[": 2},
+      "summary": "With volatile state, both state=0 and state=1 stores are preserved around payload=v; without volatile, dead-store elimination deletes state=0."
+    }
+  }
+}

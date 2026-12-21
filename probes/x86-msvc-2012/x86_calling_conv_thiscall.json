@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x86-msvc-17-calling-conv-thiscall-vs-cdecl",
+  "title": "On Win32 x86 MSVC, __thiscall passes this in ecx and pops stack args with ret N, while __cdecl passes all args on stack and emits ret 0",
+  "sections": ["x86/msvc-17.00", "x86/msvc"],
+  "isa": "x86-msvc",
+  "symptoms": ["calling-conv"],
+  "patterns": ["return-shape"],
+  "fix": "Match the member function's __thiscall (or __stdcall/__fastcall) convention rather than a free __cdecl signature.",
+  "notes": "Clean-room x86 MSVC calling-convention probe directly relevant to 32-bit PC decomps (Spore, Fallout 3, New Vegas, Oblivion).",
+  "probe": {
+    "toolchain": "x86/msvc-17.00",
+    "flags": "/O2 /GS- /Oy /GR-",
+    "symbol": "step_value",
+    "source_a": "struct Counter {\n    int total;\n    __declspec(noinline) int step_value(int a, int b) {\n        total += a + b;\n        return total;\n    }\n};\nint call_it(Counter* c, int a, int b) { return c->step_value(a, b); }\n",
+    "source_b": "struct Counter { int total; };\nextern \"C\" __declspec(noinline) int __cdecl step_value(Counter* c, int a, int b) {\n    c->total += a + b;\n    return c->total;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["^ret\\s+8$"],
+      "b_contains": ["^ret\\s+0$"],
+      "summary": "__thiscall uses ecx for this and returns via ret 8 (callee stack cleanup); __cdecl reads all three arguments from the stack and returns via ret 0."
+    }
+  }
+}

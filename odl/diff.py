@@ -1,0 +1,984 @@
+"""Local zero-leak diff analyzer across ISAs and diff formats.
+
+Reads objdiff JSON, f4check aligned diffs, or unified/side-by-side ASM diffs strictly on the
+contributor's machine and emits ONLY fixed symptom/pattern vocabulary words (from the active
+ISA pack) plus identifiers that already exist in the library's own `search_terms` list.
+No binary bytes, addresses, or disassembly lines ever leave the machine.
+"""
+from __future__ import annotations
+
+import dataclasses
+import difflib
+import json
+import os
+import re
+import urllib.error
+import urllib.request
+from typing import Any
+
+from . import guard, isa as isam
+
+USER_AGENT = "open-decomp-library-cli/0.1"
+MAX_INPUT = 16 * 1024 * 1024
+MAX_PATTERNS_SENT = 4
+MAX_TERMS_SENT = 30
+
+# Generic line-parsing regexes (work across x86, x64, PPC, MIPS, ARM)
+_ADDR = re.compile(r"^\s*(?:0x)?[0-9a-f]{4,16}h?:?\s+", re.I)
+_BYTES = re.compile(r"^(?:[0-9a-f]{2}\s+){1,15}(?=[a-z])", re.I)
+_MNEM = re.compile(r"^[a-z][a-z0-9._]{1,13}\b")
+_ORIG_TAG = re.compile(r"^\s*(?:orig(?:inal)?|expected|target|game|exe|left)\s*[:|]\s*", re.I)
+_NEW_TAG = re.compile(r"^\s*(?:comp(?:iled)?|yours?|ours?|mine|actual|base|obj|right)\s*[:|]\s*", re.I)
+_ROWLINE = re.compile(r"^\s*([!~<>|]?)\s*(?:\+?0x([0-9a-f]+):?)?\s*(.*?)\s*\|\s?(.*?)\s*$", re.I)
+_REL_X86 = re.compile(r"^(j[a-z]+)\s+([+-]?)(?:0x)?([0-9a-f]+)$")
+
+# Common bare instructions (no operands)
+_BARE_MNEMS = frozenset(
+    "ret retn nop leave int3 cdq cqo cwd cbw cwde cdqe pushfq popfq pushfd popfd ud2 pause "
+    "blr sc eieio sync isync eret rfe".split()
+)
+
+# Identifier extraction (used ONLY to intersect locally with library search_terms)
+_IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.(?:h|hpp|inl|cpp))?")
+_MANGLED = re.compile(r"\?{1,2}[A-Za-z_][A-Za-z0-9_@?$]*")
+_MANGLED_TYPE = re.compile(r"(?:PEA|PEB|AEA|AEB|PA|PB)[UVW]([A-Za-z_][A-Za-z0-9_]{3,})$")
+_SKIP_PREFIX = ("FUN_", "DAT_", "LAB_", "PTR_", "SUB_", "switchD_", "caseD_", "thunk_FUN", "lbl_", "fn_")
+_ID_STOP = frozenset("github javascript typescript powershell openai deepseek youtube linkedin".split())
+_TYPE_WORD = re.compile(r"^(?:u?int\d+_t|size_t|ptrdiff_t|nullptr_t|(?:static|dynamic|const|reinterpret)_cast)$")
+
+
+@dataclasses.dataclass
+class ParsedDiff:
+    format: str                                      # objdiff-json | f4check-json | aligned | unified
+    orig: list[str]                                  # canonicalized differing original/target rows
+    new: list[str]                                   # canonicalized differing compiled/base rows
+    other: str                                       # non-instruction diagnostic text (errors, headers)
+    rows: list[tuple[int | None, str | None, str | None]]   # aligned (offset, left, right)
+    reloc_mismatches: int = 0
+    symbol: str = ""
+
+
+def _clean_instr(text: str | None) -> str | None:
+    """Normalize a single instruction string to lowercase 'mnemonic operands', stripping address/bytes/comments."""
+    if not text:
+        return None
+    t = str(text).split(";", 1)[0].split("#", 1)[0].strip()
+    if not t:
+        return None
+    t = _ADDR.sub("", t)
+    t = _BYTES.sub("", t).strip().lower()
+    t = re.sub(r"\s+", " ", t)
+    m = _MNEM.match(t)
+    if not m:
+        return None
+    mn = m.group(0)
+    rest = t[m.end():].strip()
+    if not rest:
+        return t if mn in _BARE_MNEMS else None
+    if "(" in mn:
+        return None
+    return t
+
+
+def canon(row: str | None, pack: isam.IsaPack) -> str | None:
+    """Strip display-only noise (spacing, symbol rendering on direct calls/jumps, rip annotation)."""
+    if row is None:
+        return None
+    t = re.sub(r"\[rip[^\]]*\]", "[rip]", row)
+    t = re.sub(r"\[[^\]]*\]", lambda m: re.sub(r"\s*([+\-*])\s*", r"\1", m.group(0)), t)
+    t = re.sub(r",\s*", ", ", t)
+    t = re.sub(r"\s+", " ", t).strip()
+    # Canonicalize direct call / jump targets (preserving register/memory indirects and relative offsets)
+    if pack.arch in ("x64", "x86"):
+        m = re.match(r"^(call|jmp) (.+)$", t)
+        if m:
+            op = m.group(2)
+            reg_full = re.compile(r"^(?:" + pack.asm.registers.pattern + r")$", re.I)
+            if reg_full.match(op) or re.search(r"\[(?!rip)", op) or (
+                m.group(1) == "jmp" and re.match(r"^[+-]?0x[0-9a-f]+$", op)
+            ):
+                return t
+            return m.group(1)
+    elif pack.arch == "ppc":
+        if re.match(r"^bl\s+[^\s]+$", t):
+            return "bl"
+    elif pack.arch == "mips":
+        if re.match(r"^jal\s+[^\s]+$", t):
+            return "jal"
+    return t
+
+
+def _cmp_key(row: str | None, pack: isam.IsaPack) -> str | None:
+    c = canon(row, pack)
+    if c is None:
+        return None
+    if pack.arch in ("x64", "x86"):
+        return re.sub(r"^(j[a-z]+) [+-]?(?:0x)?[0-9a-f]+$", r"\1 T", c)
+    if pack.arch in ("ppc", "mips"):
+        if pack.asm.branch_cond.match(c) or pack.asm.branch_uncond.match(c):
+            return re.sub(r"\b(?:0x[0-9a-f]+|\.?l_[0-9a-f]+|lbl_[0-9a-f]+|\.?loc_[0-9a-f]+)$", "T", c)
+    return c
+
+
+def _format_objdiff_side(side: Any) -> tuple[int | None, str | None, str]:
+    """Extract (offset, clean_instruction, diff_kind) from an objdiff instruction entry."""
+    if side is None:
+        return None, None, ""
+    if isinstance(side, str):
+        return None, _clean_instr(side), ""
+    if not isinstance(side, dict):
+        return None, None, ""
+    off = side.get("offset")
+    if off is None:
+        off = side.get("address")
+    if isinstance(off, str):
+        try:
+            off = int(off, 0)
+        except ValueError:
+            off = None
+    elif not isinstance(off, int):
+        off = None
+    diff_kind = str(side.get("diff_kind") or side.get("kind") or "").lower()
+    text = side.get("formatted") or side.get("text") or side.get("instruction") or side.get("disasm")
+    if not text:
+        mn = side.get("mnemonic") or side.get("opcode") or side.get("op")
+        args = side.get("args") if "args" in side else side.get("operands")
+        if mn:
+            if isinstance(args, list):
+                arg_parts = []
+                for a in args:
+                    if isinstance(a, dict):
+                        arg_parts.append(str(a.get("formatted") or a.get("value") or a.get("text") or ""))
+                    else:
+                        arg_parts.append(str(a))
+                arg_s = ", ".join(p for p in arg_parts if p)
+                text = f"{mn} {arg_s}".strip()
+            elif args:
+                text = f"{mn} {args}".strip()
+            else:
+                text = str(mn)
+    return off, _clean_instr(text), diff_kind
+
+
+def _extract_objdiff_rows(data: Any, pack: isam.IsaPack, symbol: str = "") -> ParsedDiff | None:
+    """Parse common objdiff-cli / objdiff-core JSON diff structures."""
+    if not isinstance(data, dict):
+        return None
+
+    # Check f4check JSON error format first
+    if "functions" in data and isinstance(data["functions"], list) and all(
+        isinstance(f, dict) and "errors" in f and "instructions" not in f for f in data["functions"]
+    ):
+        errs = [str(e) for f in data["functions"] for e in (f.get("errors") or [])]
+        return ParsedDiff("f4check-json", [], [], "\n".join(errs), [])
+
+    # Locate candidate instruction lists
+    sym_name = symbol or str(data.get("symbol") or data.get("name") or "")
+    raw_rows: list[tuple[int | None, str | None, str | None, str]] = []
+    other_lines: list[str] = []
+
+    def collect_paired(items: list[Any]) -> None:
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            dk = str(item.get("diff_kind") or item.get("kind") or "").lower()
+            left_obj = item.get("left") if "left" in item else item.get("target", item.get("orig"))
+            right_obj = item.get("right") if "right" in item else item.get("base", item.get("compiled"))
+            lo, lt, ldk = _format_objdiff_side(left_obj)
+            ro, rt, rdk = _format_objdiff_side(right_obj)
+            eff_dk = dk or ldk or rdk
+            if lt or rt:
+                raw_rows.append((lo if lo is not None else ro, lt, rt, eff_dk))
+
+    def collect_two_sided(left_list: list[Any], right_list: list[Any]) -> None:
+        n = max(len(left_list), len(right_list))
+        for i in range(n):
+            lo, lt, ldk = _format_objdiff_side(left_list[i]) if i < len(left_list) else (None, None, "")
+            ro, rt, rdk = _format_objdiff_side(right_list[i]) if i < len(right_list) else (None, None, "")
+            eff_dk = ldk or rdk
+            if lt or rt:
+                raw_rows.append((lo if lo is not None else ro, lt, rt, eff_dk))
+
+    def walk_symbol(sym: dict[str, Any]) -> bool:
+        nonlocal sym_name
+        sname = str(sym.get("name") or sym.get("demangled_name") or "")
+        if symbol and symbol.lower() not in sname.lower():
+            return False
+        if isinstance(sym.get("instructions"), list):
+            if not sym_name:
+                sym_name = sname
+            collect_paired(sym["instructions"])
+            return True
+        if isinstance(sym.get("left"), dict) and isinstance(sym.get("right"), dict):
+            li, ri = sym["left"].get("instructions"), sym["right"].get("instructions")
+            if isinstance(li, list) and isinstance(ri, list):
+                if not sym_name:
+                    sym_name = sname
+                collect_two_sided(li, ri)
+                return True
+        return False
+
+    matched = False
+    if isinstance(data.get("instructions"), list):
+        collect_paired(data["instructions"])
+        matched = True
+    elif isinstance(data.get("rows"), list):
+        collect_paired(data["rows"])
+        matched = True
+    elif isinstance(data.get("left"), dict) and isinstance(data.get("right"), dict):
+        li = data["left"].get("instructions") or data["left"].get("rows")
+        ri = data["right"].get("instructions") or data["right"].get("rows")
+        if isinstance(li, list) and isinstance(ri, list):
+            collect_two_sided(li, ri)
+            matched = True
+    elif isinstance(data.get("symbols"), list):
+        for s in data["symbols"]:
+            if isinstance(s, dict) and walk_symbol(s):
+                matched = True
+                if symbol:
+                    break
+    elif isinstance(data.get("sections"), list):
+        for sec in data["sections"]:
+            if not isinstance(sec, dict):
+                continue
+            for s in sec.get("symbols") or []:
+                if isinstance(s, dict) and walk_symbol(s):
+                    matched = True
+                    if symbol:
+                        break
+            if matched and symbol:
+                break
+
+    if not matched:
+        return None
+
+    for k in ("errors", "warnings", "notes"):
+        if isinstance(data.get(k), list):
+            other_lines.extend(str(x) for x in data[k])
+
+    rows: list[tuple[int | None, str | None, str | None]] = []
+    orig: list[str] = []
+    new: list[str] = []
+    reloc_mismatches = 0
+
+    for off, lt, rt, dk in raw_rows:
+        rows.append((off, lt, rt))
+        if "reloc" in dk:
+            reloc_mismatches += 1
+        is_explicit_diff = bool(dk) and dk not in ("none", "equal", "match", "same")
+        if is_explicit_diff or _cmp_key(lt, pack) != _cmp_key(rt, pack):
+            if lt is not None:
+                orig.append(canon(lt, pack) or lt)
+            if rt is not None:
+                new.append(canon(rt, pack) or rt)
+
+    return ParsedDiff("objdiff-json", orig, new, "\n".join(other_lines), rows, reloc_mismatches, sym_name)
+
+
+def parse_diff(text: str, pack: isam.IsaPack, symbol: str = "") -> ParsedDiff:
+    """Parse objdiff JSON, f4check aligned output, or unified/tagged ASM diff text."""
+    text = text.replace("\r\n", "\n")
+    stripped = text.lstrip()
+    if stripped.startswith("{") or stripped.startswith("["):
+        try:
+            data = json.loads(stripped)
+            parsed = _extract_objdiff_rows(data, pack, symbol=symbol)
+            if parsed is not None:
+                return parsed
+        except ValueError:
+            pass
+
+    orig: list[str] = []
+    new: list[str] = []
+    other: list[str] = []
+    rows: list[tuple[int | None, str | None, str | None]] = []
+
+    for raw in text.split("\n"):
+        line = raw.rstrip()
+        if not line.strip():
+            continue
+        st = line.lstrip()
+        if st.startswith(("---", "+++", "@@")):
+            other.append(line)
+            continue
+
+        side = None
+        body = ""
+        if _ORIG_TAG.match(st):
+            side, body = "o", _ORIG_TAG.sub("", st)
+        elif _NEW_TAG.match(st):
+            side, body = "n", _NEW_TAG.sub("", st)
+        elif st[0] in "-<" and len(st) > 1 and not st.startswith("<-"):
+            side, body = "o", st[1:]
+        elif st[0] in "+>" and len(st) > 1 and not st.startswith("+0x"):
+            side, body = "n", st[1:]
+        else:
+            m = _ROWLINE.match(line)
+            if m:
+                lraw, rraw = m.group(3), m.group(4)
+                if lraw.lower().startswith(("original", "target", "left")) and rraw.strip().lower() in (
+                    "yours", "ours", "compiled", "base", "right"
+                ):
+                    other.append(line)
+                    continue
+                lt, rt = _clean_instr(lraw), _clean_instr(rraw)
+                if (lt or rt) and (not lraw.strip() or lt) and (not rraw.strip() or rt):
+                    off = int(m.group(2), 16) if m.group(2) is not None else None
+                    rows.append((off, lt, rt))
+                    continue
+            parts = re.split(r"\s+(?:!=|<>|=>|->)\s+", st, maxsplit=1)
+            if len(parts) == 2:
+                il, ir = _clean_instr(parts[0]), _clean_instr(parts[1])
+                if il and ir and il != ir:
+                    orig.append(canon(il, pack) or il)
+                    new.append(canon(ir, pack) or ir)
+                    continue
+            other.append(line)
+            continue
+
+        ins = _clean_instr(body)
+        if ins is None:
+            other.append(line)
+        else:
+            c = canon(ins, pack) or ins
+            (orig if side == "o" else new).append(c)
+
+    for _off, lt, rt in rows:
+        if _cmp_key(lt, pack) != _cmp_key(rt, pack):
+            if lt is not None:
+                orig.append(canon(lt, pack) or lt)
+            if rt is not None:
+                new.append(canon(rt, pack) or rt)
+
+    fmt = "aligned" if rows else "unified"
+    return ParsedDiff(fmt, orig, new, "\n".join(other), rows)
+
+
+def _norm_regs(row: str, pack: isam.IsaPack) -> str:
+    return pack.asm.registers.sub("R", row)
+
+
+def _moved(a: list[str], b: list[str], pack: isam.IsaPack) -> list[str]:
+    for key in (lambda r: r, lambda r: _norm_regs(r, pack)):
+        sm = difflib.SequenceMatcher(None, [key(r) for r in a], [key(r) for r in b], autojunk=False)
+        da, db = [], []
+        for tag, i1, i2, j1, j2 in sm.get_opcodes():
+            if tag != "equal":
+                da += a[i1:i2]
+                db += b[j1:j2]
+        kb = [key(r) for r in db]
+        out = []
+        for r in da:
+            kr = key(r)
+            if kr in kb:
+                kb.remove(kr)
+                out.append(r)
+        if out:
+            return out
+    return []
+
+
+def _parse_slot(row: str, pack: isam.IsaPack) -> tuple[str, int] | None:
+    m = pack.asm.stack_slot.search(row)
+    if not m:
+        return None
+    g = m.groups()
+    if len(g) == 3:
+        # [rsp +/- off]
+        reg, sign, num = g
+        return reg.lower(), (-1 if sign == "-" else 1) * int(num, 0)
+    if len(g) == 2:
+        # off(r1) / off($sp)
+        num, reg = g
+        return reg.lower(), int(num, 0)
+    return None
+
+
+def _rel_target_x86(row: str | None, pack: isam.IsaPack) -> int | None:
+    m = _REL_X86.match(canon(row, pack) or "")
+    if not m:
+        return None
+    return int(m.group(3), 16) * (-1 if m.group(2) == "-" else 1)
+
+
+def _analyse_branches(parsed: ParsedDiff, pack: isam.IsaPack, add_sym) -> None:
+    rows, orig, new = parsed.rows, parsed.orig, parsed.new
+    if rows and pack.arch in ("x64", "x86"):
+        offs = {}
+        for k, (o, _l, _r) in enumerate(rows):
+            if o is not None:
+                offs.setdefault(o, k)
+        same = [(l is not None and r is not None and _cmp_key(l, pack) == _cmp_key(r, pack)) for _o, l, r in rows]
+        anchor, layout, rot = 0, False, False
+        for k, (o, l, r) in enumerate(rows):
+            if o is not None:
+                anchor = o
+            cl, cr = canon(l, pack), canon(r, pack)
+            if cl and cr:
+                ml, mr = _REL_X86.match(cl), _REL_X86.match(cr)
+                if (ml and ml.group(1) == "jmp") != (mr and mr.group(1) == "jmp") and cl != cr and (ml or mr):
+                    layout = True
+                    t = _rel_target_x86(l if ml else r, pack)
+                    if t is not None and t <= anchor and (ml or mr).group(1) == "jmp":
+                        rot = True
+                    continue
+                if not (ml and mr):
+                    continue
+                tl, tr = _rel_target_x86(l, pack), _rel_target_x86(r, pack)
+                if ml.group(1) != mr.group(1):
+                    layout = True
+                elif tl != tr and o is not None:
+                    t = offs.get(tl) or next((offs[x] for x in sorted(offs) if x >= tl), None)
+                    if (
+                        t is not None
+                        and all(same[min(k, t):max(k, t) + 1])
+                        and not any((a is None) != (b is None) for _x, a, b in rows[:max(k, t) + 1])
+                    ):
+                        layout = True
+                    if (tl < anchor) != (tr < anchor) and abs(tl - tr) > 8:
+                        layout = rot = True
+            elif (cl is None) != (cr is None):
+                c = cl or cr
+                m = _REL_X86.match(c)
+                if m:
+                    layout = True
+                    t = _rel_target_x86(l if l else r, pack)
+                    if m.group(1) == "jmp" and t is not None and t <= anchor:
+                        rot = True
+        if layout:
+            add_sym("branch-layout", "conditional jumps differ in order or direction")
+        if rot:
+            add_sym("loop-rotation", "a loop is entered or closed with a different jump")
+        return
+
+    bco = [r.split(" ", 1)[0] for r in orig if pack.asm.branch_cond.match(r)]
+    bcn = [r.split(" ", 1)[0] for r in new if pack.asm.branch_cond.match(r)]
+    buo = [r for r in orig if pack.asm.branch_uncond.match(r)]
+    bun = [r for r in new if pack.asm.branch_uncond.match(r)]
+    if (bco or bcn) and bco != bcn:
+        add_sym("branch-layout", "conditional branches differ in order or direction")
+        if orig and new and (bool(pack.asm.branch_uncond.match(orig[0])) != bool(pack.asm.branch_uncond.match(new[0]))):
+            tail_side = new if pack.asm.branch_uncond.match(orig[0]) else orig
+            if tail_side and pack.asm.branch_cond.match(tail_side[-1]):
+                add_sym("loop-rotation", "one side jumps into the loop test while the other ends in a conditional branch")
+    elif (bco or bcn) and len(buo) != len(bun):
+        add_sym("branch-layout", "unconditional and conditional branch layout differs")
+
+
+# ---------------------------------------------------------------------------- ISA-specific extra detectors
+
+_BSTORE_X = re.compile(r"^mov (?:byte ptr \[(?!e?r?[sb]p)[^\]]+\], ?\S+|\[(?!e?r?[sb]p)[^\]]+\], ?(?:[abcd]l|[sd]il|r\d+b))$")
+_LOCKED_X = re.compile(r"^(?:lock |cmpxchg|xadd |mfence|xchg [^,]*\[|xchg \[)")
+_EXT_X = re.compile(r"^(?:movzx|movsx|movsxd|cdqe|cwde|cbw|cdq)\b|^mov (?:[abcd]l|[sd]il|r\d+b|[abcd]x|[sd]i|r\d+w), (?:byte|word) ptr")
+_ARITH_X = re.compile(r"^(?:add|sub|shl|imul|inc|dec) ")
+_SIMD_X = re.compile(r"^(?:movaps|movups|movapd|movupd|movdqa|movdqu|movss|movsd|movlps|movhps|movq|movd|movlpd|movhpd) ")
+_IMM = re.compile(r"^-?(?:0x[0-9a-f]+|\d+)$")
+_XORZ = re.compile(r"^xor ([a-z0-9]+), ?\1$")
+_MOVZ = re.compile(r"^mov ([a-z0-9]+), ?(?:0|0x0)$")
+_X87 = re.compile(r"^(?:fld|fstp?|faddp?|fsubr?p?|fmulp?|fdivr?p?|fxch|fcomi?p?p?|fucomi?p?p?|fnstsw|fabs|fchs|fild|fistp)\b")
+_RET_N = re.compile(r"^ret(?:n)?\s+(?:0x)?([0-9a-f]+)$")
+
+
+def _det_home_slot(ctx: dict[str, Any]) -> None:
+    pack, orig, new, pairs, rows, add_sym = (
+        ctx["pack"], ctx["orig"], ctx["new"], ctx["pairs"], ctx["rows"], ctx["add_sym"]
+    )
+    reg_full = re.compile(pack.asm.registers.pattern + r"$", re.I)
+
+    def is_home(r: str) -> bool:
+        s = _parse_slot(r, pack)
+        if not s or s[0] != "rsp" or not (8 <= s[1] <= 0x20) or not pack.asm.store_ops.match(r) or "xmm" in r:
+            return False
+        return reg_full.search(r.rsplit(",", 1)[-1].strip()) is not None
+
+    ho = sorted((_parse_slot(r, pack)[1], r.rsplit(",", 1)[-1].strip()) for r in orig if is_home(r))
+    hn = sorted((_parse_slot(r, pack)[1], r.rsplit(",", 1)[-1].strip()) for r in new if is_home(r))
+    if (ho or hn) and ho != hn:
+        add_sym("home-slot", "Win64 prologue saves to [rsp+8..0x20] differ", max(len(ho), len(hn)))
+    elif rows:
+        for l, r in pairs:
+            sl, sr = _parse_slot(l, pack), _parse_slot(r, pack)
+            if sl and sr and sl[0] == sr[0] == "rsp" and sr[1] - sl[1] not in (ctx["frame_delta"], 0):
+                add_sym("home-slot", "a Win64 rsp stack slot is at a different offset", 1)
+                break
+
+
+def _det_eh_x64(ctx: dict[str, Any]) -> None:
+    low = ctx["low"]
+    if "0xfffffffffffffffe" in low or "cxxframehandler" in low or "unwind" in low or ", -2" in low:
+        ctx["add_sym"]("eh-frame", "Win64 exception-handling frame state or handler differs", 2)
+
+
+def _det_eh_x86(ctx: dict[str, Any]) -> None:
+    low = ctx["low"]
+    if "fs:[0" in low or "fs:0" in low or "__eh_prolog" in low or "cxxframehandler" in low or "__ehhandler" in low:
+        ctx["add_sym"]("eh-frame", "Win32 fs:[0] SEH/C++ EH registration chain differs", 2)
+
+
+def _det_x87_fpu(ctx: dict[str, Any]) -> None:
+    orig, new, add_sym = ctx["orig"], ctx["new"], ctx["add_sym"]
+    xo = sum(1 for r in orig if _X87.match(r))
+    xn = sum(1 for r in new if _X87.match(r))
+    if xo or xn:
+        so = sum(1 for r in orig if "xmm" in r)
+        sn = sum(1 for r in new if "xmm" in r)
+        if (xo > 0) != (xn > 0) and (so > 0 or sn > 0):
+            add_sym("x87-fpu-stack", "one side uses x87 FPU stack instructions where the other uses SSE/XMM", xo + xn)
+        else:
+            add_sym("x87-fpu-stack", "x87 FPU stack instructions (fld/fstp/fxch/fcomip) differ", xo + xn)
+
+
+def _det_ebp_frame(ctx: dict[str, Any]) -> None:
+    orig, new, add_sym = ctx["orig"], ctx["new"], ctx["add_sym"]
+    fp = lambda rs: any(r in ("push ebp", "mov ebp, esp", "pop ebp", "leave") for r in rs)
+    if fp(orig) != fp(new):
+        add_sym("ebp-frame", "an ebp frame pointer is set up on one side only (/Oy FPO mismatch)", 2)
+
+
+def _det_calling_conv_x86(ctx: dict[str, Any]) -> None:
+    orig, new, add_sym = ctx["orig"], ctx["new"], ctx["add_sym"]
+    ro = [_RET_N.match(r).group(1) for r in orig if _RET_N.match(r)]
+    rn = [_RET_N.match(r).group(1) for r in new if _RET_N.match(r)]
+    plain_o = any(r in ("ret", "retn", "ret 0") for r in orig)
+    plain_n = any(r in ("ret", "retn", "ret 0") for r in new)
+    if (ro != rn) or ((bool(ro) and plain_n) or (bool(rn) and plain_o)):
+        add_sym("calling-conv", "return stack-cleanup immediate (ret N vs ret) differs: check __thiscall/__stdcall/__cdecl", 2)
+        return
+    # Caller stack cleanup (add esp, N) after call on one side only
+    ao = sum(1 for r in orig if re.match(r"^add esp, ", r))
+    an = sum(1 for r in new if re.match(r"^add esp, ", r))
+    if ao != an and (any(r.startswith("call") for r in orig) or any(r.startswith("call") for r in new)):
+        add_sym("calling-conv", "caller stack cleanup (add esp, N) after calls differs: check calling convention", abs(ao - an))
+
+
+def _det_push_arg_order(ctx: dict[str, Any]) -> None:
+    orig, new, add_pat = ctx["orig"], ctx["new"], ctx["add_pat"]
+    po = [r for r in orig if r.startswith("push ") and r not in ("push ebp", "push ebx", "push esi", "push edi")]
+    pn = [r for r in new if r.startswith("push ") and r not in ("push ebp", "push ebx", "push esi", "push edi")]
+    if (po or pn) and po != pn:
+        add_pat("push-arg-order", max(len(po), len(pn)), "stack argument pushes differ in count or order")
+
+
+def _det_vtable_x64(ctx: dict[str, Any]) -> None:
+    orig, new, raw, add_pat = ctx["orig"], ctx["new"], ctx["raw"], ctx["add_pat"]
+    vt = 0
+    for side in (orig, new):
+        regs = {m.group(1) for m in (re.match(r"^lea ([a-z0-9]+), \[rip\]$", r) for r in side) if m}
+        for r in side:
+            m = re.match(r"^mov (?:qword ptr )?\[[^\]]+\], ([a-z0-9]+)$", r)
+            if m and m.group(1) in regs:
+                vt += 1
+    if "??_7" in raw or "vftable" in raw:
+        vt += 1
+    if vt:
+        add_pat("vtable-store", vt, "an address from lea [rip] is stored to memory (a vtable pointer)")
+
+
+def _det_vtable_x86(ctx: dict[str, Any]) -> None:
+    orig, new, raw, add_pat = ctx["orig"], ctx["new"], ctx["raw"], ctx["add_pat"]
+    vt = sum(1 for r in orig + new if re.match(r"^mov dword ptr \[[^\]]+\], (?:offset )?(?:\?\?_7|0x[0-9a-f]+)", r))
+    if "??_7" in raw or "vftable" in raw:
+        vt += 1
+    if vt:
+        add_pat("vtable-store", vt, "a vtable pointer store differs")
+
+
+def _det_x86_common_patterns(ctx: dict[str, Any]) -> None:
+    orig, new, pairs, raw, pack, add_pat = (
+        ctx["orig"], ctx["new"], ctx["pairs"], ctx["raw"], ctx["pack"], ctx["add_pat"]
+    )
+    cnt = lambda rs, pred: sum(1 for r in rs if pred(r))
+    add_pat("byte-store", cnt(orig, _BSTORE_X.match) + cnt(new, _BSTORE_X.match),
+            "byte-sized stores through a pointer are among the differing rows")
+    ro, rn = cnt(orig, lambda r: r.startswith("ret")), cnt(new, lambda r: r.startswith("ret"))
+    pair_rj = sum(1 for l, r in pairs if (l.startswith("ret") and r.startswith("jmp")) or (r.startswith("ret") and l.startswith("jmp")))
+    add_pat("return-shape", abs(ro - rn) + pair_rj, "return count or ret versus jump-to-shared-epilogue differs")
+    add_pat("lock-prefix", cnt(orig, _LOCKED_X.match) + cnt(new, _LOCKED_X.match) + (1 if re.search(r"interlocked|spinlock", raw) else 0),
+            "locked or atomic instructions are among the differing rows")
+    add_pat("width-extend", abs(cnt(orig, _EXT_X.match) - cnt(new, _EXT_X.match)),
+            "movzx / movsx or narrow load/extension differs")
+    add_pat("cmov-vs-branch", abs(cnt(orig, lambda r: r.startswith("cmov")) - cnt(new, lambda r: r.startswith("cmov"))),
+            "cmov is used on one side more than the other")
+    zer = sum(1 for l, r in pairs if (_XORZ.match(l) and _MOVZ.match(r)) or (_XORZ.match(r) and _MOVZ.match(l)))
+    add_pat("zero-idiom", zer, "xor reg, reg on one side and mov reg, 0 on the other")
+    imm = 0
+    for l, r in pairs:
+        a, b = l.split(" ", 1), r.split(" ", 1)
+        if len(a) == 2 and len(b) == 2 and a[0] == b[0] and a[0] not in ("call", "jmp") and not a[0].startswith("j") and not pack.asm.frame_ops.match(l):
+            xa, xb = a[1].rsplit(",", 1), b[1].rsplit(",", 1)
+            if len(xa) == 2 and len(xb) == 2 and xa[0] == xb[0] and _IMM.match(xa[1].strip()) and _IMM.match(xb[1].strip()):
+                if xa[1].strip() != xb[1].strip() and int(xa[1], 0) != 0 and int(xb[1], 0) != 0:
+                    imm += 1
+    add_pat("imm-diff", imm, "the same instruction with a different immediate value")
+    dco, dcn = cnt(orig, lambda r: r == "call"), cnt(new, lambda r: r == "call")
+    ico, icn = cnt(orig, lambda r: r.startswith("call ")), cnt(new, lambda r: r.startswith("call "))
+    add_pat("call-target", abs(dco - dcn) + abs(ico - icn), "the number or kind (direct, indirect) of calls differs")
+    to, tn = cnt(orig, lambda r: r.startswith("test ")), cnt(new, lambda r: r.startswith("test "))
+    po, pn = cnt(orig, lambda r: r.startswith("cmp ")), cnt(new, lambda r: r.startswith("cmp "))
+    swapped = sum(
+        1 for l, r in pairs
+        if l.startswith(("cmp ", "test ")) and l.split(" ")[0] == r.split(" ")[0] and ", " in l
+        and ", ".join(reversed(l.split(" ", 1)[1].split(", "))) == r.split(" ", 1)[1] and l != r
+    )
+    add_pat("compare-form", swapped + (min(abs(to - tn), abs(po - pn)) if (to - tn) * (po - pn) < 0 else 0),
+            "test versus cmp, or compare operands swapped")
+    pp = lambda rs: [r for r in rs if r.startswith(("push ", "pop "))]
+    so_, sn_ = pp(orig), pp(new)
+    if so_ != sn_ and sorted(so_) == sorted(sn_):
+        add_pat("save-order", len(so_), "callee-saved registers are saved or restored in a different order")
+    go = [r.split(" ", 1)[0] for r in orig if _SIMD_X.match(r)]
+    gn = [r.split(" ", 1)[0] for r in new if _SIMD_X.match(r)]
+    kinds = set(go) ^ set(gn)
+    add_pat("simd-move", sum(go.count(k) + gn.count(k) for k in kinds), "different SSE move instructions are used")
+    lo, ln = cnt(orig, lambda r: r.startswith("lea ")), cnt(new, lambda r: r.startswith("lea "))
+    ao, an = cnt(orig, _ARITH_X.match), cnt(new, _ARITH_X.match)
+    if (lo < ln and ao > an) or (ln < lo and an > ao):
+        add_pat("lea-arith", abs(lo - ln), "lea on one side where the other uses add, sub, shl, or imul")
+
+
+def _det_ppc_mwcc(ctx: dict[str, Any]) -> None:
+    orig, new, add_sym, add_pat = ctx["orig"], ctx["new"], ctx["add_sym"], ctx["add_pat"]
+    both = orig + new
+    cr = sum(1 for r in both if re.search(r"\b(?:cr[0-7]|cror|crxor|crand|mfcr)\b", r))
+    if cr:
+        add_sym("cr-ops", "PowerPC condition register operations or CR field choices differ", cr)
+    rlw = sum(1 for r in both if re.match(r"^(?:rlwinm|rlwimi|clrlwi|extrwi|insrwi|slwi|srwi)\b", r))
+    if rlw:
+        add_sym("rlwinm-mask", "PowerPC rotate/mask (rlwinm/clrlwi/extrwi) instructions differ", rlw)
+    sda = sum(1 for r in both if "@sda21" in r or "(r2)" in r or "(r13)" in r)
+    if sda:
+        add_sym("sdata2-reloc", "small-data area (@sda21 / r2 / r13) loads differ", sda)
+    ep = sum(1 for r in both if re.search(r"_restgpr|_savegpr|\blmw\b|\bstmw\b", r))
+    if ep:
+        add_pat("epilogue-restore", ep, "PowerPC GPR save/restore helpers or lmw/stmw differ")
+    ps = sum(1 for r in both if re.match(r"^psq?_[a-z]+\b", r))
+    if ps:
+        add_pat("paired-singles", ps, "Gekko/Broadway paired-single instructions differ")
+    ro, rn = sum(1 for r in orig if r.startswith("blr")), sum(1 for r in new if r.startswith("blr"))
+    if ro != rn:
+        add_pat("return-shape", abs(ro - rn), "the number of blr returns differs")
+    co, cn = sum(1 for r in orig if r.startswith("bl")), sum(1 for r in new if r.startswith("bl"))
+    if co != cn:
+        add_pat("call-target", abs(co - cn), "the number of bl calls differs")
+
+
+def _det_mips_ido(ctx: dict[str, Any]) -> None:
+    orig, new, rows, add_sym, add_pat = ctx["orig"], ctx["new"], ctx["rows"], ctx["add_sym"], ctx["add_pat"]
+    both = orig + new
+    gp = sum(1 for r in both if "$gp" in r or "%gp_rel" in r or "%hi(" in r or "%lo(" in r)
+    if gp:
+        add_sym("gp-reloc", "MIPS $gp or %hi/%lo address materialization differs", gp)
+    fp = sum(1 for r in both if re.search(r"\$f\d+|\bmtc1\b|\bmfc1\b|\bcvt\.", r))
+    if fp:
+        add_sym("float-regalloc", "MIPS floating-point registers or conversions differ", fp)
+    # Delay slot: a branch followed immediately by nop on one side only
+    ds = 0
+    for i in range(len(rows) - 1):
+        _o, l, r = rows[i]
+        _o2, l2, r2 = rows[i + 1]
+        if (l and re.match(r"^(?:b|j)", l)) or (r and re.match(r"^(?:b|j)", r)):
+            if (l2 == "nop") != (r2 == "nop"):
+                ds += 1
+    if ds or (sum(1 for r in orig if r == "nop") != sum(1 for r in new if r == "nop")):
+        add_sym("delay-slot", "branch delay-slot instruction or nop padding differs", max(1, ds))
+    co, cn = sum(1 for r in orig if r.startswith("jal")), sum(1 for r in new if r.startswith("jal"))
+    if co != cn:
+        add_pat("call-target", abs(co - cn), "the number of jal calls differs")
+
+
+EXTRA_DETECTORS = {
+    "home-slot": _det_home_slot,
+    "eh-frame-x64": _det_eh_x64,
+    "eh-frame-x86": _det_eh_x86,
+    "x87-fpu-stack": _det_x87_fpu,
+    "ebp-frame": _det_ebp_frame,
+    "calling-conv-x86": _det_calling_conv_x86,
+    "push-arg-order": _det_push_arg_order,
+    "x86-common-patterns": _det_x86_common_patterns,
+    "vtable-store-x64": _det_vtable_x64,
+    "vtable-store-x86": _det_vtable_x86,
+    "ppc-mwcc-patterns": _det_ppc_mwcc,
+    "mips-ido-patterns": _det_mips_ido,
+}
+
+
+# ---------------------------------------------------------------------------- identifier extraction (local only)
+
+def ident_ok(tok: str) -> bool:
+    if len(tok) < 4 or tok.startswith(_SKIP_PREFIX) or re.fullmatch(r"[0-9A-Fa-f_]+", tok):
+        return False
+    if tok.lower() in _ID_STOP or _TYPE_WORD.match(tok):
+        return False
+    if re.search(r"\.(?:h|hpp|inl|cpp)$", tok):
+        return True
+    return bool(re.search(r"[a-z][A-Z]|[A-Z]{2}[a-z]|[A-Za-z0-9]_[A-Za-z0-9]", tok))
+
+
+def term_key(tok: str) -> str:
+    return re.sub(r"\.(?:h|hpp|inl|cpp)$", "", tok.lower())
+
+
+def identifiers_of(text: str) -> dict[str, int]:
+    out: dict[str, int] = {}
+    for m in _MANGLED.finditer(text):
+        s = re.sub(r"^\?+(?:_[0-9A-Z]+)?", "", m.group(0))
+        head = s.split("@@", 1)[0]
+        for p in head.split("@"):
+            if len(p) >= 4 and not p.startswith(_SKIP_PREFIX) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", p):
+                k = term_key(p)
+                out[k] = out.get(k, 0) + 1
+        for c in s.split("@"):
+            tm = _MANGLED_TYPE.search(c)
+            if tm and not tm.group(1).startswith(_SKIP_PREFIX):
+                k = term_key(tm.group(1))
+                out[k] = out.get(k, 0) + 1
+    for m in re.finditer(r"__imp_([A-Za-z_][A-Za-z0-9_]{3,})", text):
+        k = term_key(m.group(1))
+        out[k] = out.get(k, 0) + 1
+    for m in _IDENT.finditer(text):
+        if ident_ok(m.group(0)):
+            k = term_key(m.group(0))
+            out[k] = out.get(k, 0) + 1
+    return out
+
+
+# ---------------------------------------------------------------------------- main local analyzer
+
+def analyse_diff(text: str, pack: isam.IsaPack, symbol: str = "") -> dict[str, Any]:
+    """Run strictly local analysis on diff text and return fixed vocabulary features + reasons."""
+    parsed = parse_diff(text, pack, symbol=symbol)
+    orig, new, other, rows = parsed.orig, parsed.new, parsed.other, parsed.rows
+    low = (other + "\n" + "\n".join(orig + new)).lower()
+    raw = "\n".join([l for _o, l, _r in rows if l] + [r for _o, _l, r in rows if r] + orig + new + [other]).lower()
+
+    if rows:
+        pairs = [(canon(l, pack), canon(r, pack)) for _o, l, r in rows
+                 if l is not None and r is not None and _cmp_key(l, pack) != _cmp_key(r, pack)]
+        blank = (sum(1 for _o, l, r in rows if l is not None and r is None)
+                 - sum(1 for _o, l, r in rows if l is None and r is not None))
+    else:
+        pairs = list(zip(orig, new)) if len(orig) == len(new) else []
+        blank = 0
+
+    sym_why: dict[str, str] = {}
+    sym_sup: dict[str, int] = {}
+    pat_why: dict[str, str] = {}
+    pat_sup: dict[str, int] = {}
+    valid_syms = set(pack.symptom_ids)
+    valid_pats = set(pack.pattern_ids)
+
+    def add_sym(sym: str, why: str, weight: int = 1) -> None:
+        if sym not in valid_syms:
+            return
+        if sym not in sym_why:
+            sym_why[sym] = why
+        sym_sup[sym] = max(sym_sup.get(sym, 0), max(1, weight))
+
+    def add_pat(pat: str, weight: int, why: str) -> None:
+        if weight > 0 and pat in valid_pats and pat not in pat_why:
+            pat_why[pat] = why
+            pat_sup[pat] = weight
+
+    # 1. Universal frame-size & stack-layout checks
+    fo = {r for r in orig if pack.asm.frame_ops.match(r)}
+    fn = {r for r in new if pack.asm.frame_ops.match(r)}
+    frame_delta = 0
+    for l, r in pairs:
+        if pack.asm.frame_ops.match(l) and pack.asm.frame_ops.match(r) and l.split(" ")[0] == r.split(" ")[0]:
+            try:
+                frame_delta = int(r.rsplit(",", 1)[-1].strip(), 0) - int(l.rsplit(",", 1)[-1].strip(), 0)
+            except ValueError:
+                pass
+    if (fo or fn) and fo != fn:
+        add_sym("frame-size", "stack frame allocation amounts differ", len(fo | fn))
+    elif rows:
+        fpo = any(pack.asm.fp_setup.match(r) for r in orig)
+        fpn = any(pack.asm.fp_setup.match(r) for r in new)
+        if fpo != fpn:
+            add_sym("frame-size", "a frame pointer is set up on one side only", 1)
+
+    for l, r in pairs:
+        sl, sr = _parse_slot(l, pack), _parse_slot(r, pack)
+        if sl and sr and sl[0] == sr[0] and (sr[1] - sl[1]) not in (frame_delta, 0) and l.split(" ")[0] == r.split(" ")[0]:
+            add_sym("stack-layout", "a stack slot is placed at a different offset", 1)
+            break
+
+    # 2. Universal register swap
+    rswaps = sum(
+        1 for l, r in pairs
+        if l != r and l.split(" ")[0] == r.split(" ")[0] and _norm_regs(l, pack) == _norm_regs(r, pack)
+    )
+    if rswaps:
+        add_sym("register-swap", "same mnemonics and structure, only the registers differ", 2 * rswaps)
+
+    # 3. Universal store-order & load-order
+    mv = _moved(orig, new, pack) if orig and new and len(orig) + len(new) <= 50 else []
+    if rows and len(orig) + len(new) <= 50:
+        lo = [canon(l, pack) for _o, l, r in rows if l is not None and r is None]
+        ro = [canon(r, pack) for _o, l, r in rows if l is None and r is not None]
+        if lo and ro:
+            mv += _moved(lo, ro, pack)
+    st_mv = [r for r in mv if pack.asm.store_ops.match(r)]
+    ld_mv = [r for r in mv if pack.asm.load_ops.match(r) and not pack.asm.store_ops.match(r)]
+    if st_mv:
+        add_sym("store-order", "the same stores to memory appear in a different order", len(st_mv))
+    if ld_mv:
+        add_sym("load-order", "the same loads from memory appear in a different order", len(ld_mv))
+
+    # 4. Constant-pool / literal loads
+    co = sorted(_norm_regs(r, pack) for r in orig if pack.asm.const_load.search(r))
+    cn = sorted(_norm_regs(r, pack) for r in new if pack.asm.const_load.search(r))
+    if co != cn:
+        add_sym("constant-load", "constant-pool or literal loads differ", abs(len(co) - len(cn)) + 1)
+
+    # 5. Tail-call detection
+    tail = False
+    if orig and new:
+        jo = [r for r in orig if pack.asm.branch_uncond.match(r) and not _REL_X86.match(r)]
+        jn = [r for r in new if pack.asm.branch_uncond.match(r) and not _REL_X86.match(r)]
+        has_co = any(pack.asm.call_ops.match(r) for r in orig)
+        has_cn = any(pack.asm.call_ops.match(r) for r in new)
+        has_ro = any(pack.asm.ret_ops.match(r) for r in orig[-3:])
+        has_rn = any(pack.asm.ret_ops.match(r) for r in new[-3:])
+        legacy = (pack.asm.branch_uncond.match(orig[-1]) and has_cn and has_rn) or (
+            pack.asm.branch_uncond.match(new[-1]) and has_co and has_ro
+        )
+        if legacy or (len(jo) != len(jn) and ((jo and has_cn) or (jn and has_co))):
+            tail = True
+            add_sym("tail-call", "one side tail-calls (jump) while the other emits call + return", 2)
+
+    # 6. Extent & unresolved symbol / relocation mismatch
+    if "extent differs" in low:
+        add_sym("extent", "the checker reports the function extent differs", 2)
+    elif blank:
+        add_sym("extent", "rows are present on one side only", abs(blank))
+
+    if parsed.reloc_mismatches > 0 or "unresolved original symbol" in low or "relocation target differs" in low:
+        add_sym("unresolved-symbol", "a relocation target or original symbol mismatches", max(1, parsed.reloc_mismatches))
+
+    # 7. Branch layout & loop rotation
+    _analyse_branches(parsed, pack, add_sym)
+
+    # 8. Dead store & inlining
+    so_all = [r for r in orig if pack.asm.store_ops.match(r)]
+    sn_all = [r for r in new if pack.asm.store_ops.match(r)]
+    if (orig and new or rows) and len(so_all) != len(sn_all) and not tail:
+        add_sym("dead-store", "one side has memory stores the other lacks", abs(len(so_all) - len(sn_all)))
+
+    call_o = sum(1 for r in orig if pack.asm.call_ops.match(r))
+    call_n = sum(1 for r in new if pack.asm.call_ops.match(r))
+    if call_o != call_n and abs(len(orig) - len(new)) >= 4 and not tail:
+        add_sym("inlining", "call count and instruction count diverge in opposite directions: check inlining", abs(call_o - call_n) + 1)
+
+    # 9. Flags
+    if re.search(r"__security_c|__chkstk|_rtc_|__gshandler|__stack_chk", low):
+        add_sym("flags", "stack-protection or runtime-check code differs: check compiler flags", 2)
+
+    # 10. ISA-pack extra detectors
+    ctx = {
+        "pack": pack,
+        "parsed": parsed,
+        "orig": orig,
+        "new": new,
+        "other": other,
+        "rows": rows,
+        "pairs": pairs,
+        "low": low,
+        "raw": raw,
+        "frame_delta": frame_delta,
+        "add_sym": add_sym,
+        "add_pat": add_pat,
+    }
+    for det_name in pack.asm.extra_detectors:
+        fn = EXTRA_DETECTORS.get(det_name)
+        if fn:
+            fn(ctx)
+
+    if not sym_why and abs(len(orig) - len(new)) >= 8:
+        add_sym("flags", "instruction counts differ widely with no other pattern: check compiler flags", 1)
+
+    sym_order = {s: i for i, s in enumerate(pack.symptom_ids)}
+    pat_order = {p: i for i, p in enumerate(pack.pattern_ids)}
+    ordered_syms = sorted(sym_why, key=lambda s: (-sym_sup[s], sym_order[s]))
+    ordered_pats = sorted(pat_why, key=lambda p: (-pat_sup[p], pat_order[p]))
+
+    return {
+        "isa": pack.id,
+        "arch": pack.arch,
+        "format": parsed.format,
+        "symbol": parsed.symbol,
+        "diff_rows": {"orig": len(orig), "new": len(new), "aligned": len(rows)},
+        "symptoms": ordered_syms,
+        "symptom_reasons": {s: sym_why[s] for s in ordered_syms},
+        "patterns": ordered_pats,
+        "pattern_reasons": {p: pat_why[p] for p in ordered_pats},
+        "identifiers": identifiers_of(text),
+    }
+
+
+def build_wire_query(
+    features: dict[str, Any],
+    pack: isam.IsaPack,
+    known_terms: set[str] | None = None,
+    toolchain: str = "",
+) -> dict[str, Any]:
+    """Build the ONLY payload permitted to leave the machine: fixed vocab words + matched library terms."""
+    valid_syms = set(pack.symptom_ids)
+    valid_pats = set(pack.pattern_ids)
+    syms = [s for s in features.get("symptoms") or [] if s in valid_syms]
+    pats = [p for p in features.get("patterns") or [] if p in valid_pats][:MAX_PATTERNS_SENT]
+    idents = features.get("identifiers") or {}
+    terms: list[str] = []
+    if known_terms:
+        hit = [k for k in idents if k in known_terms]
+        terms = sorted(hit, key=lambda k: (-idents[k], k))[:MAX_TERMS_SENT]
+
+    payload: dict[str, Any] = {"isa": pack.id, "symptoms": syms, "patterns": pats, "terms": terms}
+    if toolchain:
+        payload["toolchain"] = toolchain
+    # Seatbelt: verify serialized wire payload contains no bytes, listings, or secrets
+    guard.check_content(json.dumps(payload), "wire_query")
+    return payload
+
+
+def _post_json(url: str, tool: str, body: dict[str, Any], key: str, opener=None) -> dict[str, Any]:
+    opener = opener or urllib.request.urlopen
+    headers = {"Content-Type": "application/json", "User-Agent": USER_AGENT}
+    if key:
+        headers["Authorization"] = "Bearer " + key
+    req = urllib.request.Request(
+        url.rstrip("/") + "/api/v1/" + tool,
+        data=json.dumps(body).encode("utf-8"),
+        method="POST",
+        headers=headers,
+    )
+    try:
+        with opener(req, timeout=30) as r:
+            return json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        try:
+            return json.loads(e.read().decode("utf-8"))
+        except ValueError:
+            return {"ok": False, "error": f"HTTP {e.code}"}
+    except (urllib.error.URLError, OSError) as e:
+        return {"ok": False, "error": f"could not reach library: {getattr(e, 'reason', e)}"}
+
+
+def query_library(
+    features: dict[str, Any],
+    pack: isam.IsaPack,
+    url: str,
+    key: str = "",
+    toolchain: str = "",
+    use_terms: bool = True,
+    opener=None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Query a Library server's `find_fix` using strictly zero-leak vocabulary + intersected terms."""
+    known: set[str] | None = None
+    if use_terms:
+        tr = _post_json(url, "search_terms", {}, key, opener=opener)
+        if tr.get("ok"):
+            known = {t["term"] for t in tr.get("terms") or [] if isinstance(t, dict) and isinstance(t.get("term"), str)}
+    q = build_wire_query(features, pack, known_terms=known, toolchain=toolchain)
+    q["limit"] = 10
+    return _post_json(url, "find_fix", q, key, opener=opener), q

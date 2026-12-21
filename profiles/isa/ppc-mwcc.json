@@ -1,0 +1,56 @@
+{
+  "id": "ppc-mwcc",
+  "extends": "base",
+  "arch": "ppc",
+  "description": "32-bit PowerPC / Metrowerks CodeWarrior (GameCube / Wii objdiff: r0-r31, f0-f31, cr0-cr7, rlwinm, sdata2, paired-singles).",
+  "symptoms": [
+    {
+      "id": "cr-ops",
+      "help": "condition register field choice or cror/crxor/mfcr instruction differs",
+      "title_keywords": ["\\bcr[0-7]\\b", "condition[\\s_.-]*register", "\\bcror\\b", "\\bcrxor\\b", "\\bmfcr\\b"],
+      "body_keywords": ["condition[\\s_.-]*register", "\\bcr[0-7]\\b", "\\bcror\\b|\\bmfcr\\b"]
+    },
+    {
+      "id": "rlwinm-mask",
+      "help": "bitfield/shift-and-mask (rlwinm / clrlwi / extrwi) encoding differs",
+      "title_keywords": ["\\brlwinm\\b", "\\bclrlwi\\b", "\\bextrwi\\b", "\\binsrwi\\b", "bitfield[\\s_.-]*mask"],
+      "body_keywords": ["\\brlwinm\\b|\\bclrlwi\\b|\\bextrwi\\b", "rotate[\\s_.-]*and[\\s_.-]*mask"]
+    },
+    {
+      "id": "sdata2-reloc",
+      "help": "small-data constant (@sda21 / r2 / r13) vs lis/addi materialization differs",
+      "title_keywords": ["\\bsdata2?\\b", "@sda21", "small[\\s_.-]*data", "\\blfs\\b.*r2"],
+      "body_keywords": ["\\bsdata2?\\b", "@sda21", "small[\\s_.-]*data[\\s_.-]*area"]
+    }
+  ],
+  "patterns": [
+    {
+      "id": "epilogue-restore",
+      "help": "epilogue register restore order or _restgpr/_savegpr helper differs",
+      "title_keywords": ["_restgpr", "_savegpr", "epilogue[\\s_.-]*restore", "lmw|stmw"],
+      "body_keywords": ["_restgpr|_savegpr", "\\blmw\\b|\\bstmw\\b"]
+    },
+    {
+      "id": "paired-singles",
+      "help": "Gekko/Broadway paired-single instructions (psq_l / psq_st / ps_*) differ",
+      "title_keywords": ["paired[\\s_.-]*single", "\\bpsq_[ls]", "\\bps_[a-z]+\\b"],
+      "body_keywords": ["paired[\\s_.-]*single", "\\bpsq_[ls]"]
+    }
+  ],
+  "asm": {
+    "registers": "\\b(?:r(?:[12]?\\d|3[01])|f(?:[12]?\\d|3[01])|cr[0-7])\\b",
+    "frame_ops": "^(?:stwu\\s+r1,|addi\\s+r1,\\s*r1,)",
+    "fp_setup": "^mr\\s+r31,\\s*r1\\b",
+    "store_ops": "^(?:st[bhwd]u?x?|stfs?u?x?|stfdu?x?|psq_st|stmw)\\b",
+    "load_ops": "^(?:l[bhw]zu?x?|lhau?x?|lfs?u?x?|lfdu?x?|psq_l|lmw)\\b",
+    "branch_cond": "^b(?:eq|ne|lt|gt|le|ge|dnz|dz|c)[+-]?\\b",
+    "branch_uncond": "^b\\s+",
+    "call_ops": "^(?:bl|bctrl|blrl)\\b",
+    "ret_ops": "^blr\\b",
+    "const_load": "(?:@sda21|\\(r2\\)|\\(r13\\)|^lis\\b)",
+    "stack_slot": "(-?(?:0x[0-9a-f]+|\\d+))\\((r1|r31)\\)",
+    "extra_detectors": [
+      "ppc-mwcc-patterns"
+    ]
+  }
+}

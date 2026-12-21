@@ -1,0 +1,213 @@
+"""Compiler toolchain registry and local auto-discovery (stdlib only).
+
+Supports:
+- Explicit JSON registry via `ODL_TOOLCHAINS` env var or `--toolchains path/to/toolchains.json`
+- Automatic discovery of local MSVC installations (x64, x86, ARM) and PATH compilers (clang++, g++)
+- Zero hardcoded user paths so the repository stays completely portable.
+"""
+from __future__ import annotations
+
+import dataclasses
+import json
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+from typing import Any
+
+
+@dataclasses.dataclass(frozen=True)
+class Toolchain:
+    id: str                         # e.g. 'x64/msvc-17.00', 'x86/msvc-17.00', 'x86/msvc-2008-sp1'
+    driver: str                     # 'msvc' | 'gcc' | 'clang' | 'command'
+    arch: str                       # 'x64' | 'x86' | 'arm' | 'arm64' | 'ppc' | 'mips'
+    isa_pack: str                   # 'x64-msvc' | 'x86-msvc' | 'ppc-mwcc' | 'mips-ido' | 'base'
+    compiler: str                   # executable path
+    include_dirs: tuple[str, ...] = ()
+    env: dict[str, str] = dataclasses.field(default_factory=dict)
+    command_template: str = ""      # optional for driver='command'
+    version: str = ""
+    aliases: tuple[str, ...] = ()
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "driver": self.driver,
+            "arch": self.arch,
+            "isa_pack": self.isa_pack,
+            "compiler": self.compiler,
+            "include_dirs": list(self.include_dirs),
+            "version": self.version,
+            "aliases": list(self.aliases),
+        }
+
+
+def _probe_msvc_version(cl_path: pathlib.Path) -> tuple[str, str]:
+    """Run `cl.exe` with no args to capture its version string and target arch banner."""
+    try:
+        p = subprocess.run(
+            [str(cl_path)],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        out = (p.stderr or "") + "\n" + (p.stdout or "")
+        first = next((ln.strip() for ln in out.splitlines() if "Version" in ln), "")
+        m = re.search(r"Version\s+(\d+\.\d+(?:\.\d+(?:\.\d+)?)?)\s+for\s+([A-Za-z0-9_/-]+)", first)
+        if m:
+            return m.group(1), m.group(2).lower()
+        return first[:80], ""
+    except OSError:
+        return "", ""
+
+
+def _vc_include_dirs(cl_path: pathlib.Path) -> tuple[str, ...]:
+    """Find VC/include and adjacent SDK include dirs relative to a discovered cl.exe."""
+    inc: list[str] = []
+    cur = cl_path.parent
+    for _ in range(5):
+        cand = cur / "include"
+        if cand.is_dir() and str(cand) not in inc:
+            inc.append(str(cand))
+        vc_cand = cur / "VC" / "include"
+        if vc_cand.is_dir() and str(vc_cand) not in inc:
+            inc.append(str(vc_cand))
+        cur = cur.parent
+    return tuple(inc)
+
+
+def _discover_msvc_root(root: pathlib.Path, out: dict[str, Toolchain]) -> None:
+    if not root.is_dir():
+        return
+    # Standard VC/bin layouts across VS2003..VS2015
+    candidates = [
+        ("x64", "x64-msvc", "VC/bin/x86_amd64/cl.exe"),
+        ("x64", "x64-msvc", "VC/bin/amd64/cl.exe"),
+        ("x64", "x64-msvc", "VC/Bin/x86_x64/cl.exe"),
+        ("x86", "x86-msvc", "VC/bin/cl.exe"),
+        ("x86", "x86-msvc", "VC/Bin/cl.exe"),
+        ("arm", "base", "VC/bin/x86_arm/cl.exe"),
+    ]
+    vc_bases = [root]
+    for sub in (
+        root / "Program Files" / "Microsoft Visual Studio 11.0",
+        root / "Program Files (x86)" / "Microsoft Visual Studio 11.0",
+        root / "Program Files" / "Microsoft Visual Studio 9.0",
+        root / "Program Files (x86)" / "Microsoft Visual Studio 9.0",
+        root / "Program Files" / "Microsoft Visual Studio 8",
+    ):
+        if sub.is_dir():
+            vc_bases.append(sub)
+
+    for base in vc_bases:
+        for arch, isa_pack, rel in candidates:
+            cl = base / rel
+            if not cl.is_file():
+                continue
+            ver, banner_arch = _probe_msvc_version(cl)
+            if not ver:
+                # Skip compilers that fail to start in the current environment
+                continue
+            major_minor = ".".join(ver.split(".")[:2]) if "." in ver else ver
+            eff_arch = "x64" if "x64" in banner_arch or "amd64" in banner_arch else (
+                "x86" if "80x86" in banner_arch or "x86" in banner_arch else arch
+            )
+            eff_isa = "x64-msvc" if eff_arch == "x64" else ("x86-msvc" if eff_arch == "x86" else isa_pack)
+            tid = f"{eff_arch}/msvc-{major_minor}"
+            if tid in out:
+                continue
+            aliases = [f"{eff_arch}/msvc-{ver}"]
+            if major_minor == "17.00":
+                aliases.append(f"{eff_arch}/msvc-2012")
+            elif major_minor == "15.00":
+                aliases.extend([f"{eff_arch}/msvc-2008", f"{eff_arch}/msvc-2008-sp1"])
+            elif major_minor == "14.00":
+                aliases.append(f"{eff_arch}/msvc-2005")
+            elif major_minor == "13.10":
+                aliases.append(f"{eff_arch}/msvc-2003")
+            out[tid] = Toolchain(
+                id=tid,
+                driver="msvc",
+                arch=eff_arch,
+                isa_pack=eff_isa,
+                compiler=str(cl),
+                include_dirs=_vc_include_dirs(cl),
+                version=ver,
+                aliases=tuple(aliases),
+            )
+
+
+def load_config_file(path: str | pathlib.Path) -> dict[str, Toolchain]:
+    raw = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
+    items = raw.get("toolchains", raw) if isinstance(raw, dict) else raw
+    out: dict[str, Toolchain] = {}
+    for entry in items:
+        tc = Toolchain(
+            id=entry["id"],
+            driver=entry["driver"],
+            arch=entry.get("arch", "x64"),
+            isa_pack=entry.get("isa_pack", "base"),
+            compiler=entry["compiler"],
+            include_dirs=tuple(entry.get("include_dirs") or ()),
+            env=dict(entry.get("env") or {}),
+            command_template=entry.get("command_template", ""),
+            version=entry.get("version", ""),
+            aliases=tuple(entry.get("aliases") or ()),
+        )
+        out[tc.id] = tc
+    return out
+
+
+def discover_toolchains(config_path: str | pathlib.Path | None = None,
+                        search_roots: list[str | pathlib.Path] | None = None) -> dict[str, Toolchain]:
+    """Return {toolchain_id: Toolchain} from explicit config + local discovery."""
+    out: dict[str, Toolchain] = {}
+
+    cfg = config_path or os.environ.get("ODL_TOOLCHAINS", "").strip()
+    if cfg and pathlib.Path(cfg).is_file():
+        out.update(load_config_file(cfg))
+
+    roots: list[pathlib.Path] = [pathlib.Path(r) for r in (search_roots or [])]
+    env_roots = os.environ.get("ODL_MSVC_ROOTS", "").strip()
+    if env_roots:
+        for part in env_roots.split(os.pathsep):
+            if part.strip():
+                roots.append(pathlib.Path(part.strip()))
+
+    # Look in CWD and repo parent for conventional portable toolchain folders (vs2012, vs2008, vs2005, vs2003)
+    repo_root = pathlib.Path(__file__).resolve().parent.parent
+    for anchor in (pathlib.Path.cwd(), repo_root, repo_root.parent):
+        for folder in ("vs2012", "vs2008", "vs2005", "vs2003"):
+            cand = anchor / folder
+            if cand.is_dir() and cand not in roots:
+                roots.append(cand)
+
+    for r in roots:
+        _discover_msvc_root(r, out)
+
+    # Check PATH for clang++ / g++ as optional cross-platform drivers
+    for driver, exe, tid in (("clang", "clang++", "host/clang"), ("gcc", "g++", "host/gcc")):
+        found = shutil.which(exe)
+        if found and tid not in out:
+            out[tid] = Toolchain(
+                id=tid,
+                driver=driver,
+                arch="x64",
+                isa_pack="base",
+                compiler=found,
+            )
+
+    return out
+
+
+def resolve_toolchain(name: str, registry: dict[str, Toolchain]) -> Toolchain | None:
+    """Resolve by exact ID or alias (case-insensitive)."""
+    low = (name or "").strip().lower()
+    if not low:
+        return None
+    for tc in registry.values():
+        if tc.id.lower() == low or any(a.lower() == low for a in tc.aliases):
+            return tc
+    return None

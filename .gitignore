@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+*.obj
+*.o
+*.asm
+*.s
+*.pdb
+*.ilk
+.venv/
+dist/
+build/
+*.egg-info/
+_cltest/

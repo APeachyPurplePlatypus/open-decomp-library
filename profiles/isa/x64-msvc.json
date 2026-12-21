@@ -1,0 +1,110 @@
+{
+  "id": "x64-msvc",
+  "extends": "base",
+  "arch": "x64",
+  "description": "Win64 x86-64 MSVC ABI (VS2012/VS2015+: rcx/rdx/r8/r9, rsp home slots, rip-relative constants, SSE/XMM).",
+  "symptoms": [
+    {
+      "id": "home-slot",
+      "help": "Win64 parameter home/shadow space saves ([rsp+8..0x20]) or stack slots differ",
+      "title_keywords": [
+        "home[\\s_.-]*(?:slot|space)",
+        "shadow[\\s_.-]*(?:slot|space|store)",
+        "parameter[\\s_.-]*home",
+        "\\bhomes?\\b"
+      ],
+      "body_keywords": [
+        "home[\\s_.-]*slots?",
+        "shadow[\\s_.-]*(?:space|slots?)",
+        "\\[rsp\\s*\\+\\s*(?:8|0x8|0x10|0x18|0x20)\\]"
+      ]
+    },
+    {
+      "id": "eh-frame",
+      "help": "Win64 C++ EH unwind state (-2 / __CxxFrameHandler3 / /EHsc) differs",
+      "title_keywords": [
+        "\\beh\\b",
+        "eh[\\s_.-]*(?:frame|state|unwind)",
+        "\\behsc\\b",
+        "/ehsc",
+        "\\bunwind\\w*",
+        "cxxframehandler"
+      ],
+      "body_keywords": [
+        "/ehsc",
+        "eh[\\s_.-]*(?:state|frame|funclet|unwind)",
+        "cxxframehandler",
+        "\\bfunclets?\\b"
+      ]
+    }
+  ],
+  "patterns": [
+    {
+      "id": "byte-store",
+      "help": "byte-sized stores through a pointer, in another order or width",
+      "title_keywords": ["byte[\\s_.-]*(?:store|write|sized)s?", "\\bmov byte\\b", "byte ptr", "char[\\s_.-]*stores?"],
+      "body_keywords": ["byte[\\s_.-]*(?:store|write)s?", "mov byte ptr", "byte ptr \\["]
+    },
+    {
+      "id": "lock-prefix",
+      "help": "lock cmpxchg / xadd / inc / dec, Interlocked, spinlock atomics",
+      "title_keywords": ["lock[\\s_.-]*(?:prefix|cmpxchg|xadd|inc|dec)", "\\bcmpxchg\\b", "\\bxadd\\b", "interlocked", "\\batomic\\b"],
+      "body_keywords": ["lock[\\s_.-]*(?:cmpxchg|xadd|inc|dec|prefix)", "\\bcmpxchg\\b", "interlocked"]
+    },
+    {
+      "id": "width-extend",
+      "help": "movzx / movsx / movsxd or narrow vs wide load/extension differs",
+      "title_keywords": ["\\bmovzx\\b", "\\bmovsxd?\\b", "(?:zero|sign)[\\s_.-]*extend\\w*"],
+      "body_keywords": ["\\bmovzx\\b", "\\bmovsxd?\\b", "\\bcdqe\\b"]
+    },
+    {
+      "id": "cmov-vs-branch",
+      "help": "cmov on one side, conditional branch on the other",
+      "title_keywords": ["\\bcmov\\w*", "conditional[\\s_.-]*move", "\\bsetcc\\b", "branchless"],
+      "body_keywords": ["\\bcmov\\w*", "conditional[\\s_.-]*move"]
+    },
+    {
+      "id": "zero-idiom",
+      "help": "xor reg, reg versus mov reg, 0",
+      "title_keywords": ["xor[\\s_.-]*(?:zero|reg\\w*|self|idiom)", "zero[\\s_.-]*idiom"],
+      "body_keywords": ["xor[\\s_.-]*(?:zero|idiom)", "zero[\\s_.-]*idiom"]
+    },
+    {
+      "id": "compare-form",
+      "help": "test versus cmp, or compare operands swapped",
+      "title_keywords": ["test[\\s_.-]*(?:vs\\.?|versus)[\\s_.-]*cmp", "cmp[\\s_.-]*(?:vs\\.?|versus)[\\s_.-]*test", "compare[\\s_.-]*(?:form|order|operands?)", "swapped[\\s_.-]*operands?"],
+      "body_keywords": ["test[\\s_.-]*(?:vs\\.?|versus|instead of)[\\s_.-]*cmp", "swapped[\\s_.-]*operands?"]
+    },
+    {
+      "id": "simd-move",
+      "help": "movaps / movups / movdqa / movss / movsd choice differs",
+      "title_keywords": ["\\bmovaps\\b", "\\bmovups\\b", "\\bmovdqa\\b", "\\bmovdqu\\b", "\\bsimd\\b", "\\bsse2?\\b"],
+      "body_keywords": ["\\bmovaps\\b", "\\bmovups\\b", "\\bmovdqa\\b", "\\bmovdqu\\b"]
+    },
+    {
+      "id": "lea-arith",
+      "help": "lea versus add / sub / shl / imul",
+      "title_keywords": ["\\blea\\b", "address[\\s_.-]*arith\\w*"],
+      "body_keywords": ["\\blea\\b.{0,25}instead of (?:add|sub|shl|imul)", "instead of lea"]
+    }
+  ],
+  "asm": {
+    "registers": "\\b(?:r(?:[89]|1[0-5])[dwb]?|[re]?[abcd]x|[abcd][lh]|[re]?(?:si|di|bp|sp)|sil|dil|bpl|spl|[xy]mm\\d+)\\b",
+    "frame_ops": "^(?:sub|add)\\s+rsp\\s*,",
+    "fp_setup": "^(?:mov\\s+rbp,\\s*rsp|pop\\s+rbp|leave|lea\\s+rbp,\\s*\\[rsp)",
+    "store_ops": "^mov[a-z]*\\s+(?:[a-z]+\\s+ptr\\s+)?\\[[^\\]]+\\]\\s*,",
+    "load_ops": "^mov[a-z]*\\s+[^\\[,]+,\\s*(?:[a-z]+\\s+ptr\\s+)?\\[",
+    "branch_cond": "^j(?!mp\\b)[a-z]{1,4}\\b",
+    "branch_uncond": "^jmp\\b",
+    "call_ops": "^call\\b",
+    "ret_ops": "^ret(?:n)?\\b",
+    "const_load": "(?:\\[rip|\\bdat_[0-9a-f]+|__real@|xmm)",
+    "stack_slot": "\\[(rsp|rbp)\\s*([+-])\\s*(0x[0-9a-f]+|\\d+)\\]",
+    "extra_detectors": [
+      "home-slot",
+      "eh-frame-x64",
+      "x86-common-patterns",
+      "vtable-store-x64"
+    ]
+  }
+}

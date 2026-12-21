@@ -1,0 +1,28 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x86-msvc-17-ehsc-fs0-chain",
+  "title": "On Win32 x86 MSVC, /EHsc emits fs:0 exception-chain prolog/epilog around local destructors that disappears without /EHsc",
+  "sections": ["x86/msvc-17.00", "x86/msvc"],
+  "isa": "x86-msvc",
+  "symptoms": ["eh-frame", "flags", "frame-size"],
+  "patterns": [],
+  "fix": "Omit /EHsc (or mark the callee throw()) when the target function lacks fs:0 SEH/C++ EH registration.",
+  "notes": "Clean-room x86 MSVC EH registration probe showing Win32 fs:0 chain vs no-EH codegen.",
+  "probe": {
+    "toolchain": "x86/msvc-17.00",
+    "flags": "/O2 /GS- /Oy- /GR- /EHsc",
+    "flags_b": "/O2 /GS- /Oy- /GR-",
+    "symbol": "use_guard_x86",
+    "source_a": "void external_work(int);\nstruct ScopeGuard {\n    int* ptr;\n    ScopeGuard(int* p) : ptr(p) {}\n    ~ScopeGuard();\n};\nvoid use_guard_x86(int* p) {\n    ScopeGuard g(p);\n    external_work(1);\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["fs:0", "__ehhandler"],
+      "b_absent": ["fs:0"],
+      "a_file_contains": ["___CxxFrameHandler3"],
+      "b_file_absent": ["___CxxFrameHandler3"],
+      "summary": "With /EHsc on Win32 x86, MSVC links an exception frame into fs:0 and registers __ehhandler / ___CxxFrameHandler3; without /EHsc, it emits straight-line code."
+    }
+  }
+}

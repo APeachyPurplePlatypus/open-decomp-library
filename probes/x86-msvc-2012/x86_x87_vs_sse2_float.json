@@ -1,0 +1,28 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x86-msvc-17-x87-vs-sse2-float",
+  "title": "On Win32 x86 MSVC, /arch:IA32 emits x87 FPU stack instructions (fld/fmul/fadd) while /arch:SSE2 emits XMM scalar ops (movss/mulss/addss)",
+  "sections": ["x86/msvc-17.00", "x86/msvc"],
+  "isa": "x86-msvc",
+  "symptoms": ["x87-fpu-stack", "flags"],
+  "patterns": ["simd-move"],
+  "fix": "Match the translation unit's /arch:IA32 (x87, default in VS2003/VS2008) vs /arch:SSE2 flag.",
+  "notes": "Clean-room x86 MSVC float ISA probe — critical distinction between VS2003/2008 x87 defaults and VS2012 SSE2 defaults.",
+  "probe": {
+    "toolchain": "x86/msvc-17.00",
+    "flags": "/O2 /GS- /Oy /GR- /arch:IA32",
+    "flags_b": "/O2 /GS- /Oy /GR- /arch:SSE2",
+    "symbol": "lerp_f",
+    "source_a": "extern \"C\" float lerp_f(float a, float b, float t) {\n    return a + (b - a) * t;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["^fld\\b", "^fmulp?\\b", "^faddp?\\b"],
+      "a_absent": ["^mulss\\b"],
+      "b_contains": ["^mulss\\b", "^addss\\b"],
+      "b_absent": ["^fmulp?\\b"],
+      "summary": "/arch:IA32 lowers scalar float arithmetic to x87 fld/fsub/fmul/fadd; /arch:SSE2 lowers it to XMM movss/subss/mulss/addss."
+    }
+  }
+}

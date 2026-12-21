@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x86-msvc-17-fpo-ebp-frame",
+  "title": "/Oy- forces a standard push ebp; mov ebp, esp frame on Win32 x86 MSVC, whereas /Oy omits the frame pointer",
+  "sections": ["x86/msvc-17.00", "x86/msvc"],
+  "isa": "x86-msvc",
+  "symptoms": ["ebp-frame", "frame-size", "flags"],
+  "patterns": [],
+  "fix": "Toggle /Oy vs /Oy- when the function differs only by push ebp; mov ebp, esp frame setup.",
+  "notes": "Clean-room x86 MSVC frame-pointer omission (FPO) probe for 32-bit PC decomps (Spore, Fallout 3, Oblivion).",
+  "probe": {
+    "toolchain": "x86/msvc-17.00",
+    "flags": "/O2 /GS- /Oy- /GR-",
+    "flags_b": "/O2 /GS- /Oy /GR-",
+    "symbol": "mix_values",
+    "source_a": "extern \"C\" int ext_fn(int);\nextern \"C\" int mix_values(int a, int b) {\n    int t = ext_fn(a + 1);\n    return t * b + a;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["^push\\s+ebp$", "^mov\\s+ebp, esp$"],
+      "b_absent": ["^mov\\s+ebp, esp$"],
+      "summary": "/Oy- sets up push ebp; mov ebp, esp and addresses args via ebp; /Oy omits the frame pointer and frees ebp."
+    }
+  }
+}

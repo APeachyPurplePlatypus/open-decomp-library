@@ -1,0 +1,27 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x64-msvc-17-fp-fast-reassoc",
+  "title": "/fp:fast allows MSVC 2012 x64 to fold reciprocal division (x / 4.0f) and float reassociation that /fp:precise preserves",
+  "sections": ["x64/msvc-17.00", "x64/msvc"],
+  "isa": "x64-msvc",
+  "symptoms": ["flags", "constant-load"],
+  "patterns": [],
+  "fix": "Build with /fp:fast when the target folds float division by a non-power-of-two constant into multiplication by its reciprocal.",
+  "notes": "Clean-room synthetic reproducer comparing /fp:fast vs default /fp:precise on MSVC 2012 x64.",
+  "probe": {
+    "toolchain": "x64/msvc-17.00",
+    "flags": "/O2 /GS- /GR /fp:fast",
+    "flags_b": "/O2 /GS- /GR",
+    "symbol": "div_three",
+    "source_a": "extern \"C\" float div_three(float x) {\n    return x / 3.0f;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["^mulss\\b"],
+      "a_absent": ["^divss\\b"],
+      "b_contains": ["^divss\\b"],
+      "summary": "Under /fp:fast, x / 3.0f compiles to mulss by 1/3; under default /fp:precise, it remains divss by 3.0f."
+    }
+  }
+}

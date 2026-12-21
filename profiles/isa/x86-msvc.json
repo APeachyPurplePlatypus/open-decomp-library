@@ -1,0 +1,160 @@
+{
+  "id": "x86-msvc",
+  "extends": "base",
+  "arch": "x86",
+  "description": "Win32 x86 MSVC ABI (VS2003/VS2005/VS2008/VS2012: __thiscall/__fastcall/__stdcall/__cdecl, x87 FPU + SSE, ebp frames, fs:[0] SEH).",
+  "symptoms": [
+    {
+      "id": "calling-conv",
+      "help": "calling convention mismatch (__thiscall ecx, __fastcall ecx/edx, ret N callee cleanup vs add esp, N)",
+      "title_keywords": [
+        "calling[\\s_.-]*conv\\w*",
+        "__thiscall",
+        "__fastcall",
+        "__stdcall",
+        "__cdecl",
+        "callee[\\s_.-]*cleanup",
+        "\\bret\\s+(?:0x)?[0-9a-f]+\\b"
+      ],
+      "body_keywords": [
+        "calling[\\s_.-]*convention",
+        "__thiscall",
+        "__fastcall",
+        "__stdcall",
+        "__cdecl",
+        "callee[\\s_.-]*cleanup"
+      ]
+    },
+    {
+      "id": "x87-fpu-stack",
+      "help": "x87 FPU stack instructions (fld/fstp/fxch/fcomip) vs SSE or different x87 stack scheduling",
+      "title_keywords": [
+        "\\bx87\\b",
+        "\\bfpu\\b",
+        "\\bfld\\b",
+        "\\bfstp\\b",
+        "\\bfxch\\b",
+        "\\bfcomi?p\\b",
+        "/arch:sse"
+      ],
+      "body_keywords": [
+        "x87[\\s_.-]*(?:fpu|stack)",
+        "\\bfld\\b|\\bfstp\\b|\\bfxch\\b|\\bfcomi?p\\b",
+        "floating[\\s_.-]*point[\\s_.-]*stack"
+      ]
+    },
+    {
+      "id": "ebp-frame",
+      "help": "frame-pointer setup (push ebp; mov ebp, esp) vs FPO (/Oy) esp-relative addressing",
+      "title_keywords": [
+        "ebp[\\s_.-]*frame",
+        "frame[\\s_.-]*pointer",
+        "\\bfpo\\b",
+        "/oy-?"
+      ],
+      "body_keywords": [
+        "frame[\\s_.-]*pointer[\\s_.-]*omission",
+        "push ebp",
+        "\\bfpo\\b",
+        "/oy-?"
+      ]
+    },
+    {
+      "id": "eh-frame",
+      "help": "Win32 fs:[0] SEH/C++ EH registration chain (__ehhandler / __EH_prolog3 / /EHsc) differs",
+      "title_keywords": [
+        "\\beh\\b",
+        "eh[\\s_.-]*(?:frame|state|prolog|chain)",
+        "fs:\\[?0\\]?",
+        "__eh_prolog",
+        "\\behsc\\b",
+        "/ehsc",
+        "\\bseh\\b"
+      ],
+      "body_keywords": [
+        "fs:\\[?0\\]?",
+        "__eh_prolog",
+        "__cxxframehandler",
+        "/ehsc"
+      ]
+    }
+  ],
+  "patterns": [
+    {
+      "id": "push-arg-order",
+      "help": "stack argument push sequence or esp cleanup differs",
+      "title_keywords": ["push[\\s_.-]*arg\\w*", "arg(?:ument)?[\\s_.-]*push", "stack[\\s_.-]*arg\\w*"],
+      "body_keywords": ["argument[\\s_.-]*pushes", "push[\\s_.-]*order[\\s_.-]*(?:for|of)[\\s_.-]*args"]
+    },
+    {
+      "id": "byte-store",
+      "help": "byte-sized stores through a pointer, in another order or width",
+      "title_keywords": ["byte[\\s_.-]*(?:store|write|sized)s?", "\\bmov byte\\b", "byte ptr", "char[\\s_.-]*stores?"],
+      "body_keywords": ["byte[\\s_.-]*(?:store|write)s?", "mov byte ptr", "byte ptr \\["]
+    },
+    {
+      "id": "lock-prefix",
+      "help": "lock cmpxchg / xadd / inc / dec, Interlocked, spinlock atomics",
+      "title_keywords": ["lock[\\s_.-]*(?:prefix|cmpxchg|xadd|inc|dec)", "\\bcmpxchg\\b", "\\bxadd\\b", "interlocked", "\\batomic\\b"],
+      "body_keywords": ["lock[\\s_.-]*(?:cmpxchg|xadd|inc|dec|prefix)", "\\bcmpxchg\\b", "interlocked"]
+    },
+    {
+      "id": "width-extend",
+      "help": "movzx / movsx or narrow vs wide load/extension differs",
+      "title_keywords": ["\\bmovzx\\b", "\\bmovsx\\b", "(?:zero|sign)[\\s_.-]*extend\\w*", "\\bcdq\\b"],
+      "body_keywords": ["\\bmovzx\\b", "\\bmovsx\\b", "\\bcdq\\b"]
+    },
+    {
+      "id": "cmov-vs-branch",
+      "help": "cmov / setcc on one side, conditional branch on the other",
+      "title_keywords": ["\\bcmov\\w*", "conditional[\\s_.-]*move", "\\bsetcc\\b", "branchless"],
+      "body_keywords": ["\\bcmov\\w*", "conditional[\\s_.-]*move"]
+    },
+    {
+      "id": "zero-idiom",
+      "help": "xor reg, reg versus mov reg, 0",
+      "title_keywords": ["xor[\\s_.-]*(?:zero|reg\\w*|self|idiom)", "zero[\\s_.-]*idiom"],
+      "body_keywords": ["xor[\\s_.-]*(?:zero|idiom)", "zero[\\s_.-]*idiom"]
+    },
+    {
+      "id": "compare-form",
+      "help": "test versus cmp, or compare operands swapped",
+      "title_keywords": ["test[\\s_.-]*(?:vs\\.?|versus)[\\s_.-]*cmp", "cmp[\\s_.-]*(?:vs\\.?|versus)[\\s_.-]*test", "compare[\\s_.-]*(?:form|order|operands?)", "swapped[\\s_.-]*operands?"],
+      "body_keywords": ["test[\\s_.-]*(?:vs\\.?|versus|instead of)[\\s_.-]*cmp", "swapped[\\s_.-]*operands?"]
+    },
+    {
+      "id": "simd-move",
+      "help": "SSE movaps / movups / movss / movsd choice differs",
+      "title_keywords": ["\\bmovaps\\b", "\\bmovups\\b", "\\bmovss\\b", "\\bmovsd\\b", "\\bsimd\\b", "\\bsse2?\\b"],
+      "body_keywords": ["\\bmovaps\\b", "\\bmovups\\b", "\\bmovss\\b", "\\bmovsd\\b"]
+    },
+    {
+      "id": "lea-arith",
+      "help": "lea versus add / sub / shl / imul",
+      "title_keywords": ["\\blea\\b", "address[\\s_.-]*arith\\w*"],
+      "body_keywords": ["\\blea\\b.{0,25}instead of (?:add|sub|shl|imul)", "instead of lea"]
+    }
+  ],
+  "asm": {
+    "registers": "\\b(?:e?[abcd]x|[abcd][lh]|e?(?:si|di|bp|sp)|xmm\\d+|st\\(\\d\\)|st)\\b",
+    "frame_ops": "^(?:sub|add)\\s+esp\\s*,",
+    "fp_setup": "^(?:mov\\s+ebp,\\s*esp|pop\\s+ebp|leave)\\b",
+    "store_ops": "^(?:mov[a-z]*|fstp?)\\s+(?:[a-z]+\\s+ptr\\s+)?\\[[^\\]]+\\]",
+    "load_ops": "^(?:mov[a-z]*\\s+[^\\[,]+,\\s*(?:[a-z]+\\s+ptr\\s+)?\\[|fld\\s+(?:[a-z]+\\s+ptr\\s+)?\\[)",
+    "branch_cond": "^j(?!mp\\b)[a-z]{1,4}\\b",
+    "branch_uncond": "^jmp\\b",
+    "call_ops": "^call\\b",
+    "ret_ops": "^ret(?:n)?\\b",
+    "const_load": "(?:__real@|dword ptr \\[0x|qword ptr \\[0x|\\bdat_[0-9a-f]+|xmm|fld\\s+(?:dword|qword))",
+    "stack_slot": "\\[(esp|ebp)\\s*([+-])\\s*(0x[0-9a-f]+|\\d+)\\]",
+    "extra_detectors": [
+      "calling-conv-x86",
+      "x87-fpu-stack",
+      "ebp-frame",
+      "eh-frame-x86",
+      "push-arg-order",
+      "x86-common-patterns",
+      "vtable-store-x86"
+    ]
+  }
+}

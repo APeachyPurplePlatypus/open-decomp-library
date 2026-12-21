@@ -1,0 +1,28 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x64-msvc-17-ehsc-unwind-frame",
+  "title": "Compiling with /EHsc emits __CxxFrameHandler3 unwind metadata and state-slot stores for local destructors that vanish without /EHsc",
+  "sections": ["x64/msvc-17.00", "x64/msvc"],
+  "isa": "x64-msvc",
+  "symptoms": ["eh-frame", "flags", "frame-size"],
+  "patterns": [],
+  "fix": "Omit /EHsc when the target function has no __CxxFrameHandler3 unwind info or -2 state slot.",
+  "notes": "Clean-room synthetic reproducer of MSVC 2012 x64 /EHsc vs no-/EHsc codegen (inspired by empirical f4decomp L0051 findings).",
+  "probe": {
+    "toolchain": "x64/msvc-17.00",
+    "flags": "/O2 /GS- /GR /EHsc",
+    "flags_b": "/O2 /GS- /GR",
+    "symbol": "use_guard",
+    "source_a": "void external_work(int);\nstruct ScopeGuard {\n    int* ptr;\n    ScopeGuard(int* p) : ptr(p) {}\n    ~ScopeGuard();\n};\nvoid use_guard(int* p) {\n    ScopeGuard g(p);\n    external_work(1);\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [", -2$"],
+      "b_absent": [", -2$"],
+      "a_file_contains": ["__CxxFrameHandler3"],
+      "b_file_absent": ["__CxxFrameHandler3"],
+      "summary": "With /EHsc, MSVC emits the -2 unwind state store, post-call npad, and __CxxFrameHandler3 metadata; without /EHsc, the function is plain straight-line code."
+    }
+  }
+}

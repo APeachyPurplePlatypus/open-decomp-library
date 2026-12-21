@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x64-msvc-17-loop-helper-unrotated",
+  "title": "Factoring a loop condition into a static bool helper keeps a top-tested (unrotated) loop",
+  "sections": ["x64/msvc-17.00", "x64/msvc"],
+  "isa": "x64-msvc",
+  "symptoms": ["loop-rotation", "branch-layout"],
+  "patterns": [],
+  "fix": "Move the skip condition into a small static bool helper called from while(...).",
+  "notes": "Clean-room synthetic reproducer of MSVC 2012 x64 loop rotation behavior (inspired by empirical f4decomp L0246 findings).",
+  "probe": {
+    "toolchain": "x64/msvc-17.00",
+    "flags": "/O2 /GS- /GR",
+    "symbol": "skip_empty",
+    "source_a": "struct Entry { int key; Entry* next; };\nstatic bool is_empty(const Entry* cur, const Entry* end) { return cur < end && cur->next == 0; }\nextern \"C\" const Entry* skip_empty(const Entry* cur, const Entry* end) {\n    while (is_empty(cur, end)) { ++cur; }\n    return cur;\n}\n",
+    "source_b": "struct Entry { int key; Entry* next; };\nextern \"C\" const Entry* skip_empty(const Entry* cur, const Entry* end) {\n    while (cur < end && cur->next == 0) { ++cur; }\n    return cur;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["^jmp\\s+short"],
+      "b_absent": ["^jmp\\s+short"],
+      "summary": "With the static bool helper, MSVC keeps a single top-tested check entered via an unconditional back-edge jmp; inline spelling rotates the loop with an upfront guard and bottom-tested jb."
+    }
+  }
+}

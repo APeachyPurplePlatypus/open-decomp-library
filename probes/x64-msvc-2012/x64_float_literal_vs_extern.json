@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x64-msvc-17-float-literal-vs-extern",
+  "title": "A float literal binds directly into SSE memory-operand multiply/add order, whereas an extern float changes register/operand order",
+  "sections": ["x64/msvc-17.00", "x64/msvc"],
+  "isa": "x64-msvc",
+  "symptoms": ["constant-load", "register-swap"],
+  "patterns": ["simd-move"],
+  "fix": "Write read-only float constants as C++ literals (e.g. x * 15.0f) rather than extern float declarations.",
+  "notes": "Clean-room synthetic reproducer of MSVC 2012 x64 SSE float literal lowering (inspired by empirical f4decomp L0258 findings).",
+  "probe": {
+    "toolchain": "x64/msvc-17.00",
+    "flags": "/O2 /GS- /GR",
+    "symbol": "scale_add",
+    "source_a": "extern \"C\" float scale_add(float x, float y) {\n    return x * 15.0f + y;\n}\n",
+    "source_b": "extern const float kScale;\nextern \"C\" float scale_add(float x, float y) {\n    return x * kScale + y;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["__real@"],
+      "b_absent": ["__real@"],
+      "summary": "A float literal emits a __real@ constant pool operand directly in mulss; an extern float references an external symbol."
+    }
+  }
+}

@@ -1,0 +1,43 @@
+{
+  "id": "mips-ido",
+  "extends": "base",
+  "arch": "mips",
+  "description": "MIPS32 / SGI IDO & GCC (N64 / PS1 / PS2 objdiff: $a0-$t9/$s0-$s7/$f0-$f31, delay slots, $gp relocs).",
+  "symptoms": [
+    {
+      "id": "delay-slot",
+      "help": "branch delay slot filled differently or padded with nop",
+      "title_keywords": ["delay[\\s_.-]*slot", "branch[\\s_.-]*delay", "slot[\\s_.-]*nop"],
+      "body_keywords": ["delay[\\s_.-]*slot", "nop in (?:the )?delay"]
+    },
+    {
+      "id": "gp-reloc",
+      "help": "$gp-relative load/store vs %hi/%lo address materialization differs",
+      "title_keywords": ["\\$gp", "%gp_rel", "%hi|%lo", "gp[\\s_.-]*reloc"],
+      "body_keywords": ["\\$gp", "%gp_rel"]
+    },
+    {
+      "id": "float-regalloc",
+      "help": "MIPS floating-point register ($f0-$f31) allocation or mtc1/mfc1 differs",
+      "title_keywords": ["float[\\s_.-]*reg", "\\$f\\d+", "\\bmtc1\\b|\\bmfc1\\b", "\\bcvt\\."],
+      "body_keywords": ["\\$f\\d+", "\\bmtc1\\b|\\bmfc1\\b"]
+    }
+  ],
+  "patterns": [],
+  "asm": {
+    "registers": "\\$(?:zero|at|v[01]|a[0-3]|t[0-9]|s[0-7]|k[01]|gp|sp|fp|ra|f(?:[12]?\\d|3[01]))\\b",
+    "frame_ops": "^addiu\\s+\\$sp,\\s*\\$sp,",
+    "fp_setup": "^move\\s+\\$fp,\\s*\\$sp\\b",
+    "store_ops": "^(?:s[bhwd]|swc1|sdc1)\\b",
+    "load_ops": "^(?:l[bhw]u?|ld|lwc1|ldc1)\\b",
+    "branch_cond": "^b(?:eq|ne|lez|gtz|ltz|gez|c1t|c1f)l?\\b",
+    "branch_uncond": "^(?:b|j)\\s+",
+    "call_ops": "^(?:jal|jalr)\\b",
+    "ret_ops": "^jr\\s+\\$ra\\b",
+    "const_load": "(?:%hi\\(|%lo\\(|\\(\\$gp\\)|^lui\\b)",
+    "stack_slot": "(-?(?:0x[0-9a-f]+|\\d+))\\((\\$sp|\\$fp)\\)",
+    "extra_detectors": [
+      "mips-ido-patterns"
+    ]
+  }
+}

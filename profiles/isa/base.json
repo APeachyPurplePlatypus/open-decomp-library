@@ -1,0 +1,305 @@
+{
+  "id": "base",
+  "arch": "any",
+  "description": "Architecture-agnostic compiler codegen symptoms shared across all ISAs and toolchains.",
+  "symptoms": [
+    {
+      "id": "register-swap",
+      "help": "same instructions and structure, but different registers allocated",
+      "title_keywords": [
+        "regist\\w*[\\s_.-]*(?:swap|choice|alloc\\w*|assign\\w*|pick\\w*|differ\\w*)",
+        "swapped[\\s_.-]*regist",
+        "\\bregalloc\\b",
+        "\\bregs?[\\s_.-]*swap"
+      ],
+      "body_keywords": [
+        "regist\\w*[\\s_.-]*(?:swap|choice|allocation|assignment)\\w*",
+        "swapped[\\s_.-]*regist\\w*",
+        "\\bregalloc\\b"
+      ]
+    },
+    {
+      "id": "store-order",
+      "help": "same memory stores emitted in a different order",
+      "title_keywords": [
+        "store[\\s_.-]*(?:order|reorder\\w*|sequenc\\w*|schedul\\w*)",
+        "stores[\\s_.-]*(?:order|reorder\\w*)",
+        "member[\\s_.-]*(?:init\\w*|assign\\w*)[\\s_.-]*order",
+        "assignment[\\s_.-]*order"
+      ],
+      "body_keywords": [
+        "store[\\s_.-]*order",
+        "stores?[\\s_.-]*(?:are[\\s_.-]*)?(?:reordered|emitted in|issued in)",
+        "order of (?:the )?(?:member )?(?:stores|assignments)"
+      ]
+    },
+    {
+      "id": "load-order",
+      "help": "same memory loads emitted in a different order",
+      "title_keywords": [
+        "load[\\s_.-]*(?:order|reorder\\w*|sequenc\\w*|schedul\\w*)",
+        "loads[\\s_.-]*(?:order|reorder\\w*)"
+      ],
+      "body_keywords": [
+        "load[\\s_.-]*order",
+        "loads?[\\s_.-]*(?:are[\\s_.-]*)?(?:reordered|emitted in|issued in)",
+        "order of (?:the )?loads"
+      ]
+    },
+    {
+      "id": "constant-load",
+      "help": "constant pool, literal, or rodata load differs or is missing on one side",
+      "title_keywords": [
+        "constant[\\s_.-]*(?:load|pool|materiali[sz]\\w*)",
+        "\\brodata\\b",
+        "literal[\\s_.-]*pool",
+        "float[\\s_.-]*(?:constant|literal)"
+      ],
+      "body_keywords": [
+        "constant[\\s_.-]*(?:load|pool)",
+        "\\.?rodata\\b",
+        "\\.?rdata\\b",
+        "literal[\\s_.-]*pool"
+      ]
+    },
+    {
+      "id": "tail-call",
+      "help": "one side tail-calls (jump) where the other emits call + return",
+      "title_keywords": [
+        "tail[\\s_.-]*call",
+        "\\btailcall\\b",
+        "\\bjmp[\\s_.-]*(?:instead|rather)"
+      ],
+      "body_keywords": [
+        "tail[\\s_.-]*calls?",
+        "\\btailcall\\b",
+        "\\b(?:jmp|b)[\\s_.-]*(?:instead of|rather than)[\\s_.-]*(?:call|bl|jal)"
+      ]
+    },
+    {
+      "id": "frame-size",
+      "help": "stack frame size, prologue/epilogue adjustment, or saved-register count differs",
+      "title_keywords": [
+        "frame[\\s_.-]*size",
+        "stack[\\s_.-]*(?:frame|size|alloc\\w*|adjust\\w*)",
+        "\\blocals?[\\s_.-]*size\\b"
+      ],
+      "body_keywords": [
+        "frame[\\s_.-]*size",
+        "stack[\\s_.-]*frame",
+        "\\blocals?[\\s_.-]*size\\b"
+      ]
+    },
+    {
+      "id": "stack-layout",
+      "help": "local variable or spill stack slots are placed at different offsets",
+      "title_keywords": [
+        "stack[\\s_.-]*(?:slot|offset|layout|order)",
+        "spill[\\s_.-]*slot",
+        "local[\\s_.-]*(?:slot|offset|layout)"
+      ],
+      "body_keywords": [
+        "stack[\\s_.-]*(?:slots?|offsets?|layout)",
+        "spill[\\s_.-]*slots?"
+      ]
+    },
+    {
+      "id": "extent",
+      "help": "function length/instruction count differs (extra or missing instructions)",
+      "title_keywords": [
+        "\\bextent\\b",
+        "function[\\s_.-]*(?:size|length)[\\s_.-]*(?:differ\\w*|mismatch)",
+        "\\bpadding\\b"
+      ],
+      "body_keywords": [
+        "function[\\s_.-]*extent",
+        "\\bextent[\\s_.-]*differs?\\b"
+      ]
+    },
+    {
+      "id": "branch-layout",
+      "help": "conditional branches or basic-block ordering differ in direction or targets",
+      "title_keywords": [
+        "branch[\\s_.-]*(?:layout|order|inver\\w*|direction)",
+        "(?:block|basic[\\s_.-]*block)[\\s_.-]*(?:layout|order)",
+        "jump[\\s_.-]*(?:layout|inver\\w*)",
+        "\\bfall[\\s_.-]?through\\b"
+      ],
+      "body_keywords": [
+        "branch[\\s_.-]*(?:layout|order|inversion|direction)",
+        "block[\\s_.-]*(?:layout|order)",
+        "\\bfall[\\s_.-]?through\\b",
+        "inverted[\\s_.-]*(?:branch|jump|condition)"
+      ]
+    },
+    {
+      "id": "loop-rotation",
+      "help": "loop is top-tested on one side and bottom-tested/rotated on the other",
+      "title_keywords": [
+        "loop[\\s_.-]*(?:rotat\\w*|invers\\w*|shape|layout)",
+        "\\brotated[\\s_.-]*loop",
+        "top[\\s_.-]*tested",
+        "bottom[\\s_.-]*tested"
+      ],
+      "body_keywords": [
+        "loop[\\s_.-]*(?:rotat\\w*|inversion)",
+        "rotated[\\s_.-]*loop",
+        "top[\\s_.-]*tested",
+        "bottom[\\s_.-]*tested"
+      ]
+    },
+    {
+      "id": "dead-store",
+      "help": "redundant or missing stores on one side only",
+      "title_keywords": [
+        "dead[\\s_.-]*stores?",
+        "redundant[\\s_.-]*stores?",
+        "\\bdse\\b",
+        "extra[\\s_.-]*stores?"
+      ],
+      "body_keywords": [
+        "dead[\\s_.-]*stores?",
+        "redundant[\\s_.-]*stores?",
+        "\\bdse\\b"
+      ]
+    },
+    {
+      "id": "inlining",
+      "help": "a callee is inlined on one side and called out-of-line on the other",
+      "title_keywords": [
+        "\\binlin(?:e|ed|ing)\\b",
+        "forceinline",
+        "noinline",
+        "out[\\s_.-]*of[\\s_.-]*line"
+      ],
+      "body_keywords": [
+        "\\binlined\\b",
+        "\\bforceinline\\b",
+        "\\bnoinline\\b",
+        "not[\\s_.-]*inlined"
+      ]
+    },
+    {
+      "id": "unresolved-symbol",
+      "help": "relocation target or referenced symbol does not match or cannot be resolved",
+      "title_keywords": [
+        "unresolved[\\s_.-]*(?:original[\\s_.-]*)?symbol",
+        "\\bunresolved\\b",
+        "reloc(?:ation)?[\\s_.-]*(?:target|mismatch|diff)"
+      ],
+      "body_keywords": [
+        "unresolved[\\s_.-]*(?:original[\\s_.-]*)?symbol",
+        "relocation[\\s_.-]*target[\\s_.-]*differs"
+      ]
+    },
+    {
+      "id": "flags",
+      "help": "optimization level, float mode, stack cookies, or compiler switch mismatch",
+      "title_keywords": [
+        "\\bflags?\\b",
+        "compiler[\\s_.-]*(?:flag|option|switch)s?",
+        "/o[12dxs]\\b",
+        "-o[01234sz]\\b",
+        "/fp:",
+        "\\bpragma\\b"
+      ],
+      "body_keywords": [
+        "compiler[\\s_.-]*(?:flag|option|switch)s?",
+        "/o[12dxs]\\b",
+        "-o[01234sz]\\b",
+        "/fp:"
+      ]
+    }
+  ],
+  "patterns": [
+    {
+      "id": "return-shape",
+      "help": "direct returns versus a shared epilogue; a different number of returns",
+      "title_keywords": [
+        "return[\\s_.-]*(?:shape|path|structure)",
+        "shared[\\s_.-]*epilogue",
+        "\\bepilogue\\b",
+        "early[\\s_.-]*returns?",
+        "direct[\\s_.-]*returns?"
+      ],
+      "body_keywords": [
+        "shared[\\s_.-]*epilogue",
+        "early[\\s_.-]*returns?",
+        "direct[\\s_.-]*returns?",
+        "single[\\s_.-]*exit"
+      ]
+    },
+    {
+      "id": "imm-diff",
+      "help": "same instruction with a different immediate operand",
+      "title_keywords": [
+        "\\bimmediates?\\b",
+        "\\bimm\\d*\\b"
+      ],
+      "body_keywords": [
+        "(?:different|another|other)[\\s_.-]*immediates?",
+        "immediate[\\s_.-]*(?:value|operand)s?"
+      ]
+    },
+    {
+      "id": "call-target",
+      "help": "different call count, direct vs indirect call, or callee target",
+      "title_keywords": [
+        "call[\\s_.-]*target",
+        "\\bcallee\\b",
+        "(?:direct|indirect)[\\s_.-]*call"
+      ],
+      "body_keywords": [
+        "call[\\s_.-]*target",
+        "(?:direct|indirect)[\\s_.-]*call"
+      ]
+    },
+    {
+      "id": "save-order",
+      "help": "callee-saved registers saved or restored in a different order",
+      "title_keywords": [
+        "push[\\s_.-]*order",
+        "save[\\s_.-]*order",
+        "pop[\\s_.-]*order",
+        "callee[\\s_.-]*saved",
+        "register[\\s_.-]*saves?"
+      ],
+      "body_keywords": [
+        "push[\\s_.-]*order",
+        "callee[\\s_.-]*saved",
+        "order of (?:the )?(?:pushes|pops|saves)"
+      ]
+    },
+    {
+      "id": "vtable-store",
+      "help": "vtable pointer load and store differs",
+      "title_keywords": [
+        "\\bvtables?\\b",
+        "\\bvftables?\\b",
+        "\\bvptr\\b",
+        "\\?\\?_7",
+        "vtable[\\s_.-]*(?:store|write|assign\\w*)"
+      ],
+      "body_keywords": [
+        "vtable[\\s_.-]*(?:pointer|store|write|assign\\w*)",
+        "vftable",
+        "\\bvptr\\b",
+        "\\?\\?_7"
+      ]
+    }
+  ],
+  "asm": {
+    "registers": "\\br\\d+\\b",
+    "frame_ops": "^$",
+    "fp_setup": "^$",
+    "store_ops": "^$",
+    "load_ops": "^$",
+    "branch_cond": "^$",
+    "branch_uncond": "^$",
+    "call_ops": "^call\\b",
+    "ret_ops": "^ret\\b",
+    "const_load": "^$",
+    "stack_slot": "^$",
+    "extra_detectors": []
+  }
+}
