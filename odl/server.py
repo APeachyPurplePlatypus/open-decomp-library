@@ -2987,10 +2987,15 @@ def make_handler(app: LibraryApp):
                     w_info = store.list_workers(conn)
                 finally:
                     conn.close()
-                online_ids = sorted({c["id"] for c in w_info["compilers"] if c.get("online")})
+                online_set: set[str] = set()
+                for c in w_info["compilers"]:
+                    if c.get("online"):
+                        online_set.add(str(c["id"]))
+                        for a in (c.get("aliases") or ()):
+                            online_set.add(str(a))
                 return self._send_json(200, {
                     "ok": True,
-                    "online_compilers": online_ids,
+                    "online_compilers": sorted(online_set),
                     "presets": list(pgm.PLAYGROUND_PRESETS),
                 }, [("Cache-Control", "no-store")])
 

@@ -91,12 +91,25 @@ class PlaygroundTests(unittest.TestCase):
         self.assertNotIn("style=", html_p)
         self.assertNotRegex(html_p, r"<script(?![^>]*\bsrc=)")
 
-        # 2. GET /api/v1/playground_presets
+        # 2. GET /api/v1/playground_presets (including alias propagation from worker heartbeats)
+        st, _ = self._post("/api/v1/worker_heartbeat", {
+            "worker_id": "win",
+            "label": "Test win worker",
+            "airgapped": True,
+            "model": "odl-relay",
+            "harness": "unittest",
+            "toolchains": {
+                "x64/msvc-17.00": {"id": "x64/msvc-17.00", "driver": "msvc", "arch": "x64", "version": "17.00.61030", "aliases": []},
+                "x86/msvc-14.00": {"id": "x86/msvc-14.00", "driver": "msvc", "arch": "x86", "version": "14.00.50727", "aliases": ["x86/msvc-2005"]},
+            },
+        }, key=self.chk_key)
+        self.assertEqual(st, 200)
         st, raw_pre = self._get("/api/v1/playground_presets")
         self.assertEqual(st, 200)
         pre_doc = json.loads(raw_pre)
         self.assertTrue(pre_doc["ok"])
         self.assertEqual(len(pre_doc["presets"]), 16)
+        self.assertIn("x86/msvc-2005", pre_doc["online_compilers"])
 
         # 3. Worker endpoints enforce checker-key auth
         st, _ = self._post("/api/v1/playground_pending", {"wait_seconds": 0})
