@@ -1784,15 +1784,18 @@ class LibraryApp:
                 f'<td class="r mono small muted">{ui.esc(_fmt_age(w["age_seconds"]))}</td></tr>'
             )
         w_table = (
-            '<table><thead><tr><th>Worker</th><th>Role</th><th>Status &amp; Isolation</th><th class="r">Compilers</th><th class="r">Heartbeat</th></tr></thead>'
-            f'<tbody>{"".join(w_rows) or "<tr><td colspan=5 class=muted>No worker heartbeats received yet. Air-gapped relays check in every 30s.</td></tr>"}</tbody></table>'
+            '<div class="tablewrap"><table class="grid"><thead><tr><th>Worker</th><th>Role</th><th>Status &amp; Isolation</th><th class="r">Compilers</th><th class="r">Heartbeat</th></tr></thead>'
+            f'<tbody>{"".join(w_rows) or "<tr><td colspan=5 class=muted>No worker heartbeats received yet. Air-gapped relays check in every 30s.</td></tr>"}</tbody></table></div>'
         )
 
         c_rows = []
         for c in info["compilers"]:
             st_pill = '<span class="pill ok">READY</span>' if c["online"] else '<span class="pill warn">OFFLINE</span>'
             ver = ui.esc(c["version"] or "—")
-            action = f'<a class="btn sm" href="/new?tpl={ui.esc(urllib.parse.quote(c["id"]))}">+ Probe</a>' if user else f'<a class="btn sm" href="/catalog?section={ui.esc(urllib.parse.quote(c["id"]))}">Claims</a>'
+            action = (
+                f'<a class="btn sm" href="/catalog?section={ui.esc(urllib.parse.quote(c["id"]))}">Claims</a> '
+                f'<a class="btn sm" href="/new?tpl={ui.esc(urllib.parse.quote(c["id"]))}">+ Probe</a>'
+            )
             c_rows.append(
                 f'<tr><td class="mono"><a href="/catalog?section={ui.esc(urllib.parse.quote(c["id"]))}"><strong>{ui.esc(c["id"])}</strong></a></td>'
                 f'<td class="mono">{ui.esc(c["arch"]).upper()}</td>'
@@ -1800,12 +1803,12 @@ class LibraryApp:
                 f'<td class="mono">{ver}</td>'
                 f'<td class="mono small">{ui.esc(c["worker_id"])}</td>'
                 f'<td>{st_pill}</td>'
-                f'<td class="r mono">{c["verified_claims"]}</td>'
+                f'<td class="r num" data-v="{c["verified_claims"]}">{c["verified_claims"]}</td>'
                 f'<td class="r">{action}</td></tr>'
             )
         c_table = (
-            '<table data-sort><thead><tr><th>Toolchain</th><th>Arch</th><th>Driver</th><th>Version</th><th>Worker</th><th>State</th><th class="r" data-kind="num">Verified</th><th class="r">Action</th></tr></thead>'
-            f'<tbody>{"".join(c_rows) or "<tr><td colspan=8 class=muted>No compilers registered yet.</td></tr>"}</tbody></table>'
+            '<div class="tablewrap"><table class="grid" data-sort><thead><tr><th>Toolchain</th><th>Arch</th><th>Driver</th><th>Version</th><th>Worker</th><th>State</th><th class="r" data-kind="num">Verified</th><th class="r">Actions</th></tr></thead>'
+            f'<tbody>{"".join(c_rows) or "<tr><td colspan=8 class=muted>No compilers registered yet.</td></tr>"}</tbody></table></div>'
         )
 
         p_rows = []
@@ -1818,9 +1821,9 @@ class LibraryApp:
             )
         p_html = (
             '<div class="card"><header><h2>Pending Verification Queue</h2>'
-            f'<span class="pill">{info["pending_count"]} queued</span></header><div class="body">'
-            '<table><thead><tr><th>Claim</th><th>Title</th><th>Toolchain</th><th>State</th></tr></thead>'
-            f'<tbody>{"".join(p_rows)}</tbody></table></div></div>'
+            f'<span class="pill">{info["pending_count"]} queued</span></header><div class="body"><div class="tablewrap">'
+            '<table class="grid"><thead><tr><th>Claim</th><th>Title</th><th>Toolchain</th><th>State</th></tr></thead>'
+            f'<tbody>{"".join(p_rows)}</tbody></table></div></div></div>'
         ) if p_rows else ""
 
         rc_rows = []
@@ -1837,8 +1840,8 @@ class LibraryApp:
                 f'<td class="r small muted">{ui.uk_date(rc["created_at"])}</td></tr>'
             )
         rc_table = (
-            '<table><thead><tr><th>Claim</th><th>Result</th><th>Compiler</th><th class="r">Checks</th><th>Title</th><th class="r">Date</th></tr></thead>'
-            f'<tbody>{"".join(rc_rows) or "<tr><td colspan=6 class=muted>No machine verifications recorded yet.</td></tr>"}</tbody></table>'
+            '<div class="tablewrap"><table class="grid"><thead><tr><th>Claim</th><th>Result</th><th>Compiler</th><th class="r">Checks</th><th>Title</th><th class="r">Date</th></tr></thead>'
+            f'<tbody>{"".join(rc_rows) or "<tr><td colspan=6 class=muted>No machine verifications recorded yet.</td></tr>"}</tbody></table></div>'
         )
 
         body = (
