@@ -13,10 +13,10 @@
   "probe": {
     "toolchain": "x64/gcc",
     "lang": "c",
-    "symbol": "pick_max",
+    "symbol": "pick_val",
     "flags": "-O2",
     "flags_b": "-O2 -fno-if-conversion -fno-if-conversion2",
-    "source_a": "int pick_max(int a, int b) {\n    return a > b ? a : b;\n}\n",
+    "source_a": "int pick_val(int c, int x, int y) {\n    int r = y;\n    if (c > 5)\n        r = x + 3;\n    return r;\n}\n",
     "expect": {
       "asm_differs": true,
       "a_contains": ["\\bcmov"],

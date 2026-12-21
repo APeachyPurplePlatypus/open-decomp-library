@@ -137,7 +137,7 @@ if ($existing) {
     if ($sid -le 0) { throw "invalid stack id: $sid" }
     "updating existing stack $STACK_NAME (id $sid)..."
     # Backup SQLite inside running container if present
-    $f = [uri]::EscapeDataString('{"name":["open-decomp-library"]}')
+    $f = [uri]::EscapeDataString('{"name":["^/open-decomp-library$"]}')
     $c = @(PGet "/endpoints/$ENVID/docker/containers/json?filters=$f") | Select-Object -First 1
     if ($c -and $c.State -eq 'running') {
         $stamp = (Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmm')
@@ -175,7 +175,7 @@ if ($existing) {
 }
 
 # 5. Wait for healthy container
-$f = [uri]::EscapeDataString('{"name":["open-decomp-library"]}')
+$f = [uri]::EscapeDataString('{"name":["^/open-decomp-library$"]}')
 $ok = $false
 $c = $null
 foreach ($i in 1..20) {
