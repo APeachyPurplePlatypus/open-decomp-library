@@ -1,0 +1,154 @@
+"""Tests for Track 3: Cross-Project Middleware Twin Matcher (/facts/twins, API, MCP)."""
+from __future__ import annotations
+
+import json
+import pathlib
+import tempfile
+import threading
+import unittest
+import urllib.request
+
+from odl import facts, profiles, server, store, web_auth
+
+
+class CrossProjectTwinMatcherTests(unittest.TestCase):
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.root = pathlib.Path(self.td.name)
+        self.db_path = self.root / "odl.sqlite3"
+        self.facts_dir = self.root / "facts"
+        self.facts_dir.mkdir()
+
+        # Build 3 tiny read-only facts DBs representing Fallout 3, FNV, and Fallout 4
+        facts.build_facts_db(
+            self.facts_dir / "f3decomp.sqlite3",
+            meta={"project": "f3decomp", "source": "f3_test"},
+            functions=[
+                {"target_ref": "0x00a10000", "address": "0x00a10000", "size": 96,
+                 "name": "public: virtual void __thiscall NiNode::UpdateDownwardPass(float, bool)",
+                 "unit": "NiNode.obj", "toolchain": "x86/msvc-2005", "tier": "high"},
+                {"target_ref": "0x00a20000", "address": "0x00a20000", "size": 44,
+                 "name": "hkReferencedObject::removeReference",
+                 "unit": "hkReferencedObject.obj", "toolchain": "x86/msvc-2005", "tier": "high"},
+                {"target_ref": "0x00a30000", "address": "0x00a30000", "size": 32,
+                 "name": "F3OnlyHelper::Tick", "unit": "F3Only.obj", "toolchain": "x86/msvc-2005", "tier": "high"},
+            ],
+        )
+        facts.build_facts_db(
+            self.facts_dir / "fnvdecomp.sqlite3",
+            meta={"project": "fnvdecomp", "source": "fnv_test"},
+            functions=[
+                {"target_ref": "0x00a50000", "address": "0x00a50000", "size": 100,
+                 "name": "NiNode::UpdateDownwardPass(class NiUpdateProcess &)",
+                 "unit": "NiNode.obj", "toolchain": "x86/msvc-2008-sp1", "tier": "high"},
+                {"target_ref": "0x00a60000", "address": "0x00a60000", "size": 48,
+                 "name": "hkReferencedObject::removeReference(void) const",
+                 "unit": "hkReferencedObject.obj", "toolchain": "x86/msvc-2008-sp1", "tier": "high"},
+            ],
+        )
+        facts.build_facts_db(
+            self.facts_dir / "f4decomp.sqlite3",
+            meta={"project": "f4decomp", "source": "f4_test"},
+            functions=[
+                {"target_ref": "0x141b80000", "address": "0x141b80000", "size": 144,
+                 "name": "RE::NiNode::UpdateDownwardPass",
+                 "unit": "NiNode.obj", "toolchain": "x64/msvc-17.00", "tier": "high"},
+                {"target_ref": "0x141b90000", "address": "0x141b90000", "size": 52,
+                 "name": "Scaleform::String::GetLength",
+                 "unit": "SF_String.obj", "toolchain": "x64/msvc-17.00", "tier": "high"},
+            ],
+        )
+
+        self.prof = profiles.load_profile("commons")
+        conn = store.connect(self.db_path)
+        try:
+            store.init_db(conn, self.prof)
+            conn.commit()
+        finally:
+            conn.close()
+
+        auth_cfg = web_auth.AuthConfig(dev_login_requested=True, open_membership=True)
+        self.app = server.LibraryApp(self.db_path, self.prof, facts_path=self.facts_dir, auth_cfg=auth_cfg)
+        self.httpd = server.create_server(self.app, "127.0.0.1", 0)
+        self.base = f"http://127.0.0.1:{self.httpd.server_address[1]}"
+        self.t = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+        self.t.start()
+
+    def tearDown(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+        self.td.cleanup()
+
+    def test_normalization_and_cross_project_twin_matching(self):
+        k1, d1 = facts.normalize_twin_key("public: virtual void __thiscall NiNode::UpdateDownwardPass(float, bool)")
+        k2, _ = facts.normalize_twin_key("RE::NiNode::UpdateDownwardPass")
+        k3, _ = facts.normalize_twin_key("NiNode::UpdateDownwardPass(class NiUpdateProcess &)")
+        self.assertEqual(k1, "ninode::updatedownwardpass")
+        self.assertEqual(k1, k2)
+        self.assertEqual(k1, k3)
+        self.assertEqual(d1, "NiNode::UpdateDownwardPass")
+
+        kt, _ = facts.normalize_twin_key("void __thiscall hkArray<class hkpEntity *>::pushBack(class hkpEntity * const &)")
+        self.assertEqual(kt, "hkarray::pushback")
+
+        res = facts.find_twins(self.facts_dir, "NiNode", min_projects=2)
+        self.assertEqual(res["twin_count"], 1)
+        row = res["twins"][0]
+        self.assertEqual(row["project_count"], 3)
+        self.assertEqual(set(row["projects"].keys()), {"f3decomp", "fnvdecomp", "f4decomp"})
+        self.assertEqual(row["projects"]["f3decomp"]["address"], "0x00a10000")
+        self.assertEqual(row["projects"]["fnvdecomp"]["toolchain"], "x86/msvc-2008-sp1")
+        self.assertEqual(row["projects"]["f4decomp"]["address"], "0x141b80000")
+
+        # Single-project symbol excluded at min_projects=2, included at min_projects=1
+        r_single = facts.find_twins(self.facts_dir, "F3OnlyHelper", min_projects=2)
+        self.assertEqual(r_single["twin_count"], 0)
+        r_single1 = facts.find_twins(self.facts_dir, "F3OnlyHelper", min_projects=1)
+        self.assertEqual(r_single1["twin_count"], 1)
+
+    def test_http_ui_rest_api_and_mcp_facts_twins(self):
+        # 1. HTML /facts/twins page renders all 3 games side-by-side
+        with urllib.request.urlopen(self.base + "/facts/twins?q=NiNode", timeout=10) as r:
+            self.assertEqual(r.status, 200)
+            html = r.read().decode("utf-8")
+        self.assertIn("Cross-Project Middleware Twin Matcher", html)
+        self.assertIn("NiNode::UpdateDownwardPass", html)
+        self.assertIn("0x00a10000", html)
+        self.assertIn("0x00a50000", html)
+        self.assertIn("0x141b80000", html)
+
+        # 2. /fn/<addr> includes one-click Find Cross-Project Twins link
+        with urllib.request.urlopen(self.base + "/fn/0x00a10000?project=f3decomp", timeout=10) as r2:
+            self.assertEqual(r2.status, 200)
+            fn_html = r2.read().decode("utf-8")
+        self.assertIn("Find Cross-Project Twins", fn_html)
+        self.assertIn("/facts/twins?q=NiNode", fn_html)
+
+        # 3. GET /api/v1/facts/twins REST endpoint
+        with urllib.request.urlopen(self.base + "/api/v1/facts/twins?q=hkReferencedObject&min=2", timeout=10) as r3:
+            self.assertEqual(r3.status, 200)
+            api = json.loads(r3.read().decode("utf-8"))
+        self.assertTrue(api["ok"])
+        self.assertEqual(api["twin_count"], 1)
+        self.assertEqual(api["twins"][0]["project_count"], 2)
+
+        # 4. MCP Streamable HTTP tools/call -> facts_twins
+        req = urllib.request.Request(
+            self.base + "/mcp",
+            data=json.dumps({
+                "jsonrpc": "2.0", "id": 7, "method": "tools/call",
+                "params": {"name": "facts_twins", "arguments": {"query": "NiNode", "min_projects": 2}},
+            }).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=10) as r4:
+            self.assertEqual(r4.status, 200)
+            rpc = json.loads(r4.read().decode("utf-8"))
+        payload = json.loads(rpc["result"]["content"][0]["text"])
+        self.assertEqual(payload["twin_count"], 1)
+        self.assertEqual(payload["twins"][0]["project_count"], 3)
+
+
+if __name__ == "__main__":
+    unittest.main()

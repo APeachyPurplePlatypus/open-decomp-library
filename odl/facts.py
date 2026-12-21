@@ -564,3 +564,195 @@ def summary(path: str | pathlib.Path, unit_limit: int = 100, *, project: str = "
         "projects": all_dbs,
         "active_project": want if want else ("all" if len(all_dbs) > 1 else all_dbs[0]["project"]),
     }
+
+
+# ---------------------------------------------------------------------------
+# Cross-Project Middleware Twin Matcher (v0.2.0)
+# ---------------------------------------------------------------------------
+
+TWIN_PRESETS: tuple[dict[str, str], ...] = (
+    {"label": "Gamebryo NiNode", "query": "NiNode", "family": "Gamebryo"},
+    {"label": "Gamebryo NiAVObject", "query": "NiAVObject", "family": "Gamebryo"},
+    {"label": "Gamebryo NiStream", "query": "NiStream", "family": "Gamebryo"},
+    {"label": "Bethesda TESForm", "query": "TESForm", "family": "Creation / Gamebryo"},
+    {"label": "Bethesda TESObjectREFR", "query": "TESObjectREFR", "family": "Creation / Gamebryo"},
+    {"label": "Bethesda BSFadeNode", "query": "BSFadeNode", "family": "Creation / Gamebryo"},
+    {"label": "Havok hkReferencedObject", "query": "hkReferencedObject", "family": "Havok"},
+    {"label": "Havok hkpWorld", "query": "hkpWorld", "family": "Havok"},
+    {"label": "Havok hkMemoryRouter", "query": "hkMemoryRouter", "family": "Havok"},
+    {"label": "Scaleform String", "query": "Scaleform::String", "family": "Scaleform"},
+)
+
+_CALL_CONV_RE = re.compile(
+    r"\b(?:public|private|protected)\s*:|\b(?:virtual|static|inline|explicit|friend|__thiscall|__cdecl|__stdcall|__fastcall|__vectorcall|__ptr64|__unaligned)\b",
+    re.I,
+)
+_QUAL_IDENT_RE = re.compile(
+    r"([A-Za-z_~][A-Za-z0-9_~]*(?:::[A-Za-z_~][A-Za-z0-9_~]*|::operator\s*(?:\(\)|\[\]|new\[\]|delete\[\]|[+\-*/%=!<>&|^~]+))+|[A-Za-z_~][A-Za-z0-9_~]*)$"
+)
+_TIER_RANK = {"high": 0, "medium": 1, "low": 2}
+
+
+def _strip_balanced_templates(s: str) -> str:
+    """Remove <...> template parameter lists while leaving operator</operator> intact."""
+    out: list[str] = []
+    depth = 0
+    i = 0
+    n = len(s)
+    while i < n:
+        ch = s[i]
+        if ch == "<" and not s[max(0, i - 8):i].endswith("operator"):
+            depth += 1
+        elif ch == ">" and depth > 0:
+            depth -= 1
+        elif depth == 0:
+            out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def normalize_twin_key(name: str) -> tuple[str, str]:
+    """Normalize a demangled C++/MSVC/GCC symbol into (canonical_lower, clean_display)."""
+    s = (name or "").strip()
+    if not s:
+        return "", ""
+    # Strip parameter list starting at the first '(' not belonging to operator()
+    op_paren = s.find("operator()")
+    if op_paren >= 0:
+        cut = s.find("(", op_paren + len("operator()"))
+    else:
+        cut = s.find("(")
+    if cut >= 0:
+        s = s[:cut].strip()
+    s = _CALL_CONV_RE.sub(" ", s)
+    s = _strip_balanced_templates(s)
+    s = re.sub(r"\s+", " ", s).strip()
+    # Keep the qualified function/method identifier (dropping leading return type)
+    m = _QUAL_IDENT_RE.search(s)
+    if m:
+        s = m.group(1).strip()
+    s = re.sub(r"^::", "", s)
+    s = re.sub(r"^(?:RE|Spore|App)::", "", s)
+    s = re.sub(r"\s+", "", s)
+    return s.lower(), s
+
+
+def find_twins(
+    path: str | pathlib.Path,
+    query: str,
+    *,
+    min_projects: int = 2,
+    limit: int = 40,
+) -> dict[str, Any]:
+    """Match shared middleware/engine symbols side-by-side across all mounted read-only facts DBs."""
+    dbs = list_facts_dbs(path)
+    if not dbs:
+        raise store.StoreError(404, NOT_LOADED)
+    raw_q = (query or "").strip()
+    words = re.findall(r"[A-Za-z0-9_]{2,}", raw_q)
+    if not words:
+        raise store.StoreError(400, "twin matcher requires at least one searchable symbol token (e.g. NiNode, hkWorld)")
+    fts_q = " AND ".join(f'"{w}"*' if i == len(words) - 1 else f'"{w}"' for i, w in enumerate(words))
+    min_p = max(1, min(len(dbs), int(min_projects or 2)))
+    cap = max(1, min(80, int(limit or 40)))
+    q_norm, _ = normalize_twin_key(raw_q)
+
+    # Group normalized symbol keys -> per-project best hit
+    buckets: dict[str, dict[str, Any]] = {}
+    scanned_rows = 0
+    per_db_limit = 220
+
+    for d_info in dbs:
+        conn = open_readonly(d_info["path"])
+        if conn is None:
+            continue
+        proj = d_info["project"]
+        try:
+            fts_rows = conn.execute(
+                "SELECT ref, name FROM facts_fts WHERE kind = 'function' AND facts_fts MATCH ? LIMIT ?",
+                (fts_q, per_db_limit),
+            ).fetchall()
+            if not fts_rows:
+                continue
+            refs = list(dict.fromkeys(r["ref"] for r in fts_rows if r["ref"]))
+            # Fetch full function metadata in one batched IN query
+            placeholders = ",".join("?" for _ in refs)
+            fn_rows = conn.execute(
+                f"SELECT target_ref, address, size, name, unit, toolchain, class_name, tier, source "
+                f"FROM facts_functions WHERE target_ref IN ({placeholders})",
+                refs,
+            ).fetchall()
+            scanned_rows += len(fn_rows)
+            for fn in fn_rows:
+                ckey, disp = normalize_twin_key(fn["name"])
+                if not ckey:
+                    continue
+                b = buckets.get(ckey)
+                if b is None:
+                    cls_n = fn["class_name"] or (disp.rsplit("::", 1)[0] if "::" in disp else "")
+                    b = {
+                        "canonical": ckey,
+                        "display": disp,
+                        "class_name": cls_n,
+                        "projects": {},
+                    }
+                    buckets[ckey] = b
+                elif len(disp) > len(b["display"]) and "::" in disp:
+                    b["display"] = disp
+                hit = {
+                    "project": proj,
+                    "target_ref": fn["target_ref"],
+                    "address": fn["address"] or fn["target_ref"],
+                    "size": fn["size"],
+                    "name": fn["name"],
+                    "unit": fn["unit"],
+                    "toolchain": fn["toolchain"],
+                    "tier": fn["tier"],
+                    "source": fn["source"],
+                    "overloads": 1,
+                }
+                prev = b["projects"].get(proj)
+                if prev is None:
+                    b["projects"][proj] = hit
+                else:
+                    ov = int(prev.get("overloads") or 1) + 1
+                    if _TIER_RANK.get(hit["tier"], 9) < _TIER_RANK.get(prev["tier"], 9):
+                        hit["overloads"] = ov
+                        b["projects"][proj] = hit
+                    else:
+                        prev["overloads"] = ov
+        finally:
+            conn.close()
+
+    twins: list[dict[str, Any]] = []
+    for b in buckets.values():
+        pcnt = len(b["projects"])
+        if pcnt < min_p:
+            continue
+        exact_rank = 0 if (q_norm and b["canonical"] == q_norm) else (1 if (q_norm and b["canonical"].startswith(q_norm)) else 2)
+        twins.append({
+            "canonical": b["canonical"],
+            "display": b["display"],
+            "class_name": b["class_name"],
+            "project_count": pcnt,
+            "projects": b["projects"],
+            "_sort": (-pcnt, exact_rank, b["display"].lower()),
+        })
+
+    twins.sort(key=lambda x: x["_sort"])
+    twins = twins[:cap]
+    for t in twins:
+        t.pop("_sort", None)
+
+    active_projs = [
+        {"project": d["project"], "title": d["title"], "functions": d["functions"]}
+        for d in dbs
+    ]
+    return {
+        "query": raw_q,
+        "min_projects": min_p,
+        "projects": active_projs,
+        "scanned_functions": scanned_rows,
+        "twin_count": len(twins),
+        "twins": twins,
+    }

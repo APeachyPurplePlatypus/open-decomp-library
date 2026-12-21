@@ -25,7 +25,7 @@ from . import backup as backupm, brief as briefm, c2_passes as c2pm, facts as fa
 READ_TOOLS = {
     "whoami", "list_sections", "list_claims", "get_claim", "find_fix",
     "search_library", "search_terms", "brief", "brief_many",
-    "facts_function", "facts_type", "facts_unit", "facts_search",
+    "facts_function", "facts_type", "facts_unit", "facts_search", "facts_twins",
     "list_roadmaps", "get_roadmap", "tried_list", "get_rubric",
     "pending_checks", "list_workers", "list_c2_passes",
 }
@@ -588,6 +588,13 @@ class LibraryApp:
             return factsm.lookup_unit(self.facts_path, str(data.get("unit") or ""), project=str(data.get("project") or ""))
         if tool == "facts_search":
             return {"hits": factsm.search_facts(self.facts_path, str(data.get("text") or ""), int(data.get("limit") or 25), project=str(data.get("project") or ""))}
+        if tool == "facts_twins":
+            return factsm.find_twins(
+                self.facts_path,
+                str(data.get("query") or data.get("q") or ""),
+                min_projects=int(data.get("min_projects") or 2),
+                limit=int(data.get("limit") or 40),
+            )
         if tool == "list_roadmaps":
             return {"roadmaps": store.list_roadmaps(conn, status=str(data.get("status") or ""))}
         if tool == "get_roadmap":
@@ -2310,9 +2317,14 @@ class LibraryApp:
             pq = f"project={urllib.parse.quote(fproj)}&" if fproj else ""
             unit_link = f'<a class="mono" href="/facts?{pq}unit={ui.esc(urllib.parse.quote(unit))}">{ui.esc(unit)}</a>' if unit else "—"
             tc_link = f'<a class="pill sec" href="/catalog?section={ui.esc(urllib.parse.quote(tc))}">{ui.esc(tc)}</a>' if tc else "—"
+            _, twin_disp = factsm.normalize_twin_key(ident["name"])
+            twin_btn = (
+                f'<a class="btn sm" href="/facts/twins?q={ui.esc(urllib.parse.quote(twin_disp))}&amp;min=1">Find Cross-Project Twins &rarr;</a>'
+                if twin_disp else ""
+            )
             prov_card = (
                 '<div class="card"><header><h2>Symbol Provenance &amp; Compiler Routing</h2>'
-                f'<span class="pill {tier_cls}">tier: {ui.esc(tier)}</span></header><div class="body">'
+                f'<div class="side">{twin_btn}<span class="pill {tier_cls}">tier: {ui.esc(tier)}</span></div></header><div class="body">'
                 '<div class="prov-grid">'
                 f'<div><div class="pk">Symbol</div><div class="pv mono"><strong>{ui.esc(ident["name"])}</strong></div></div>'
                 f'<div><div class="pk">Module / Unit</div><div class="pv">{unit_link}</div></div>'
@@ -2406,6 +2418,110 @@ class LibraryApp:
                 '</div></div>'
             )
             return self._page("Symbols", body, "facts", theme, density, user=user)
+
+    def render_facts_twins(self, query: dict[str, list[str]], theme: str, density: str, *, user: dict[str, Any] | None = None) -> bytes:
+        all_dbs = factsm.list_facts_dbs(self.facts_path) if self.facts_path else []
+        if not all_dbs:
+            body = (
+                '<div class="head"><div><h1>Cross-Project Middleware Twin Matcher</h1>'
+                '<div class="sub">Compare shared Gamebryo, Havok, Scaleform, and Bethesda symbols side-by-side across mounted projects.</div></div>'
+                '<div class="side"><a class="btn sm" href="/facts">&larr; Symbols</a></div></div>'
+                '<div class="card"><div class="body muted">No read-only symbol databases are currently mounted on this instance.</div></div>'
+            )
+            return self._page("Cross-Project Twins", body, "facts", theme, density, user=user)
+
+        q_str = (query.get("q") or [""])[0].strip() or "NiNode"
+        min_raw = (query.get("min") or [""])[0].strip()
+        try:
+            min_p = max(1, min(len(all_dbs), int(min_raw))) if min_raw else (2 if len(all_dbs) >= 2 else 1)
+        except ValueError:
+            min_p = 2 if len(all_dbs) >= 2 else 1
+
+        preset_chips = "".join(
+            f'<a class="chip" href="/facts/twins?q={ui.esc(urllib.parse.quote(p["query"]))}&amp;min={min_p}"'
+            f'{" aria-current=\"true\"" if q_str.lower() == p["query"].lower() else ""}>'
+            f'{ui.esc(p["label"])} <span class="num">{ui.esc(p["family"])}</span></a>'
+            for p in factsm.TWIN_PRESETS
+        )
+
+        err_msg = ""
+        res: dict[str, Any] | None = None
+        try:
+            res = factsm.find_twins(self.facts_path, q_str, min_projects=min_p, limit=50)
+        except store.StoreError as e:
+            err_msg = e.message
+
+        projs = (res or {}).get("projects") or [{"project": d["project"], "title": d["title"]} for d in all_dbs]
+        twins = (res or {}).get("twins") or []
+
+        # Keep table readable: only render project columns that actually appear in results (or all if empty)
+        present_pids = {pid for t in twins for pid in (t.get("projects") or {}).keys()}
+        col_projs = [p for p in projs if (not present_pids or p["project"] in present_pids)]
+
+        th_projs = "".join(f'<th>{ui.esc(p["title"])}</th>' for p in col_projs)
+        rows_html = []
+        for t in twins:
+            pmap = t.get("projects") or {}
+            cells_html = []
+            for p in col_projs:
+                pid = p["project"]
+                hit = pmap.get(pid)
+                if not hit:
+                    cells_html.append('<td class="muted small">—</td>')
+                    continue
+                hq = f"?project={urllib.parse.quote(pid)}"
+                sz_s = f" · {hit['size']}B" if hit.get("size") else ""
+                ov_s = f" (+{hit['overloads'] - 1})" if int(hit.get("overloads") or 1) > 1 else ""
+                tc_s = f'<div class="small"><span class="pill sec">{ui.esc(hit["toolchain"])}</span></div>' if hit.get("toolchain") else ""
+                cells_html.append(
+                    f'<td class="mono small"><a href="/fn/{ui.esc(hit["target_ref"])}{hq}"><strong>{ui.esc(hit["address"])}</strong></a>'
+                    f'<span class="muted">{ui.esc(sz_s)}{ui.esc(ov_s)}</span>{tc_s}</td>'
+                )
+            rows_html.append(
+                f'<tr><td class="mono"><strong>{ui.esc(t["display"])}</strong></td>'
+                f'<td class="r"><span class="pill {"ok" if t["project_count"] >= 3 else "cert"}">{t["project_count"]}/{len(projs)}</span></td>'
+                f'{"".join(cells_html)}</tr>'
+            )
+
+        min_sel = (
+            '<label class="fld small">Min projects<select name="min">'
+            + "".join(
+                f'<option value="{n}"{" selected" if n == min_p else ""}>{n}+ project{"s" if n > 1 else ""}</option>'
+                for n in range(1, min(len(all_dbs), 5) + 1)
+            )
+            + "</select></label>"
+        )
+        search_card = (
+            '<div class="card"><header><h2>Middleware &amp; Cross-Game Twin Lookup</h2>'
+            f'<span class="pill ok">{len(all_dbs)} mounted symbol DBs · read-only</span></header><div class="body">'
+            f'<div class="chips" role="navigation" aria-label="Middleware presets">{preset_chips}</div>'
+            '<form class="search-bar" method="get" action="/facts/twins">'
+            f'<input type="search" name="q" value="{ui.esc(q_str)}" placeholder="Class or symbol (NiNode, NiAVObject::Update, hkReferencedObject, TESForm, Scaleform::String)...">'
+            f'{min_sel}'
+            '<button type="submit" class="btn primary">Match Twins</button>'
+            '</form>'
+            '<p class="small muted">Normalizes calling conventions, return types, template arguments, and <code class="mono">RE::</code>/<code class="mono">Spore::</code> prefixes to align identical methods across sibling games and compilers. Also available via <code class="mono">GET /api/v1/facts/twins?q=...</code> and MCP <code class="mono">facts_twins</code>.</p>'
+            '</div></div>'
+        )
+        table_card = (
+            f'<div class="notice warn">{ui.esc(err_msg)}</div>' if err_msg else
+            '<div class="card"><header>'
+            f'<h2>Matched Cross-Project Twins for <code class="mono">{ui.esc(q_str)}</code></h2>'
+            f'<span class="small muted">{len(twins)} matched · scanned {(res or {}).get("scanned_functions", 0):,} symbols</span></header><div class="body">'
+            '<div class="tablewrap"><table class="grid" data-sort><thead><tr>'
+            f'<th>Canonical Symbol</th><th class="r" data-kind="num">Shared</th>{th_projs}'
+            '</tr></thead><tbody>'
+            + ("".join(rows_html) or f'<tr><td colspan="{2 + len(col_projs)}" class="muted">No symbols matched across {min_p}+ projects for that query. Try setting Min projects = 1 or choosing a middleware preset above.</td></tr>')
+            + '</tbody></table></div></div></div>'
+        )
+        body = (
+            '<div class="head"><div><h1>Cross-Project Middleware Twin Matcher</h1>'
+            '<div class="sub">Align identical Gamebryo, Havok, Scaleform, and Creation Engine methods side-by-side across games, addresses, and MSVC generations.</div></div>'
+            '<div class="side"><a class="btn sm" href="/facts">&larr; Symbols</a><a class="btn sm" href="/playground?mode=matrix">Compiler Matrix &rarr;</a></div></div>'
+            + search_card
+            + table_card
+        )
+        return self._page(f"Twins: {q_str}", body, "facts", theme, density, user=user)
 
         q_str = (query.get("q") or [""])[0].strip()
         unit_q = (query.get("unit") or [""])[0].strip()
@@ -2558,7 +2674,12 @@ class LibraryApp:
             f'<tbody>{"".join(urows) or "<tr><td colspan=4 class=muted>No module rows recorded.</td></tr>"}</tbody></table></div></div></div>'
         )
         has_c2 = proj_q == "msvc2012-c2" or any(d["project"] == "msvc2012-c2" for d in all_projs)
-        c2_btn = '<div class="side"><a class="btn sm" href="/c2-passes">c2.dll Passes &rarr;</a></div>' if has_c2 else ""
+        side_btns = []
+        if multi:
+            side_btns.append('<a class="btn primary sm" href="/facts/twins">Cross-Project Twins &rarr;</a>')
+        if has_c2:
+            side_btns.append('<a class="btn sm" href="/c2-passes">c2.dll Passes &rarr;</a>')
+        c2_btn = f'<div class="side">{"".join(side_btns)}</div>' if side_btns else ""
         body = (
             '<div class="head"><div><h1>Symbol &amp; Module Explorer</h1>'
             f'<div class="sub">Read-only address maps, module boundaries, and multi-compiler routing facts.</div></div>{c2_btn}</div>'
@@ -2567,6 +2688,110 @@ class LibraryApp:
             + '<div class="stack">' + search_card + detail_html + units_card + '</div>'
         )
         return self._page("Symbols", body, "facts", theme, density, user=user)
+
+    def render_facts_twins(self, query: dict[str, list[str]], theme: str, density: str, *, user: dict[str, Any] | None = None) -> bytes:
+        all_dbs = factsm.list_facts_dbs(self.facts_path) if self.facts_path else []
+        if not all_dbs:
+            body = (
+                '<div class="head"><div><h1>Cross-Project Middleware Twin Matcher</h1>'
+                '<div class="sub">Compare shared Gamebryo, Havok, Scaleform, and Bethesda symbols side-by-side across mounted projects.</div></div>'
+                '<div class="side"><a class="btn sm" href="/facts">&larr; Symbols</a></div></div>'
+                '<div class="card"><div class="body muted">No read-only symbol databases are currently mounted on this instance.</div></div>'
+            )
+            return self._page("Cross-Project Twins", body, "facts", theme, density, user=user)
+
+        q_str = (query.get("q") or [""])[0].strip() or "NiNode"
+        min_raw = (query.get("min") or [""])[0].strip()
+        try:
+            min_p = max(1, min(len(all_dbs), int(min_raw))) if min_raw else (2 if len(all_dbs) >= 2 else 1)
+        except ValueError:
+            min_p = 2 if len(all_dbs) >= 2 else 1
+
+        preset_chips = "".join(
+            f'<a class="chip" href="/facts/twins?q={ui.esc(urllib.parse.quote(p["query"]))}&amp;min={min_p}"'
+            f'{" aria-current=\"true\"" if q_str.lower() == p["query"].lower() else ""}>'
+            f'{ui.esc(p["label"])} <span class="num">{ui.esc(p["family"])}</span></a>'
+            for p in factsm.TWIN_PRESETS
+        )
+
+        err_msg = ""
+        res: dict[str, Any] | None = None
+        try:
+            res = factsm.find_twins(self.facts_path, q_str, min_projects=min_p, limit=50)
+        except store.StoreError as e:
+            err_msg = e.message
+
+        projs = (res or {}).get("projects") or [{"project": d["project"], "title": d["title"]} for d in all_dbs]
+        twins = (res or {}).get("twins") or []
+
+        # Keep table readable: only render project columns that actually appear in results (or all if empty)
+        present_pids = {pid for t in twins for pid in (t.get("projects") or {}).keys()}
+        col_projs = [p for p in projs if (not present_pids or p["project"] in present_pids)]
+
+        th_projs = "".join(f'<th>{ui.esc(p["title"])}</th>' for p in col_projs)
+        rows_html = []
+        for t in twins:
+            pmap = t.get("projects") or {}
+            cells_html = []
+            for p in col_projs:
+                pid = p["project"]
+                hit = pmap.get(pid)
+                if not hit:
+                    cells_html.append('<td class="muted small">—</td>')
+                    continue
+                hq = f"?project={urllib.parse.quote(pid)}"
+                sz_s = f" · {hit['size']}B" if hit.get("size") else ""
+                ov_s = f" (+{hit['overloads'] - 1})" if int(hit.get("overloads") or 1) > 1 else ""
+                tc_s = f'<div class="small"><span class="pill sec">{ui.esc(hit["toolchain"])}</span></div>' if hit.get("toolchain") else ""
+                cells_html.append(
+                    f'<td class="mono small"><a href="/fn/{ui.esc(hit["target_ref"])}{hq}"><strong>{ui.esc(hit["address"])}</strong></a>'
+                    f'<span class="muted">{ui.esc(sz_s)}{ui.esc(ov_s)}</span>{tc_s}</td>'
+                )
+            rows_html.append(
+                f'<tr><td class="mono"><strong>{ui.esc(t["display"])}</strong></td>'
+                f'<td class="r"><span class="pill {"ok" if t["project_count"] >= 3 else "cert"}">{t["project_count"]}/{len(projs)}</span></td>'
+                f'{"".join(cells_html)}</tr>'
+            )
+
+        min_sel = (
+            '<label class="fld small">Min projects<select name="min">'
+            + "".join(
+                f'<option value="{n}"{" selected" if n == min_p else ""}>{n}+ project{"s" if n > 1 else ""}</option>'
+                for n in range(1, min(len(all_dbs), 5) + 1)
+            )
+            + "</select></label>"
+        )
+        search_card = (
+            '<div class="card"><header><h2>Middleware &amp; Cross-Game Twin Lookup</h2>'
+            f'<span class="pill ok">{len(all_dbs)} mounted symbol DBs · read-only</span></header><div class="body">'
+            f'<div class="chips" role="navigation" aria-label="Middleware presets">{preset_chips}</div>'
+            '<form class="search-bar" method="get" action="/facts/twins">'
+            f'<input type="search" name="q" value="{ui.esc(q_str)}" placeholder="Class or symbol (NiNode, NiAVObject::Update, hkReferencedObject, TESForm, Scaleform::String)...">'
+            f'{min_sel}'
+            '<button type="submit" class="btn primary">Match Twins</button>'
+            '</form>'
+            '<p class="small muted">Normalizes calling conventions, return types, template arguments, and <code class="mono">RE::</code>/<code class="mono">Spore::</code> prefixes to align identical methods across sibling games and compilers. Also available via <code class="mono">GET /api/v1/facts/twins?q=...</code> and MCP <code class="mono">facts_twins</code>.</p>'
+            '</div></div>'
+        )
+        table_card = (
+            f'<div class="notice warn">{ui.esc(err_msg)}</div>' if err_msg else
+            '<div class="card"><header>'
+            f'<h2>Matched Cross-Project Twins for <code class="mono">{ui.esc(q_str)}</code></h2>'
+            f'<span class="small muted">{len(twins)} matched · scanned {(res or {}).get("scanned_functions", 0):,} symbols</span></header><div class="body">'
+            '<div class="tablewrap"><table class="grid" data-sort><thead><tr>'
+            f'<th>Canonical Symbol</th><th class="r" data-kind="num">Shared</th>{th_projs}'
+            '</tr></thead><tbody>'
+            + ("".join(rows_html) or f'<tr><td colspan="{2 + len(col_projs)}" class="muted">No symbols matched across {min_p}+ projects for that query. Try setting Min projects = 1 or choosing a middleware preset above.</td></tr>')
+            + '</tbody></table></div></div></div>'
+        )
+        body = (
+            '<div class="head"><div><h1>Cross-Project Middleware Twin Matcher</h1>'
+            '<div class="sub">Align identical Gamebryo, Havok, Scaleform, and Creation Engine methods side-by-side across games, addresses, and MSVC generations.</div></div>'
+            '<div class="side"><a class="btn sm" href="/facts">&larr; Symbols</a><a class="btn sm" href="/playground?mode=matrix">Compiler Matrix &rarr;</a></div></div>'
+            + search_card
+            + table_card
+        )
+        return self._page(f"Twins: {q_str}", body, "facts", theme, density, user=user)
 
     def render_atom_feed(self, section_slug: str = "") -> bytes:
         conn = self._conn()
@@ -2886,7 +3111,7 @@ def make_handler(app: LibraryApp):
 
             if (
                 path.startswith("/api/v1/")
-                and path not in ("/api/v1/workers", "/api/v1/c2_passes", "/api/v1/playground_presets")
+                and path not in ("/api/v1/workers", "/api/v1/c2_passes", "/api/v1/playground_presets", "/api/v1/facts/twins")
                 and not path.startswith(("/api/v1/claim_status/", "/api/v1/playground_job/", "/api/v1/playground_matrix/"))
             ) or path == "/mcp":
                 return self._send_json(405, {"ok": False, "error": "use POST with a JSON body"}, [("Allow", "POST")])
@@ -3133,6 +3358,23 @@ def make_handler(app: LibraryApp):
                 return self._send_json(200, bundle, [("Cache-Control", cctl)])
             if path == "/facts":
                 return self._send(200, app.render_facts(query, theme, density, user=user), "text/html; charset=utf-8")
+            if path == "/facts/twins":
+                return self._send(200, app.render_facts_twins(query, theme, density, user=user), "text/html; charset=utf-8")
+            if path == "/api/v1/facts/twins":
+                q_t = (query.get("q") or query.get("query") or [""])[0].strip()
+                try:
+                    min_p = int((query.get("min") or query.get("min_projects") or ["2"])[0])
+                except ValueError:
+                    min_p = 2
+                try:
+                    lim = int((query.get("limit") or ["40"])[0])
+                except ValueError:
+                    lim = 40
+                try:
+                    out_t = factsm.find_twins(app.facts_path, q_t, min_projects=min_p, limit=lim)
+                    return self._send_json(200, {"ok": True, **out_t})
+                except store.StoreError as e:
+                    return self._send_json(e.status, {"ok": False, "error": e.message})
             if path == "/jump.json":
                 return self._send_json(200, app.build_jump_index(), [("Cache-Control", "private, max-age=60")])
             if path == "/isa_packs.json":

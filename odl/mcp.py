@@ -61,6 +61,15 @@ TOOL_DOCS: dict[str, tuple[str, dict[str, Any]]] = {
     "facts_search": ("Full-text search across symbol, type, unit, and global names in read-only facts DBs.", {
         "type": "object", "properties": {"text": {"type": "string"}, "project": {"type": "string"}, "limit": {"type": "integer"}}, "required": ["text"],
     }),
+    "facts_twins": ("Match shared middleware/engine symbols (Gamebryo, Havok, Scaleform, Creation, STL) side-by-side across all mounted project symbol databases.", {
+        "type": "object",
+        "properties": {
+            "query": {"type": "string", "description": "Class or symbol prefix such as NiNode, NiAVObject::Update, hkReferencedObject, TESForm, Scaleform::String"},
+            "min_projects": {"type": "integer", "description": "Minimum distinct projects required (default 2)"},
+            "limit": {"type": "integer", "description": "Max twin rows returned (default 40)"},
+        },
+        "required": ["query"],
+    }),
     "list_roadmaps": ("List structured project roadmaps with measured target/byte completion progress.", {
         "type": "object", "properties": {"status": {"type": "string"}},
     }),
