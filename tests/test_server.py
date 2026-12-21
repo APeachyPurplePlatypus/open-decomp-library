@@ -57,7 +57,38 @@ class LiveServerTests(unittest.TestCase):
                 st, _, home = _req(f"{base}/")
                 self.assertEqual(st, 200)
                 self.assertIn("The Open Decompilation Library", home)
-                self.assertIn("L0001", home)
+                self.assertIn("shelf-plank", home)
+                self.assertIn("/static/style.css", home)
+                self.assertIn("/static/odl.js", home)
+                self.assertIn("/shelf/spore", home)
+
+                st, _, catalog = _req(f"{base}/catalog")
+                self.assertEqual(st, 200)
+                self.assertIn("L0001", catalog)
+
+                st, _, spore_shelf = _req(f"{base}/shelf/spore")
+                self.assertEqual(st, 200)
+                self.assertIn("Spore", spore_shelf)
+                self.assertIn("x86/msvc-2003", spore_shelf)
+
+                st, _, jump_s = _req(f"{base}/jump.json")
+                self.assertEqual(st, 200)
+                self.assertGreaterEqual(len(json.loads(jump_s)["items"]), 10)
+
+                # Static assets (CSS, JS, Katagami & IoskeleyMono fonts, OFL licenses) + traversal block
+                for asset in (
+                    "/static/style.css",
+                    "/static/odl.js",
+                    "/static/fonts/IoskeleyMono-Regular.woff2",
+                    "/static/fonts/KatagamiSans-Var.ttf",
+                    "/static/fonts/Katagami-OFL.txt",
+                    "/static/fonts/IoskeleyMono-OFL.txt",
+                ):
+                    with urllib.request.urlopen(f"{base}{asset}", timeout=10) as resp:
+                        self.assertEqual(resp.status, 200)
+                        self.assertGreater(len(resp.read()), 100)
+                st_bad, _, _ = _req(f"{base}/static/../store.py")
+                self.assertEqual(st_bad, 404)
 
                 st, ct, start_md = _req(f"{base}/start.md")
                 self.assertEqual(st, 200)
