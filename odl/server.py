@@ -967,8 +967,8 @@ class LibraryApp:
             '</div></section></div>'
         )
 
-        # 2. THE VERIFIED STACKS — Recessed Mahogany Physical Book-Spine Bookcase (preserved!)
-        spine_btns = []
+        # 2. HOLOTAPE ARCHIVE RACK — Slotted Gunmetal Cartridge Bay + Terminal Tape Deck
+        tape_btns = []
         claims_asc = list(reversed(claims))
         for idx, c in enumerate(claims_asc):
             mc = c.get("latest_machine_check")
@@ -977,12 +977,12 @@ class LibraryApp:
             c_cls = f"c{idx % 8}"
             h_cls = f"h{(idx * 3 + len(c['title'])) % 4 + 1}"
             ver_cls = "ver" if is_ver else "unver"
-            seal_html = '<span class="spine-seal" aria-hidden="true"></span>' if is_ver else '<span class="spine-seal off" aria-hidden="true"></span>'
-            short_lbl = c["title"][:34]
+            tab_html = '<span class="tape-tab" aria-hidden="true"></span>' if is_ver else '<span class="tape-tab open" aria-hidden="true"></span>'
+            short_lbl = c["title"][:30]
             secs_csv = ",".join(c["sections"])
             search_hay = f"{c['id']} {c['title']} {c['fix']} {c['isa_pack']} {secs_csv} {' '.join(c['symptoms'])}"
-            spine_btns.append(
-                f'<button type="button" class="spine {c_cls} {h_cls} {ver_cls}" role="option" aria-selected="false" '
+            tape_btns.append(
+                f'<button type="button" class="tape {c_cls} {h_cls} {ver_cls}" role="option" aria-selected="false" '
                 f'data-id="{ui.esc(c["id"])}" '
                 f'data-title="{ui.esc(c["title"])}" '
                 f'data-fix="{ui.esc(c["fix"])}" '
@@ -993,44 +993,46 @@ class LibraryApp:
                 f'data-search="{ui.esc(search_hay)}" '
                 f'data-href="/claim/{ui.esc(c["id"])}" '
                 f'title="{ui.esc(c["id"])}: {ui.esc(c["title"])}">'
-                f'{seal_html}'
-                f'<span class="spine-lbl">{ui.esc(short_lbl)}</span>'
-                f'<span class="spine-id">{ui.esc(c["id"])}</span>'
+                '<span class="tape-grip" aria-hidden="true"></span>'
+                f'{tab_html}'
+                f'<span class="tape-label"><span class="tape-lbl-txt">{ui.esc(short_lbl)}</span></span>'
+                '<span class="tape-window" aria-hidden="true"></span>'
+                f'<span class="tape-id">{ui.esc(c["id"])}</span>'
                 '</button>'
             )
 
         first_c = claims_asc[0] if claims_asc else None
         first_href = f"/claim/{first_c['id']}" if first_c else "/catalog"
-        first_title = first_c["title"] if first_c else "No claims cataloged yet"
-        first_fix = (first_c["fix"] or "Open the full record to inspect the clean-room A/B compiler probe.") if first_c else ""
+        first_title = first_c["title"] if first_c else "No holotapes cataloged yet"
+        first_fix = (first_c["fix"] or "Load the record to inspect the clean-room A/B compiler probe.") if first_c else ""
         first_id = first_c["id"] if first_c else "ODL"
         bookcase_html = (
-            '<section class="bookcase" id="odl-bookcase" aria-label="Interactive Verified Claim Stacks">'
-            '<div class="bookcase-head">'
-            '<div class="bookcase-title"><h2>// THE VERIFIED STACKS</h2>'
-            f'<span class="pill" id="odl-stack-count">{len(claims_asc)} shown</span>'
-            '<span class="small muted mono">GOLD FOIL &amp; BRASS CREST = COMPILER-VERIFIED</span></div>'
-            '<div class="bookcase-filters" role="group" aria-label="Filter claim spines">'
+            '<section class="holorack" id="odl-holotape-rack" aria-label="Interactive Holotape Archive Rack">'
+            '<div class="holorack-head">'
+            '<div class="holorack-title"><h2>// HOLOTAPE ARCHIVE RACK</h2>'
+            f'<span class="pill" id="odl-stack-count">{len(claims_asc)} tapes</span>'
+            '<span class="small muted mono">BRASS LOCK TAB = COMPILER-VERIFIED · OPEN NOTCH = PENDING</span></div>'
+            '<div class="holorack-filters" role="group" aria-label="Filter holotape cartridges">'
             f'<button type="button" data-stack-filter="all" aria-pressed="true">All ({len(claims_asc)})</button>'
             '<button type="button" data-stack-filter="x64" aria-pressed="false">x64</button>'
             '<button type="button" data-stack-filter="x86" aria-pressed="false">x86</button>'
             '<button type="button" data-stack-filter="console" aria-pressed="false">PPC/MIPS</button>'
             f'<button type="button" data-stack-filter="verified" aria-pressed="false">Verified ({mc_cnt})</button>'
             '</div></div>'
-            '<div class="bookcase-bay">'
-            f'<div class="spine-rail" role="listbox" aria-label="Claim book spines">{"".join(spine_btns) or "<div class=muted>No claims yet.</div>"}</div>'
-            '<div class="shelf-plank" aria-hidden="true"></div>'
+            '<div class="rack-bay">'
+            f'<div class="tape-rail" role="listbox" aria-label="Holotape cartridges">{"".join(tape_btns) or "<div class=muted>No holotapes yet.</div>"}</div>'
+            '<div class="rack-rail shelf-plank" aria-hidden="true"></div>'
             '</div>'
-            '<div class="reading-desk" aria-live="polite">'
+            '<div class="tape-deck" aria-live="polite">'
             '<div>'
-            f'<div class="rd-eyebrow" id="odl-rd-eyebrow"><strong>{ui.esc(first_id)}</strong></div>'
+            f'<div class="rd-eyebrow" id="odl-rd-eyebrow"><strong>DECK 01 // {ui.esc(first_id)}</strong></div>'
             f'<h3 class="rd-title" id="odl-rd-title">{ui.esc(first_title)}</h3>'
             f'<p class="rd-fix" id="odl-rd-fix">{ui.esc(first_fix)}</p>'
             '</div>'
             '<div class="rd-actions">'
-            '<button type="button" class="btn sm" id="odl-rd-prev" aria-label="Previous book">&larr;</button>'
-            '<button type="button" class="btn sm" id="odl-rd-next" aria-label="Next book">&rarr;</button>'
-            f'<a class="btn primary sm" id="odl-rd-open" href="{ui.esc(first_href)}">&gt; Open Claim</a>'
+            '<button type="button" class="btn sm" id="odl-rd-prev" aria-label="Previous holotape">&laquo;</button>'
+            '<button type="button" class="btn sm" id="odl-rd-next" aria-label="Next holotape">&raquo;</button>'
+            f'<a class="btn primary sm" id="odl-rd-open" href="{ui.esc(first_href)}">&#9654; Load Record</a>'
             '</div></div></section>'
         )
 

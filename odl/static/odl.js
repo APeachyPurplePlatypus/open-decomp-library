@@ -234,10 +234,10 @@
     }
   });
 
-  // ------------------------------------------------------------------ Interactive Book-Spine Stacks & CRT Reading Desk
-  var bookcase = doc.getElementById("odl-bookcase");
-  if (bookcase) {
-    var spines = Array.prototype.slice.call(bookcase.querySelectorAll(".spine"));
+  // ------------------------------------------------------------------ Interactive Holotape Archive Rack & Terminal Tape Deck
+  var holorack = doc.getElementById("odl-holotape-rack");
+  if (holorack) {
+    var tapes = Array.prototype.slice.call(holorack.querySelectorAll(".tape"));
     var rdEye = doc.getElementById("odl-rd-eyebrow");
     var rdTitle = doc.getElementById("odl-rd-title");
     var rdFix = doc.getElementById("odl-rd-fix");
@@ -245,17 +245,17 @@
     var rdPrev = doc.getElementById("odl-rd-prev");
     var rdNext = doc.getElementById("odl-rd-next");
     var countBadge = doc.getElementById("odl-stack-count");
-    var activeSpine = null;
+    var activeTape = null;
     var activeFilter = "all";
 
-    function visibleSpines() {
-      return spines.filter(function (s) { return s.getAttribute("data-hidden") !== "true"; });
+    function visibleTapes() {
+      return tapes.filter(function (s) { return s.getAttribute("data-hidden") !== "true"; });
     }
 
-    function selectSpine(btn, scrollIt) {
+    function selectTape(btn, scrollIt) {
       if (!btn) return;
-      if (activeSpine && activeSpine !== btn) activeSpine.setAttribute("aria-selected", "false");
-      activeSpine = btn;
+      if (activeTape && activeTape !== btn) activeTape.setAttribute("aria-selected", "false");
+      activeTape = btn;
       btn.setAttribute("aria-selected", "true");
       if (scrollIt && btn.scrollIntoView) {
         btn.scrollIntoView({ behavior: reduced ? "auto" : "smooth", inline: "nearest", block: "nearest" });
@@ -268,7 +268,7 @@
       if (rdEye) {
         rdEye.textContent = "";
         var idSpan = doc.createElement("strong");
-        idSpan.textContent = cid;
+        idSpan.textContent = "DECK 01 // " + cid;
         rdEye.appendChild(idSpan);
         if (isa) {
           var isaPill = doc.createElement("span");
@@ -284,70 +284,70 @@
         }
         secs.slice(0, 3).forEach(function (sc) {
           var sp = doc.createElement("span");
-          sp.className = "pill sec";
+          sp.className = "pill";
           sp.textContent = sc;
           rdEye.appendChild(sp);
         });
       }
       if (rdTitle) rdTitle.textContent = btn.getAttribute("data-title") || cid;
-      if (rdFix) rdFix.textContent = btn.getAttribute("data-fix") || "Click Open Claim to view the full clean-room A/B compiler probe and verification history.";
+      if (rdFix) rdFix.textContent = btn.getAttribute("data-fix") || "Click Load Record to inspect the full clean-room A/B compiler probe and verification history.";
       if (rdOpen) rdOpen.setAttribute("href", btn.getAttribute("data-href") || "/catalog");
     }
 
-    function stepSpine(delta) {
-      var vis = visibleSpines();
+    function stepTape(delta) {
+      var vis = visibleTapes();
       if (!vis.length) return;
-      var idx = vis.indexOf(activeSpine);
+      var idx = vis.indexOf(activeTape);
       var nextIdx = idx < 0 ? 0 : (idx + delta + vis.length) % vis.length;
-      selectSpine(vis[nextIdx], true);
+      selectTape(vis[nextIdx], true);
     }
 
     function applyStackFilter(flt, textNeedle) {
       activeFilter = flt || activeFilter;
       var q = (textNeedle || "").trim().toLowerCase();
       var shown = 0;
-      spines.forEach(function (sp) {
-        var isa = sp.getAttribute("data-isa") || "";
-        var ver = sp.getAttribute("data-verified") === "1";
-        var hay = (sp.getAttribute("data-search") || "").toLowerCase();
+      tapes.forEach(function (tp) {
+        var isa = tp.getAttribute("data-isa") || "";
+        var ver = tp.getAttribute("data-verified") === "1";
+        var hay = (tp.getAttribute("data-search") || "").toLowerCase();
         var ok = true;
         if (activeFilter === "x64") ok = (isa === "x64-msvc");
         else if (activeFilter === "x86") ok = (isa === "x86-msvc");
         else if (activeFilter === "console") ok = (isa !== "x64-msvc" && isa !== "x86-msvc");
         else if (activeFilter === "verified") ok = ver;
         if (ok && q && hay.indexOf(q) === -1) ok = false;
-        sp.setAttribute("data-hidden", ok ? "false" : "true");
+        tp.setAttribute("data-hidden", ok ? "false" : "true");
         if (ok) shown++;
       });
-      if (countBadge) countBadge.textContent = shown + " shown";
-      var vis = visibleSpines();
-      if (vis.length && (!activeSpine || activeSpine.getAttribute("data-hidden") === "true")) {
-        selectSpine(vis[0], false);
+      if (countBadge) countBadge.textContent = shown + " tapes";
+      var vis = visibleTapes();
+      if (vis.length && (!activeTape || activeTape.getAttribute("data-hidden") === "true")) {
+        selectTape(vis[0], false);
       }
     }
 
-    spines.forEach(function (sp) {
-      sp.addEventListener("mouseenter", function () { selectSpine(sp, false); });
-      sp.addEventListener("focus", function () { selectSpine(sp, false); });
-      sp.addEventListener("click", function () { selectSpine(sp, true); });
-      sp.addEventListener("dblclick", function () {
-        var href = sp.getAttribute("data-href");
+    tapes.forEach(function (tp) {
+      tp.addEventListener("mouseenter", function () { selectTape(tp, false); });
+      tp.addEventListener("focus", function () { selectTape(tp, false); });
+      tp.addEventListener("click", function () { selectTape(tp, true); });
+      tp.addEventListener("dblclick", function () {
+        var href = tp.getAttribute("data-href");
         if (href) window.location.href = href;
       });
-      sp.addEventListener("keydown", function (e) {
-        if (e.key === "ArrowRight") { e.preventDefault(); stepSpine(1); if (activeSpine) activeSpine.focus(); }
-        else if (e.key === "ArrowLeft") { e.preventDefault(); stepSpine(-1); if (activeSpine) activeSpine.focus(); }
+      tp.addEventListener("keydown", function (e) {
+        if (e.key === "ArrowRight") { e.preventDefault(); stepTape(1); if (activeTape) activeTape.focus(); }
+        else if (e.key === "ArrowLeft") { e.preventDefault(); stepTape(-1); if (activeTape) activeTape.focus(); }
         else if (e.key === "Enter") {
-          var href = sp.getAttribute("data-href");
+          var href = tp.getAttribute("data-href");
           if (href) window.location.href = href;
         }
       });
     });
 
-    bookcase.querySelectorAll("[data-stack-filter]").forEach(function (fb) {
+    holorack.querySelectorAll("[data-stack-filter]").forEach(function (fb) {
       fb.addEventListener("click", function () {
         var flt = fb.getAttribute("data-stack-filter");
-        bookcase.querySelectorAll("[data-stack-filter]").forEach(function (x) {
+        holorack.querySelectorAll("[data-stack-filter]").forEach(function (x) {
           x.setAttribute("aria-pressed", String(x === fb));
         });
         var sIn = doc.getElementById("odl-shelf-filter");
@@ -355,10 +355,10 @@
       });
     });
 
-    if (rdPrev) rdPrev.addEventListener("click", function () { stepSpine(-1); });
-    if (rdNext) rdNext.addEventListener("click", function () { stepSpine(1); });
+    if (rdPrev) rdPrev.addEventListener("click", function () { stepTape(-1); });
+    if (rdNext) rdNext.addEventListener("click", function () { stepTape(1); });
 
-    if (spines.length) selectSpine(spines[0], false);
+    if (tapes.length) selectTape(tapes[0], false);
   }
 
   // ------------------------------------------------------------------ Pip-Boy Split-Pane Project Archive Selector
@@ -430,27 +430,27 @@
         var hay = (row.getAttribute("data-filter") || "").toLowerCase();
         row.setAttribute("data-filtered", (!q || hay.indexOf(q) !== -1) ? "show" : "hide");
       });
-      var bc = doc.getElementById("odl-bookcase");
-      if (bc) {
-        var curF = bc.querySelector('[data-stack-filter][aria-pressed="true"]');
+      var hr = doc.getElementById("odl-holotape-rack");
+      if (hr) {
+        var curF = hr.querySelector('[data-stack-filter][aria-pressed="true"]');
         var flt = curF ? curF.getAttribute("data-stack-filter") : "all";
-        var sps = Array.prototype.slice.call(bc.querySelectorAll(".spine"));
+        var tps = Array.prototype.slice.call(hr.querySelectorAll(".tape"));
         var shown = 0;
-        sps.forEach(function (sp) {
-          var isa = sp.getAttribute("data-isa") || "";
-          var ver = sp.getAttribute("data-verified") === "1";
-          var hay = (sp.getAttribute("data-search") || "").toLowerCase();
+        tps.forEach(function (tp) {
+          var isa = tp.getAttribute("data-isa") || "";
+          var ver = tp.getAttribute("data-verified") === "1";
+          var hay = (tp.getAttribute("data-search") || "").toLowerCase();
           var ok = true;
           if (flt === "x64") ok = (isa === "x64-msvc");
           else if (flt === "x86") ok = (isa === "x86-msvc");
           else if (flt === "console") ok = (isa !== "x64-msvc" && isa !== "x86-msvc");
           else if (flt === "verified") ok = ver;
           if (ok && q && hay.indexOf(q) === -1) ok = false;
-          sp.setAttribute("data-hidden", ok ? "false" : "true");
+          tp.setAttribute("data-hidden", ok ? "false" : "true");
           if (ok) shown++;
         });
         var cb = doc.getElementById("odl-stack-count");
-        if (cb) cb.textContent = shown + " shown";
+        if (cb) cb.textContent = shown + " tapes";
       }
     });
     shelfFilter.addEventListener("keydown", function (e) {
