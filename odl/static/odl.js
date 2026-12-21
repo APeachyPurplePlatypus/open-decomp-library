@@ -447,4 +447,275 @@
       }
     });
   }
+
+  // ------------------------------------------------------------------ /new One-Click Compiler Starter Templates
+  var newForm = doc.getElementById("odl-new-claim-form");
+  if (newForm) {
+    var PROBE_TEMPLATES = {
+      "x64/msvc-17.00": {
+        label: "MSVC 2012 x64 (Fallout 4)",
+        isa: "x64-msvc",
+        sections: ["x64/msvc-17.00", "x64/msvc"],
+        symbol: "probe_fn",
+        flags: "/O2 /GS- /GR /fp:fast",
+        flags_b: "/O2 /GS- /GR /fp:fast",
+        summary: "Side A emits X while Side B emits Y on MSVC 2012 x64.",
+        source_a: "int probe_fn(int x) {\n    return x / 4;\n}\n",
+        source_b: "unsigned int probe_fn(unsigned int x) {\n    return x / 4;\n}\n",
+        a_has: "\\bsar\\b",
+        b_has: "\\bshr\\b"
+      },
+      "x86/msvc-17.00": {
+        label: "MSVC 2012 x86",
+        isa: "x86-msvc",
+        sections: ["x86/msvc-17.00", "x86/msvc"],
+        symbol: "probe_fn",
+        flags: "/O2 /GS- /Oy",
+        flags_b: "/O2 /GS- /Oy-",
+        summary: "/Oy omits ebp frame pointer whereas /Oy- emits push ebp; mov ebp, esp.",
+        source_a: "extern int ext_call(int x);\nint probe_fn(int x) {\n    return ext_call(x + 1) + 2;\n}\n",
+        source_b: "",
+        a_has: "",
+        b_has: "push\\s+ebp"
+      },
+      "x86/msvc-2008-sp1": {
+        label: "MSVC 2008 SP1 (Spore / FNV)",
+        isa: "x86-msvc",
+        sections: ["x86/msvc-2008-sp1", "x86/msvc"],
+        symbol: "probe_fn",
+        flags: "/O2 /GS- /Oy /fp:fast",
+        flags_b: "/O2 /GS- /Oy /fp:precise",
+        summary: "/fp:fast folds chained float multiplies while /fp:precise keeps separate fmulp.",
+        source_a: "float probe_fn(float x) {\n    return x * 2.0f * 3.0f;\n}\n",
+        source_b: "",
+        a_has: "\\bfmul",
+        b_has: "\\bfmul"
+      },
+      "x86/msvc-2005": {
+        label: "MSVC 2005 SP1 (Fallout 3)",
+        isa: "x86-msvc",
+        sections: ["x86/msvc-2005", "x86/msvc"],
+        symbol: "probe_fn",
+        flags: "/O2 /GS- /Oy",
+        flags_b: "/O2 /GS- /Oy /arch:SSE2",
+        summary: "Default x87 float math vs /arch:SSE2 scalar mulss/addss on MSVC 2005.",
+        source_a: "float probe_fn(float a, float b) {\n    return a * b + 1.0f;\n}\n",
+        source_b: "",
+        a_has: "\\bfmul",
+        b_has: "\\bmulss\\b"
+      },
+      "x86/msvc-2003": {
+        label: "VC .NET 2003 (Oblivion / Spore RW4)",
+        isa: "x86-msvc",
+        sections: ["x86/msvc-2003", "x86/msvc"],
+        symbol: "probe_fn",
+        flags: "/O2 /GS- /Oy /arch:SSE",
+        flags_b: "/O2 /GS- /Oy",
+        summary: "/arch:SSE emits scalar mulss into float* out while default uses x87 fld/fmul.",
+        source_a: "void probe_fn(float* out, float a, float b) {\n    *out = a * b;\n}\n",
+        source_b: "",
+        a_has: "\\bmulss\\b",
+        b_has: "\\bfmul"
+      },
+      "ppc/mwcc-2.4.7": {
+        label: "CodeWarrior PPC 2.4.7 (GameCube / Wii)",
+        isa: "ppc-mwcc",
+        sections: ["ppc/mwcc-2.4.7"],
+        symbol: "probe_fn",
+        flags: "-O4,p -fp hard -fp_contract on",
+        flags_b: "-O4,p -fp hard -fp_contract off",
+        summary: "-fp_contract on fuses fmadds while -fp_contract off emits fmuls + fadds.",
+        source_a: "float probe_fn(float a, float b, float c) {\n    return a * b + c;\n}\n",
+        source_b: "",
+        a_has: "\\bfmadds\\b",
+        b_has: "\\bfmuls\\b"
+      },
+      "mips/ido-5.3": {
+        label: "SGI IDO 5.3 MIPS (N64)",
+        isa: "mips-ido",
+        sections: ["mips/ido-5.3"],
+        symbol: "probe_fn",
+        flags: "-O2 -mips2 -non_shared",
+        flags_b: "-O2 -mips2 -non_shared",
+        summary: "unsigned char emits lbu while signed char emits lb on IDO 5.3.",
+        source_a: "int probe_fn(const unsigned char* p) {\n    return p[2];\n}\n",
+        source_b: "int probe_fn(const signed char* p) {\n    return p[2];\n}\n",
+        a_has: "\\blbu\\b",
+        b_has: "\\blb\\b"
+      },
+      "arm/gcc": {
+        label: "ARM / Thumb GCC (GBA / NDS)",
+        isa: "arm-gcc",
+        sections: ["arm/gcc"],
+        symbol: "probe_fn",
+        flags: "-O2 -mcpu=arm7tdmi -mthumb",
+        flags_b: "-O2 -mcpu=arm7tdmi -marm",
+        summary: "-mthumb emits 16-bit flag-setting adds/lsls while -marm emits barrel-shifted add.",
+        source_a: "int probe_fn(int x, int y) {\n    return (x << 2) + y;\n}\n",
+        source_b: "",
+        a_has: "\\badds\\b",
+        b_has: "\\badd\\b.*lsl"
+      },
+      "mips/gcc": {
+        label: "MIPS32 LE GCC (PS1 / PS2)",
+        isa: "mips-gcc",
+        sections: ["mips/gcc"],
+        symbol: "probe_fn",
+        flags: "-O2 -mno-abicalls -fno-pic",
+        flags_b: "-O2 -mno-abicalls -fno-pic",
+        summary: "Signed right shift emits sra while unsigned right shift emits srl.",
+        source_a: "int probe_fn(int x) {\n    return x >> 3;\n}\n",
+        source_b: "unsigned int probe_fn(unsigned int x) {\n    return x >> 3;\n}\n",
+        a_has: "\\bsra\\b",
+        b_has: "\\bsrl\\b"
+      },
+      "x64/gcc": {
+        label: "SysV AMD64 GCC",
+        isa: "x64-gcc",
+        sections: ["x64/gcc"],
+        symbol: "probe_fn",
+        flags: "-O2 -fno-omit-frame-pointer",
+        flags_b: "-O2 -fomit-frame-pointer",
+        summary: "-fno-omit-frame-pointer emits push rbp / mov rbp, rsp.",
+        source_a: "extern int ext_fn(int x);\nint probe_fn(int x) {\n    return ext_fn(x + 1) + 2;\n}\n",
+        source_b: "",
+        a_has: "push\\s+rbp",
+        b_has: "\\bcall\\b"
+      },
+      "x64/clang": {
+        label: "SysV AMD64 Clang / LLVM",
+        isa: "x64-gcc",
+        sections: ["x64/clang"],
+        symbol: "probe_fn",
+        flags: "-O2 -ffast-math",
+        flags_b: "-O2 -fno-fast-math",
+        summary: "-ffast-math folds x / 3.0f to mulss while default math emits divss.",
+        source_a: "float probe_fn(float x) {\n    return x / 3.0f;\n}\n",
+        source_b: "",
+        a_has: "\\bmulss\\b",
+        b_has: "\\bdivss\\b"
+      }
+    };
+
+    var tplAliases = {
+      "x86/msvc-13.10": "x86/msvc-2003",
+      "x86/msvc-14.00": "x86/msvc-2005",
+      "x86/msvc-15.00": "x86/msvc-2008-sp1"
+    };
+
+    function setField(name, val) {
+      var el = newForm.elements[name];
+      if (el) el.value = val || "";
+    }
+
+    function applyProbeTemplate(rawId) {
+      var tid = tplAliases[rawId] || rawId;
+      var tpl = PROBE_TEMPLATES[tid];
+      if (!tpl) return;
+      setField("kind", "measured");
+      setField("isa", tpl.isa);
+      setField("probe_toolchain", tid);
+      setField("probe_symbol", tpl.symbol);
+      setField("probe_flags", tpl.flags);
+      setField("probe_flags_b", tpl.flags_b);
+      setField("probe_summary", tpl.summary);
+      setField("probe_source_a", tpl.source_a);
+      setField("probe_source_b", tpl.source_b);
+      setField("probe_a_has", tpl.a_has);
+      setField("probe_b_has", tpl.b_has);
+      setField("probe_a_lacks", "");
+      setField("probe_b_lacks", "");
+      var cbs = newForm.querySelectorAll('input[name="section_cb"]');
+      cbs.forEach(function (cb) {
+        cb.checked = tpl.sections.indexOf(cb.value) !== -1;
+      });
+      var fold = doc.getElementById("odl-probe-fold");
+      if (fold) fold.open = true;
+      var st = doc.getElementById("odl-tpl-status");
+      if (st) st.textContent = "Loaded " + tpl.label + " starter probe — edit A/B code or flags and publish for ~30s live Pi 5 verification.";
+    }
+
+    newForm.querySelectorAll("[data-probe-tpl]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        applyProbeTemplate(btn.getAttribute("data-probe-tpl"));
+      });
+    });
+
+    var autoTpl = newForm.getAttribute("data-auto-tpl");
+    if (autoTpl) applyProbeTemplate(autoTpl);
+  }
+
+  // ------------------------------------------------------------------ Live Claim Verification Auto-Poller (/claim/<id>)
+  var pollBanner = doc.getElementById("odl-poll-banner");
+  if (pollBanner) {
+    var pollCid = pollBanner.getAttribute("data-poll-claim") || "";
+    var pollHead = doc.getElementById("odl-poll-head");
+    var pollDetail = doc.getElementById("odl-poll-detail");
+    var pollState = doc.getElementById("odl-poll-state");
+    var startedAt = Date.now();
+    var attempts = 0;
+    var maxAttempts = 45; // ~3 minutes
+    var timer = null;
+
+    function finishBanner(ok, headTxt, detailTxt, metaTxt) {
+      if (timer) { clearInterval(timer); timer = null; }
+      pollBanner.className = ok ? "verified-banner" : "notice bad";
+      if (pollHead) pollHead.textContent = headTxt;
+      if (pollDetail) pollDetail.textContent = detailTxt;
+      if (pollState) {
+        pollState.textContent = "";
+        var sp = doc.createElement("span");
+        sp.textContent = metaTxt + " · ";
+        var a = doc.createElement("a");
+        a.href = window.location.pathname;
+        a.textContent = "Reload full log";
+        pollState.appendChild(sp);
+        pollState.appendChild(a);
+      }
+    }
+
+    function checkStatus() {
+      if (!pollCid) return;
+      attempts += 1;
+      var elapsed = Math.round((Date.now() - startedAt) / 1000);
+      if (pollState) pollState.textContent = "POLLING · " + elapsed + "s";
+      fetch("/api/v1/claim_status/" + encodeURIComponent(pollCid), { credentials: "same-origin" })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (d) {
+          if (!d || !d.ok) return;
+          if (d.machine_verified && d.latest_machine_check) {
+            var mc = d.latest_machine_check;
+            var vd = mc.verdicts || {};
+            var bits = [];
+            if (vd.a_instructions !== undefined && vd.b_instructions !== undefined) {
+              bits.push("A=" + vd.a_instructions + " insns · B=" + vd.b_instructions + " insns");
+            }
+            if (vd.checks_passed !== undefined && vd.checks_total !== undefined) {
+              bits.push(vd.checks_passed + "/" + vd.checks_total + " assertions passed");
+            }
+            finishBanner(
+              true,
+              "Verified by compiler · " + (mc.kit_version || d.toolchain || "checker"),
+              bits.join(" · ") || mc.note || "Compiler assertions passed.",
+              "LIVE CERTIFIED (" + elapsed + "s)"
+            );
+          } else if (d.machine_failed && d.latest_machine_check) {
+            var fm = d.latest_machine_check;
+            finishBanner(
+              false,
+              "Compiler check failed · " + (fm.kit_version || d.toolchain || "checker"),
+              fm.note || "One or more probe assertions failed.",
+              "FAILED (" + elapsed + "s)"
+            );
+          } else if (attempts >= maxAttempts) {
+            if (timer) { clearInterval(timer); timer = null; }
+            if (pollState) pollState.textContent = "STILL QUEUED — REFRESH LATER";
+          }
+        })
+        .catch(function () {});
+    }
+
+    timer = setInterval(checkStatus, 4000);
+    setTimeout(checkStatus, 1500);
+  }
 })();

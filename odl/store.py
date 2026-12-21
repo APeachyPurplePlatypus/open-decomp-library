@@ -228,6 +228,14 @@ CREATE TABLE IF NOT EXISTS applied_records(
 CREATE INDEX IF NOT EXISTS applied_claim ON applied_records(claim_id);
 CREATE INDEX IF NOT EXISTS applied_target ON applied_records(target_ref);
 
+CREATE TABLE IF NOT EXISTS worker_heartbeats(
+    worker_id TEXT PRIMARY KEY,
+    label TEXT NOT NULL DEFAULT '',
+    airgapped INTEGER NOT NULL DEFAULT 1,
+    toolchains TEXT NOT NULL DEFAULT '{}',
+    harness TEXT NOT NULL DEFAULT '',
+    last_seen TEXT NOT NULL);
+
 CREATE TABLE IF NOT EXISTS tried_notes(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     target_ref TEXT NOT NULL,
@@ -827,6 +835,7 @@ def _hydrate_claim(conn: sqlite3.Connection, row: sqlite3.Row, *, full: bool = F
     if mach_rows:
         m = mach_rows[-1]
         latest_mc = {
+            "claim_revision": m["claim_revision"],
             "kit_version": m["kit_version"],
             "agrees": bool(m["agrees"]),
             "verdicts": json.loads(m["verdicts"]) if m["verdicts"] else None,
@@ -1801,4 +1810,214 @@ def export_clean_bundle(conn: sqlite3.Connection, profile: profm.ProjectProfile)
         "sections": secs,
         "claims": claims_out,
         "roadmaps": rms_out,
+    }
+
+
+# ---------------------------------------------------------------------------- Live Compiler Worker Heartbeats & Claim Status
+
+def record_worker_heartbeat(conn: sqlite3.Connection, actor: Actor, data: dict[str, Any]) -> dict[str, Any]:
+    """Record a live capability heartbeat from a checker or air-gapped relay (zero paths/secrets stored)."""
+    wid = str(data.get("worker_id") or "").strip().lower()
+    if not wid or not re.fullmatch(r"[a-z0-9][a-z0-9_.-]{0,47}", wid):
+        raise StoreError(400, "worker_id must be 1-48 alphanumeric/dash/underscore chars")
+    label = str(data.get("label") or wid).strip()[:80]
+    airgapped = 1 if data.get("airgapped", True) else 0
+    raw_tcs = data.get("toolchains") or {}
+    if not isinstance(raw_tcs, dict):
+        raise StoreError(400, "toolchains must be a JSON object")
+    clean_tcs: dict[str, dict[str, Any]] = {}
+    for tid, meta in raw_tcs.items():
+        if not isinstance(meta, dict):
+            continue
+        slug = str(meta.get("id") or tid).strip().lower()[:64]
+        if not slug:
+            continue
+        clean_tcs[slug] = {
+            "id": slug,
+            "driver": str(meta.get("driver") or "")[:32],
+            "arch": str(meta.get("arch") or "")[:32],
+            "version": str(meta.get("version") or "")[:48],
+            "aliases": [str(a).strip().lower()[:64] for a in (meta.get("aliases") or []) if str(a).strip()][:8],
+        }
+    harness = str(data.get("harness") or actor.harness or "")[:80]
+    ts = utc_now()
+    conn.execute(
+        "INSERT INTO worker_heartbeats(worker_id, label, airgapped, toolchains, harness, last_seen) "
+        "VALUES(?,?,?,?,?,?) "
+        "ON CONFLICT(worker_id) DO UPDATE SET label=excluded.label, airgapped=excluded.airgapped, "
+        "toolchains=excluded.toolchains, harness=excluded.harness, last_seen=excluded.last_seen",
+        (wid, label, airgapped, json.dumps(clean_tcs, sort_keys=True), harness, ts),
+    )
+    return {
+        "worker_id": wid,
+        "label": label,
+        "airgapped": bool(airgapped),
+        "compiler_count": len(clean_tcs),
+        "last_seen": ts,
+    }
+
+
+def _iso_age_seconds(iso_ts: str) -> int:
+    try:
+        dt = datetime.datetime.strptime(iso_ts[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=datetime.timezone.utc)
+        now = datetime.datetime.now(datetime.timezone.utc)
+        return max(0, int((now - dt).total_seconds()))
+    except ValueError:
+        return 999999
+
+
+def list_workers(conn: sqlite3.Connection, *, online_window_s: int = 180) -> dict[str, Any]:
+    """Return live & recently seen compiler workers, compiler matrix, pending queue, and recent checks."""
+    rows = conn.execute("SELECT * FROM worker_heartbeats ORDER BY worker_id ASC").fetchall()
+
+    # Count machine-verified claims per probe toolchain (direct or alias)
+    ver_by_tc: dict[str, int] = {}
+    for r in conn.execute(
+        "SELECT c.probe FROM claims c "
+        "WHERE c.kind = 'measured' AND c.probe IS NOT NULL "
+        "AND EXISTS (SELECT 1 FROM confirmations cf WHERE cf.claim_id = c.id AND cf.is_machine = 1 AND cf.agrees = 1) "
+        "AND NOT EXISTS (SELECT 1 FROM claim_duplicates cd WHERE cd.claim_id = c.id)"
+    ).fetchall():
+        try:
+            pr = json.loads(r["probe"] or "{}")
+            tc = str(pr.get("toolchain") or "").strip().lower()
+            if tc:
+                ver_by_tc[tc] = ver_by_tc.get(tc, 0) + 1
+        except ValueError:
+            continue
+
+    workers_out: list[dict[str, Any]] = []
+    compilers_out: list[dict[str, Any]] = []
+    online_workers = 0
+    online_compilers = 0
+
+    for r in rows:
+        age = _iso_age_seconds(r["last_seen"])
+        online = age <= online_window_s
+        if online:
+            online_workers += 1
+        try:
+            tmap = json.loads(r["toolchains"] or "{}")
+        except ValueError:
+            tmap = {}
+        tlist = []
+        for tid in sorted(tmap):
+            m = tmap[tid]
+            aliases = list(m.get("aliases") or [])
+            vcnt = ver_by_tc.get(tid, 0) + sum(ver_by_tc.get(a, 0) for a in aliases if a != tid)
+            entry = {
+                "id": tid,
+                "driver": m.get("driver", ""),
+                "arch": m.get("arch", ""),
+                "version": m.get("version", ""),
+                "aliases": aliases,
+                "worker_id": r["worker_id"],
+                "worker_label": r["label"],
+                "airgapped": bool(r["airgapped"]),
+                "online": online,
+                "age_seconds": age,
+                "last_seen": r["last_seen"],
+                "verified_claims": vcnt,
+            }
+            tlist.append(entry)
+            compilers_out.append(entry)
+            if online:
+                online_compilers += 1
+        workers_out.append({
+            "worker_id": r["worker_id"],
+            "label": r["label"],
+            "airgapped": bool(r["airgapped"]),
+            "harness": r["harness"],
+            "online": online,
+            "age_seconds": age,
+            "last_seen": r["last_seen"],
+            "compiler_count": len(tlist),
+            "toolchains": tlist,
+        })
+
+    compilers_out.sort(key=lambda c: (not c["online"], c["id"]))
+    pend = pending_checks(conn, limit=30)
+    recent_checks = [
+        dict(r) for r in conn.execute(
+            "SELECT cf.claim_id, cf.claim_revision, cf.agrees, cf.kit_version, cf.verdicts, cf.note, cf.created_at, "
+            "c.title, m.login AS checker_login "
+            "FROM confirmations cf JOIN claims c ON c.id = cf.claim_id JOIN members m ON m.id = cf.member_id "
+            "WHERE cf.is_machine = 1 ORDER BY cf.id DESC LIMIT 15"
+        ).fetchall()
+    ]
+    for rc in recent_checks:
+        try:
+            rc["verdicts"] = json.loads(rc["verdicts"]) if rc.get("verdicts") else {}
+        except ValueError:
+            rc["verdicts"] = {}
+
+    return {
+        "workers": workers_out,
+        "compilers": compilers_out,
+        "online_workers": online_workers,
+        "online_compilers": online_compilers,
+        "total_compilers": len(compilers_out),
+        "pending_count": len(pend),
+        "pending": [{"id": p["id"], "title": p["title"], "toolchain": (p.get("probe") or {}).get("toolchain", ""), "isa": p["isa"]} for p in pend],
+        "recent_checks": recent_checks,
+    }
+
+
+def latest_machine_check_for_revision(c: dict[str, Any]) -> dict[str, Any] | None:
+    """Return the latest normalized machine check matching the claim's current revision, or None."""
+    cur_rev = int(c.get("revision") or 1)
+    confs = c.get("confirmations")
+    if isinstance(confs, list):
+        matches = [
+            cf for cf in confs
+            if cf.get("is_machine") and int(cf.get("claim_revision") or 0) == cur_rev
+        ]
+        if matches:
+            m = matches[-1]
+            raw_vd = m.get("verdicts")
+            if isinstance(raw_vd, str):
+                try:
+                    vd = json.loads(raw_vd) if raw_vd else None
+                except ValueError:
+                    vd = None
+            else:
+                vd = raw_vd
+            return {
+                "claim_revision": int(m.get("claim_revision") or cur_rev),
+                "kit_version": m.get("kit_version") or "",
+                "agrees": bool(m.get("agrees")),
+                "verdicts": vd,
+                "note": m.get("note") or "",
+                "by": m.get("login") or m.get("by") or "",
+                "model": m.get("model") or "",
+                "harness": m.get("harness") or "",
+                "created_at": m.get("created_at") or "",
+            }
+    lmc = c.get("latest_machine_check")
+    if isinstance(lmc, dict) and int(lmc.get("claim_revision") or 0) == cur_rev:
+        return lmc
+    return None
+
+
+def claim_verification_status(conn: sqlite3.Connection, cid: str) -> dict[str, Any]:
+    """Return lightweight public verification state for live polling on `/claim/<id>`."""
+    c = get_claim(conn, cid)
+    pr = c.get("probe") if isinstance(c.get("probe"), dict) else {}
+    is_synth = c.get("kind") == "measured" and pr.get("mode") == "synthetic"
+    cur_rev = int(c.get("revision") or 1)
+    # Match latest machine check on current revision (so amended probes re-poll until re-checked!)
+    latest_cur = latest_machine_check_for_revision(c)
+    verified = bool(latest_cur and latest_cur.get("agrees"))
+    failed = bool(latest_cur and not latest_cur.get("agrees"))
+    return {
+        "ok": True,
+        "id": c["id"],
+        "revision": cur_rev,
+        "status": c["status"],
+        "is_synthetic": is_synth,
+        "toolchain": str(pr.get("toolchain") or ""),
+        "machine_verified": verified,
+        "machine_failed": failed,
+        "pending": bool(is_synth and latest_cur is None),
+        "latest_machine_check": latest_cur,
     }

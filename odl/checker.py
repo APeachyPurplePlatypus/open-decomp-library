@@ -218,6 +218,22 @@ def run_relay_once(
         out("WAIT  no offline compiler worker capabilities.json ready yet", flush=True)
         return {"pending": 0, "checked": 0, "passed": 0, "failed": 0, "skipped": 0}
 
+    # Publish live capability heartbeats for all discovered air-gapped workers (zero host paths)
+    if not dry_run and key:
+        for wdir, caps in workers:
+            wid = wdir.name if wdir != spool else "default"
+            lbl = f"Pi 5 air-gapped worker ({wid})" if wid in ("linux", "win") else f"Air-gapped worker ({wid})"
+            hb = _api_call(url, "worker_heartbeat", {
+                "worker_id": wid,
+                "label": lbl,
+                "airgapped": True,
+                "toolchains": caps,
+                "model": "odl-relay",
+                "harness": f"odl-relay/{__version__}",
+            }, key, opener=opener)
+            if not hb.get("ok"):
+                out(f"WARN  heartbeat {wid} failed: {hb.get('error')}", flush=True)
+
     resp = _api_call(url, "pending_checks", {"toolchain": toolchain_filter, "limit": 50}, key, opener=opener)
     if not resp.get("ok"):
         raise RuntimeError(f"pending_checks failed: {resp.get('error')}")

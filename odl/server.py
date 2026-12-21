@@ -27,12 +27,13 @@ READ_TOOLS = {
     "search_library", "search_terms", "brief", "brief_many",
     "facts_function", "facts_type", "facts_unit", "facts_search",
     "list_roadmaps", "get_roadmap", "tried_list", "get_rubric",
-    "pending_checks",
+    "pending_checks", "list_workers",
 }
 WRITE_TOOLS = {
     "post_claim", "amend_claim", "confirm", "post_check", "challenge", "resolve_challenge",
     "retire_claim", "mark_duplicate", "applied", "tried", "record_match",
     "create_section", "create_roadmap", "sync_roadmap", "review_submit",
+    "worker_heartbeat",
 }
 
 STATIC_DIR = pathlib.Path(__file__).resolve().parent / "static"
@@ -568,6 +569,8 @@ class LibraryApp:
             return {"rubric": self.profile.rubric, "profile": self.profile.id}
         if tool == "pending_checks":
             return {"pending": store.pending_checks(conn, toolchain=str(data.get("toolchain") or ""), limit=int(data.get("limit") or 50))}
+        if tool == "list_workers":
+            return store.list_workers(conn)
         raise store.StoreError(404, f"unknown read tool {tool!r}")
 
     def _dispatch_write(self, conn, actor: store.Actor, tool: str, data: dict[str, Any]) -> dict[str, Any]:
@@ -603,6 +606,10 @@ class LibraryApp:
             return store.sync_roadmap_progress(conn, actor, data)
         if tool == "review_submit":
             return {"review": store.submit_rubric_review(conn, self.profile, actor, data)}
+        if tool == "worker_heartbeat":
+            if not actor.is_checker and not actor.is_admin:
+                raise store.StoreError(403, "worker_heartbeat requires a checker key or admin")
+            return {"worker": store.record_worker_heartbeat(conn, actor, data)}
         raise store.StoreError(404, f"unknown write tool {tool!r}")
 
     # ------------------------------------------------------------------------ HTML UI (Desk + Pi Hub + GOG Shelves)
@@ -634,6 +641,8 @@ class LibraryApp:
             ).fetchone()[0]
             s_cnt = conn.execute("SELECT COUNT(*) FROM sections").fetchone()[0]
             r_cnt = conn.execute("SELECT COUNT(*) FROM roadmaps").fetchone()[0]
+            w_info = store.list_workers(conn)
+            live_comp_cnt = int(w_info.get("online_compilers") or 0)
         finally:
             conn.close()
         facts_meta = factsm.get_meta(self.facts_path) if self.facts_path else None
@@ -652,6 +661,7 @@ class LibraryApp:
             + nav_a("/sections", "Sections", "sections", s_cnt)
             + nav_a("/roadmaps", "Roadmaps", "roadmaps", r_cnt)
             + (nav_a("/facts", "Symbols", "facts", facts_cnt) if facts_meta else "")
+            + nav_a("/workers", "Workers", "workers", live_comp_cnt if live_comp_cnt > 0 else None)
             + '<li class="sep" aria-hidden="true"></li>'
             + nav_a("/rubric", "Rubric", "rubric")
             + nav_a("/start.md", "start.md", "start")
@@ -732,7 +742,7 @@ class LibraryApp:
     <a class="pip-cell cert" href="/catalog"><span>VERIFIED</span><strong>{mc_cnt}/{c_cnt}</strong></a>
     <a class="pip-cell" href="/roadmaps"><span>ROADMAPS</span><strong>{r_cnt:02d}</strong></a>
     {f'<a class="pip-cell good" href="/facts"><span>SYMBOLS</span><strong>{facts_cnt:,}</strong></a>' if facts_cnt is not None else f'<a class="pip-cell" href="/sections"><span>SECTIONS</span><strong>{s_cnt:02d}</strong></a>'}
-    <span class="pip-cell grow"><a href="/feed.xml">ATOM</a> · <a href="/export/bundle.json">SYNC BUNDLE</a> · <a href="/start.md">MCP /mcp</a></span>
+    <span class="pip-cell grow"><a href="/workers">WORKERS</a> · <a href="/feed.xml">ATOM</a> · <a href="/export/bundle.json">SYNC BUNDLE</a> · <a href="/start.md">MCP /mcp</a></span>
   </div>
   <div class="pip-subfoot">
     <span>THE OPEN DECOMPILATION LIBRARY // PROFILE {ui.esc(p.id).upper()} // ZERO-LEAK CLEAN ROOM</span>
@@ -887,7 +897,10 @@ class LibraryApp:
             rms = store.list_roadmaps(conn)
         finally:
             conn.close()
-        items = []
+        items = [
+            {"kind": "page", "title": "Live Compiler Verification Farm (Workers)", "sub": "/workers · 11 air-gapped compilers", "href": "/workers"},
+            {"kind": "page", "title": "Zero-Leak Search & Diff Analyzer", "sub": "/search · client-side multi-ISA diff", "href": "/search"},
+        ]
         for pid in profm.list_profiles():
             if pid == "commons":
                 continue
@@ -1333,10 +1346,28 @@ class LibraryApp:
         sym_pills = "".join(f'<span class="pill">{ui.esc(s)}</span>' for s in c["symptoms"])
         st_cls = "ok" if c["status"] == "confirmed" else ("bad" if c["status"] == "disputed" else "warn")
 
-        # Verified Machine-Check Banner
+        # Verified Machine-Check Banner (or live auto-polling queue banner for pending synthetic probes)
         mc_banner = ""
-        mc = c.get("latest_machine_check")
-        if mc:
+        pr = c.get("probe")
+        cur_rev = int(c.get("revision") or 1)
+        rev_mc = store.latest_machine_check_for_revision(c)
+        mc = rev_mc or c.get("latest_machine_check")
+        is_pending_synth = (
+            c.get("kind") == "measured"
+            and isinstance(pr, dict)
+            and pr.get("mode") == "synthetic"
+            and rev_mc is None
+        )
+        if is_pending_synth:
+            tc_slug = str(pr.get("toolchain") or "compiler")
+            mc_banner = (
+                f'<div class="pending-banner" id="odl-poll-banner" data-poll-claim="{ui.esc(c["id"])}" data-poll-rev="{cur_rev}">'
+                f'<div><div class="vhead" id="odl-poll-head">Queued for live compiler verification · <span class="mono">{ui.esc(tc_slug)}</span></div>'
+                '<div class="small muted" id="odl-poll-detail">Air-gapped worker polls every 30s — watching live status automatically.</div></div>'
+                '<div class="small mono" id="odl-poll-state">POLLING · 0s</div>'
+                '</div>'
+            )
+        elif mc:
             vd = mc.get("verdicts") if isinstance(mc.get("verdicts"), dict) else {}
             stat_bits = []
             if "a_instructions" in vd and "b_instructions" in vd:
@@ -1360,7 +1391,6 @@ class LibraryApp:
                 )
 
         probe_html = ""
-        pr = c.get("probe")
         if isinstance(pr, dict) and pr.get("mode") == "synthetic":
             src_a = pr.get("source_a") or ""
             src_b = pr.get("source_b") or src_a
@@ -1615,6 +1645,7 @@ class LibraryApp:
         user: dict[str, Any],
         vals: dict[str, Any] | None = None,
         notice: tuple[str, str] | None = None,
+        tpl: str = "",
     ) -> bytes:
         v = vals or {}
         conn = self._conn()
@@ -1624,7 +1655,7 @@ class LibraryApp:
             conn.close()
         packs = isam.list_packs()
         sel_isa = v.get("isa") or self.profile.default_isa
-        sel_kind = v.get("kind") or "inferred"
+        sel_kind = v.get("kind") or ("measured" if tpl else "inferred")
         sel_secs = set(v.get("sections_list") or [])
 
         isa_opts = "".join(
@@ -1641,13 +1672,36 @@ class LibraryApp:
             + f'> {ui.esc(s["slug"])}</label>'
             for s in secs
         )
-        probe_open = " open" if (sel_kind == "measured" or v.get("probe_source_a")) else ""
+        probe_open = " open" if (sel_kind == "measured" or v.get("probe_source_a") or tpl) else ""
+        tpl_buttons = "".join(
+            f'<button type="button" class="btn sm" data-probe-tpl="{ui.esc(tid)}">{ui.esc(lbl)}</button>'
+            for tid, lbl in (
+                ("x64/msvc-17.00", "MSVC 2012 x64"),
+                ("x86/msvc-17.00", "MSVC 2012 x86"),
+                ("x86/msvc-2008-sp1", "MSVC 2008 SP1"),
+                ("x86/msvc-2005", "MSVC 2005"),
+                ("x86/msvc-2003", "VC 2003"),
+                ("ppc/mwcc-2.4.7", "MWCC PPC"),
+                ("mips/ido-5.3", "SGI IDO 5.3"),
+                ("arm/gcc", "ARM GBA/DS"),
+                ("mips/gcc", "MIPS PS1/PS2"),
+                ("x64/gcc", "x64 GCC"),
+                ("x64/clang", "x64 Clang"),
+            )
+        )
+        auto_tpl_attr = f' data-auto-tpl="{ui.esc(tpl)}"' if tpl else ""
 
         body = (
             '<div class="head"><div><h1>New Library Claim</h1>'
-            '<div class="sub">Share a compiler quirk, middleware pattern, or clean-room A/B probe. Never paste game bytes or disassembly.</div></div></div>'
+            '<div class="sub">Share a compiler quirk, middleware pattern, or clean-room A/B probe — measured probes auto-verify on our air-gapped 11-compiler farm (~30s). Never paste game bytes or disassembly.</div></div>'
+            '<div><a class="btn sm" href="/workers">Live compilers &rarr;</a></div></div>'
             '<div class="card"><div class="body">'
-            f'<form class="f" method="post" action="/new"><input type="hidden" name="csrf" value="{ui.esc(user["csrf"])}">'
+            f'<form class="f" id="odl-new-claim-form" method="post" action="/new"{auto_tpl_attr}><input type="hidden" name="csrf" value="{ui.esc(user["csrf"])}">'
+            '<div class="tpl-bar">'
+            '<div class="small muted"><strong>Quick-start synthetic probe templates</strong> (auto-fills clean-room A/B boilerplate, flags &amp; section):</div>'
+            f'<div class="demo-row">{tpl_buttons}</div>'
+            '<div class="small muted mono" id="odl-tpl-status">Pick a compiler above to populate a verified sandbox-safe starter probe, or write from scratch below.</div>'
+            '</div>'
             f'<label class="fld">Title (single line)<input type="text" name="title" required maxlength="200" value="{ui.esc(v.get("title", ""))}" placeholder="e.g. MSVC 2008 /fp:fast merges FMA-like multiply-add on x87"></label>'
             '<div class="row2">'
             f'<label class="fld">Epistemic kind<select name="kind">{kind_opts}</select></label>'
@@ -1664,7 +1718,7 @@ class LibraryApp:
             f'<label class="fld">Symptoms (CSV, optional — auto-inferred if blank)<input type="text" name="symptoms" value="{ui.esc(v.get("symptoms", ""))}" placeholder="wrong-call-order, extra-spill"></label>'
             f'<label class="fld">Patterns (CSV, optional — auto-inferred if blank)<input type="text" name="patterns" value="{ui.esc(v.get("patterns", ""))}" placeholder="eh-frame, sse-scalar"></label>'
             '</div>'
-            f'<details class="fold"{probe_open}><summary>Clean-room synthetic compiler probe (required for kind = measured)</summary>'
+            f'<details class="fold" id="odl-probe-fold"{probe_open}><summary>Clean-room synthetic compiler probe (required for kind = measured)</summary>'
             '<div class="row2">'
             f'<label class="fld">Toolchain slug<input type="text" name="probe_toolchain" value="{ui.esc(v.get("probe_toolchain", ""))}" placeholder="x64/msvc-17.00"></label>'
             f'<label class="fld">Exported symbol<input type="text" name="probe_symbol" value="{ui.esc(v.get("probe_symbol", ""))}" placeholder="probe_fn"></label>'
@@ -1691,6 +1745,115 @@ class LibraryApp:
             '</form></div></div>'
         )
         return self._page("New claim", body, "catalog", theme, density, user=user, notice=notice)
+
+    def render_workers(self, theme: str, density: str, *, user: dict[str, Any] | None = None) -> bytes:
+        conn = self._conn()
+        try:
+            info = store.list_workers(conn)
+            mc_cnt = conn.execute(
+                "SELECT COUNT(DISTINCT cf.claim_id) FROM confirmations cf "
+                "WHERE cf.is_machine = 1 AND cf.agrees = 1 "
+                "AND NOT EXISTS (SELECT 1 FROM claim_duplicates cd WHERE cd.claim_id = cf.claim_id)"
+            ).fetchone()[0]
+        finally:
+            conn.close()
+
+        def _fmt_age(sec: int) -> str:
+            if sec < 60:
+                return f"{sec}s ago"
+            if sec < 3600:
+                return f"{sec // 60}m ago"
+            return f"{sec // 3600}h ago"
+
+        stats = ui.stat_cards([
+            {"label": "Online Workers", "value": info["online_workers"], "sub": f"{len(info['workers'])} registered", "tone": "good" if info["online_workers"] else "warn"},
+            {"label": "Live Compilers", "value": info["online_compilers"], "sub": f"{info['total_compilers']} advertised", "tone": "good" if info["online_compilers"] else ""},
+            {"label": "Verified Claims", "value": mc_cnt, "sub": "Compiler-certified probes", "href": "/catalog"},
+            {"label": "Pending Queue", "value": info["pending_count"], "sub": "Awaiting next 30s pass", "tone": "warn" if info["pending_count"] else "good"},
+        ])
+
+        w_rows = []
+        for w in info["workers"]:
+            st_pill = '<span class="pill ok">ONLINE</span>' if w["online"] else '<span class="pill warn">STALE</span>'
+            iso_pill = '<span class="pill sec">AIR-GAPPED · NO NET</span>' if w["airgapped"] else '<span class="pill">LOCAL</span>'
+            w_rows.append(
+                f'<tr><td class="mono"><strong>{ui.esc(w["worker_id"])}</strong></td>'
+                f'<td>{ui.esc(w["label"])}</td>'
+                f'<td>{st_pill} {iso_pill}</td>'
+                f'<td class="r mono">{w["compiler_count"]}</td>'
+                f'<td class="r mono small muted">{ui.esc(_fmt_age(w["age_seconds"]))}</td></tr>'
+            )
+        w_table = (
+            '<table><thead><tr><th>Worker</th><th>Role</th><th>Status &amp; Isolation</th><th class="r">Compilers</th><th class="r">Heartbeat</th></tr></thead>'
+            f'<tbody>{"".join(w_rows) or "<tr><td colspan=5 class=muted>No worker heartbeats received yet. Air-gapped relays check in every 30s.</td></tr>"}</tbody></table>'
+        )
+
+        c_rows = []
+        for c in info["compilers"]:
+            st_pill = '<span class="pill ok">READY</span>' if c["online"] else '<span class="pill warn">OFFLINE</span>'
+            ver = ui.esc(c["version"] or "—")
+            action = f'<a class="btn sm" href="/new?tpl={ui.esc(urllib.parse.quote(c["id"]))}">+ Probe</a>' if user else f'<a class="btn sm" href="/catalog?section={ui.esc(urllib.parse.quote(c["id"]))}">Claims</a>'
+            c_rows.append(
+                f'<tr><td class="mono"><a href="/catalog?section={ui.esc(urllib.parse.quote(c["id"]))}"><strong>{ui.esc(c["id"])}</strong></a></td>'
+                f'<td class="mono">{ui.esc(c["arch"]).upper()}</td>'
+                f'<td class="mono">{ui.esc(c["driver"])}</td>'
+                f'<td class="mono">{ver}</td>'
+                f'<td class="mono small">{ui.esc(c["worker_id"])}</td>'
+                f'<td>{st_pill}</td>'
+                f'<td class="r mono">{c["verified_claims"]}</td>'
+                f'<td class="r">{action}</td></tr>'
+            )
+        c_table = (
+            '<table data-sort><thead><tr><th>Toolchain</th><th>Arch</th><th>Driver</th><th>Version</th><th>Worker</th><th>State</th><th class="r" data-kind="num">Verified</th><th class="r">Action</th></tr></thead>'
+            f'<tbody>{"".join(c_rows) or "<tr><td colspan=8 class=muted>No compilers registered yet.</td></tr>"}</tbody></table>'
+        )
+
+        p_rows = []
+        for p in info["pending"]:
+            p_rows.append(
+                f'<tr><td class="mono"><a href="/claim/{ui.esc(p["id"])}"><strong>{ui.esc(p["id"])}</strong></a></td>'
+                f'<td><a href="/claim/{ui.esc(p["id"])}">{ui.esc(p["title"])}</a></td>'
+                f'<td class="mono">{ui.esc(p["toolchain"])}</td>'
+                f'<td><span class="pill warn">QUEUED</span></td></tr>'
+            )
+        p_html = (
+            '<div class="card"><header><h2>Pending Verification Queue</h2>'
+            f'<span class="pill">{info["pending_count"]} queued</span></header><div class="body">'
+            '<table><thead><tr><th>Claim</th><th>Title</th><th>Toolchain</th><th>State</th></tr></thead>'
+            f'<tbody>{"".join(p_rows)}</tbody></table></div></div>'
+        ) if p_rows else ""
+
+        rc_rows = []
+        for rc in info["recent_checks"]:
+            vd = rc.get("verdicts") or {}
+            badge = '<span class="pill cert">PASS</span>' if rc["agrees"] else '<span class="pill bad">FAIL</span>'
+            score = f"{vd['checks_passed']}/{vd['checks_total']}" if "checks_passed" in vd and "checks_total" in vd else "—"
+            rc_rows.append(
+                f'<tr><td class="mono"><a href="/claim/{ui.esc(rc["claim_id"])}"><strong>{ui.esc(rc["claim_id"])}</strong></a></td>'
+                f'<td>{badge}</td>'
+                f'<td class="mono small">{ui.esc(rc["kit_version"] or "checker")}</td>'
+                f'<td class="r mono small">{ui.esc(score)}</td>'
+                f'<td><a href="/claim/{ui.esc(rc["claim_id"])}">{ui.esc(rc["title"][:90])}</a></td>'
+                f'<td class="r small muted">{ui.uk_date(rc["created_at"])}</td></tr>'
+            )
+        rc_table = (
+            '<table><thead><tr><th>Claim</th><th>Result</th><th>Compiler</th><th class="r">Checks</th><th>Title</th><th class="r">Date</th></tr></thead>'
+            f'<tbody>{"".join(rc_rows) or "<tr><td colspan=6 class=muted>No machine verifications recorded yet.</td></tr>"}</tbody></table>'
+        )
+
+        body = (
+            '<div class="head"><div><h1>Live Compiler Verification Farm</h1>'
+            '<div class="sub">Air-gapped offline compiler sandboxes (zero network, zero secrets, read-only toolchains) polled via an internal spool relay every 30s.</div></div>'
+            f'<div><a class="btn primary sm" href="/new">+ Submit probe</a> <a class="btn sm" href="/api/v1/workers">JSON</a></div></div>'
+            f'{stats}'
+            '<div class="stack">'
+            f'{p_html}'
+            f'<div class="card"><header><h2>Live Compilers</h2><span class="pill ok">{info["online_compilers"]} online</span></header><div class="body">{c_table}</div></div>'
+            f'<div class="card"><header><h2>Worker Nodes</h2><span class="pill sec">Zero-Trust Spool</span></header><div class="body">{w_table}</div></div>'
+            f'<div class="card"><header><h2>Recent Compiler Verifications</h2><span class="small muted">Latest 15 runs</span></header><div class="body">{rc_table}</div></div>'
+            '</div>'
+        )
+        return self._page("Workers", body, "workers", theme, density, user=user)
 
     def render_roadmaps(self, theme: str, density: str, *, user: dict[str, Any] | None = None) -> bytes:
         conn = self._conn()
@@ -2382,7 +2545,7 @@ def make_handler(app: LibraryApp):
                 blob, ctype, cache_ctl = st_res
                 return self._send(200, blob, ctype, [("Cache-Control", cache_ctl)])
 
-            if path.startswith("/api/v1/") or path == "/mcp":
+            if (path.startswith("/api/v1/") and path != "/api/v1/workers" and not path.startswith("/api/v1/claim_status/")) or path == "/mcp":
                 return self._send_json(405, {"ok": False, "error": "use POST with a JSON body"}, [("Allow", "POST")])
 
             if path.startswith("/static/"):
@@ -2507,8 +2670,29 @@ def make_handler(app: LibraryApp):
 
             if path == "/new":
                 if not user:
-                    return self._redirect("/login?next=/new", status=303)
-                return self._send(200, app.render_new_claim(theme, density, user=user), "text/html; charset=utf-8")
+                    return self._redirect("/login?next=" + urllib.parse.quote(self.path), status=303)
+                tpl_q = (query.get("tpl") or [""])[0].strip()
+                return self._send(200, app.render_new_claim(theme, density, user=user, tpl=tpl_q), "text/html; charset=utf-8")
+
+            if path == "/workers":
+                return self._send(200, app.render_workers(theme, density, user=user), "text/html; charset=utf-8", [("Cache-Control", "no-store")])
+
+            if path == "/api/v1/workers":
+                conn = app._conn()
+                try:
+                    return self._send_json(200, {"ok": True, **store.list_workers(conn)}, [("Cache-Control", "no-store")])
+                finally:
+                    conn.close()
+
+            if path.startswith("/api/v1/claim_status/"):
+                cid = path[len("/api/v1/claim_status/"):].strip("/")
+                conn = app._conn()
+                try:
+                    return self._send_json(200, store.claim_verification_status(conn, cid), [("Cache-Control", "no-store")])
+                except store.StoreError as e:
+                    return self._send_json(e.status, {"ok": False, "error": e.message})
+                finally:
+                    conn.close()
 
             if path == "/roadmaps/new":
                 if not user:

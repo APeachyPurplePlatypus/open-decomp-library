@@ -926,6 +926,21 @@ footer.pip-status {
 .verified-banner .vhead { display: flex; align-items: center; gap: 0.5rem; font-family: var(--font-mono); font-weight: 700; color: var(--cert-ink); }
 .verified-banner .vhead::before { content: "[CERT]"; font-size: 0.74rem; }
 
+.pending-banner {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.6rem;
+  padding: 0.7rem 1rem; margin-bottom: 1rem;
+  border: 1px solid var(--warn); border-left: 4px solid var(--warn);
+  background: color-mix(in oklab, var(--warn) var(--tint), var(--panel));
+}
+.pending-banner .vhead { display: flex; align-items: center; gap: 0.5rem; font-family: var(--font-mono); font-weight: 700; color: var(--warn); }
+.pending-banner .vhead::before { content: "[WAIT]"; font-size: 0.74rem; }
+
+.tpl-bar {
+  display: grid; gap: 0.45rem; padding: 0.75rem 0.9rem;
+  border: 1px solid var(--line); border-left: 3px solid var(--accent);
+  background: color-mix(in oklab, var(--accent) var(--tint), var(--panel));
+}
+
 form.f { display: grid; gap: 0.8rem; }
 form.f .row2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.8rem; }
 @media (max-width: 680px) { form.f .row2 { grid-template-columns: 1fr; } }
