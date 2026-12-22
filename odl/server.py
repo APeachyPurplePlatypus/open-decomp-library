@@ -1040,10 +1040,27 @@ class LibraryApp:
         fov = factsm.summary(self.facts_path, unit_limit=1) if self.facts_path else None
         fn_cnt = fov["counts"]["functions"] if fov else 0
 
-        proj_order = ("f4decomp", "fnvdecomp", "fnv-sugarbombs", "f3decomp", "oblivion", "spore", "nwn2-aesir", "nwn1", "msvc2012-c2", "saints-row-4", "jedi-outcast", "jedi-academy")
+        proj_order = (
+            "f4decomp", "fnvdecomp", "fnv-sugarbombs", "f3decomp", "oblivion", "oblivion-remastered",
+            "spore", "nwn2-aesir", "nwn1", "msvc2012-c2", "saints-row-4", "jedi-outcast", "jedi-academy",
+        )
         all_projs = [pid for pid in profm.list_profiles() if pid != "commons"]
         all_projs.sort(key=lambda pid: (proj_order.index(pid) if pid in proj_order else 99, pid))
         loaded_projs = [profm.load_profile(pid) for pid in all_projs]
+
+        def _proj_plat(pr: profm.Profile) -> str:
+            isa = (pr.default_isa or "").lower()
+            if isa.startswith(("x64-", "x86-")):
+                return "pc"
+            if isa.startswith("ppc-"):
+                return "ppc"
+            if isa.startswith("mips-"):
+                return "mips"
+            if isa.startswith("arm-"):
+                return "handheld"
+            if isa.startswith("aarch64-"):
+                return "switch"
+            return "other"
 
         sec_proj_map: dict[str, list[str]] = {}
         for pr in loaded_projs:
@@ -1054,6 +1071,7 @@ class LibraryApp:
         # 1. Pip-Boy Split-Pane Project Archive Selector (ZERO SaaS cards!)
         proj_rows = []
         proj_meta_list = []
+        plat_counts: dict[str, int] = {}
         for idx, pr in enumerate(loaded_projs):
             name, ver, stack_summary = _parse_project_meta(pr)
             inh = len(_project_applicable_claims(pr, claims))
@@ -1065,7 +1083,9 @@ class LibraryApp:
             )
             oracles = ", ".join(pr.oracles)
             pct = min(100, int(round(100 * inh / max(1, len(claims)))))
-            flt_txt = f"{name} {ver} {tc_label} {stack_summary} {pr.id} {pr.default_isa} {pr.source_status}"
+            plat = _proj_plat(pr)
+            plat_counts[plat] = plat_counts.get(plat, 0) + 1
+            flt_txt = f"{name} {ver} {tc_label} {stack_summary} {pr.id} {pr.default_isa} {pr.source_status} {plat}"
             sel_attr = "true" if idx == 0 else "false"
             proj_meta_list.append({
                 "id": pr.id, "name": name, "ver": ver, "access": access,
@@ -1074,7 +1094,7 @@ class LibraryApp:
             })
             proj_rows.append(
                 f'<a class="term-item" href="/shelf/{ui.esc(pr.id)}" role="option" aria-selected="{sel_attr}" '
-                f'data-proj-item data-name="{ui.esc(name)}" data-ver="{ui.esc(ver)}" data-access="{ui.esc(access)}" '
+                f'data-proj-item data-plat="{ui.esc(plat)}" data-name="{ui.esc(name)}" data-ver="{ui.esc(ver)}" data-access="{ui.esc(access)}" '
                 f'data-tc="{ui.esc(tc_label)}" data-isa="{ui.esc(pr.default_isa)}" data-mw="{ui.esc(stack_summary)}" '
                 f'data-oracles="{ui.esc(oracles)}" data-claims="{inh}" data-pct="{pct}" data-pid="{ui.esc(pr.id)}" '
                 f'data-filter="{ui.esc(flt_txt)}">'
@@ -1091,15 +1111,35 @@ class LibraryApp:
             "claims": len(claims), "pct": 100, "href": "/catalog",
         }
         fp_acc_cls = "accent" if fp["access"] in ("SOURCE REF", "STATIC RECOMP") else ("ok" if fp["access"] == "OPEN" else "warn")
+        plat_btns = [f'<button type="button" data-proj-plat="all" aria-pressed="true">All ({len(proj_rows)})</button>']
+        for pkey, plbl in (
+            ("pc", "PC"),
+            ("ppc", "GC/Wii/360"),
+            ("mips", "N64/PS1"),
+            ("handheld", "GBA/DS/3DS"),
+            ("switch", "Switch"),
+            ("other", "Other"),
+        ):
+            pct_n = plat_counts.get(pkey, 0)
+            if pct_n > 0:
+                plat_btns.append(f'<button type="button" data-proj-plat="{pkey}" aria-pressed="false">{plbl} ({pct_n})</button>')
         pip_archives_html = (
             '<div class="term-section-bar">'
-            f'<h2>&gt; DECOMPILATION PROJECTS [{len(proj_rows):02d}]</h2>'
-            '<span class="sub">HOVER OR USE &uarr;/&darr; TO INSPECT · CLICK TO OPEN</span>'
+            '<div class="term-section-title">'
+            f'<h2>&gt; DECOMPILATION PROJECTS [<span id="odl-proj-count">{len(proj_rows):02d}</span>]</h2>'
+            '<span class="sub">HOVER OR &uarr;/&darr; TO INSPECT · CLICK TO OPEN</span>'
+            '</div>'
+            '<div class="holorack-filters" id="odl-proj-filters" role="group" aria-label="Filter projects by platform">'
+            f'{"".join(plat_btns)}'
+            '</div>'
             '</div>'
             '<div class="pip-split">'
             '<div class="term-menu" id="odl-proj-list" role="listbox" aria-label="Decompilation projects">'
             '<div class="term-menu-head"><span>PROJECT</span><span>BUILD / CLAIMS</span></div>'
+            '<div class="term-menu-scroll" id="odl-proj-scroll">'
             f'{"".join(proj_rows)}'
+            '<div class="term-empty" id="odl-proj-empty" hidden>No matching projects — press Enter for full-text search.</div>'
+            '</div>'
             '</div>'
             '<section class="pip-dossier" id="odl-proj-dossier" aria-live="polite">'
             '<div class="pip-dos-head">'
@@ -1257,11 +1297,11 @@ class LibraryApp:
             '<div class="term-dir-grid">'
             '<section class="term-menu">'
             f'<div class="term-menu-head"><span>// COMPILERS &amp; ABIS [{len(tc_rows):02d}]</span><span>CLAIMS</span></div>'
-            f'{"".join(tc_rows)}'
+            f'<div class="term-menu-scroll">{"".join(tc_rows)}</div>'
             '</section>'
             '<section class="term-menu">'
             f'<div class="term-menu-head"><span>// MIDDLEWARE [{len(mw_rows):02d}]</span><span>CLAIMS</span></div>'
-            f'{"".join(mw_rows)}'
+            f'<div class="term-menu-scroll">{"".join(mw_rows)}</div>'
             '</section>'
             '</div>'
         )

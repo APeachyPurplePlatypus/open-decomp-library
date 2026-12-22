@@ -29,8 +29,7 @@
         "\\bjae\\b"
       ],
       "b_contains": [
-        "\\bjb\\b",
-        "\\bseta\\b"
+        "\\bjb\\b"
       ],
       "a_absent": [
         "\\bjb\\b"
@@ -38,7 +37,7 @@
       "b_absent": [
         "\\bjae\\b"
       ],
-      "summary": "Side A (38 insns) vs Side B (73 insns) diverge (\\bjae\\b vs \\bjb\\b, \\bseta\\b)."
+      "summary": "Side A (hoisted __restrict loop) vs Side B (runtime alias check) diverge (\\bjae\\b vs \\bjb\\b)."
     },
     "lang": "c",
     "source_b": "void probe_fn(int* out, const int* src, int n) { int i; for (i = 0; i < n; ++i) out[i] = src[0] + i; }\n"

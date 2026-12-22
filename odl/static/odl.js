@@ -351,8 +351,13 @@
 
   // ------------------------------------------------------------------ Pip-Boy Split-Pane Project Archive Selector
   var projList = doc.getElementById("odl-proj-list");
+  var applyProjFilter = null;
   if (projList) {
     var projItems = Array.prototype.slice.call(projList.querySelectorAll("[data-proj-item]"));
+    var projScroll = doc.getElementById("odl-proj-scroll");
+    var projCount = doc.getElementById("odl-proj-count");
+    var projEmpty = doc.getElementById("odl-proj-empty");
+    var projFilterBar = doc.getElementById("odl-proj-filters");
     var dTitle = doc.getElementById("odl-dos-title");
     var dVer = doc.getElementById("odl-dos-ver");
     var dAcc = doc.getElementById("odl-dos-access");
@@ -364,9 +369,12 @@
     var dCl = doc.getElementById("odl-dos-claims");
     var dBar = doc.getElementById("odl-dos-bar");
     var dOpen = doc.getElementById("odl-dos-open");
+    var activeProjPlat = "all";
+    var activeProjEl = projItems[0] || null;
 
     function selectProj(el) {
       if (!el) return;
+      activeProjEl = el;
       projItems.forEach(function (x) { x.setAttribute("aria-selected", String(x === el)); });
       var acc = el.getAttribute("data-access") || "OPEN";
       var pct = el.getAttribute("data-pct") || "0";
@@ -391,7 +399,38 @@
       }
     }
 
-    projItems.forEach(function (el, idx) {
+    applyProjFilter = function (textNeedle, resetScroll) {
+      var q = (textNeedle || "").trim().toLowerCase();
+      var vis = [];
+      projItems.forEach(function (el) {
+        var plat = el.getAttribute("data-plat") || "other";
+        var hay = (el.getAttribute("data-filter") || "").toLowerCase();
+        var ok = (activeProjPlat === "all" || plat === activeProjPlat) && (!q || hay.indexOf(q) !== -1);
+        el.setAttribute("data-filtered", ok ? "show" : "hide");
+        if (ok) vis.push(el);
+      });
+      if (projCount) projCount.textContent = (vis.length < 10 ? "0" : "") + String(vis.length);
+      if (projEmpty) projEmpty.hidden = vis.length > 0;
+      if (resetScroll && projScroll) projScroll.scrollTop = 0;
+      if (vis.length && (!activeProjEl || activeProjEl.getAttribute("data-filtered") === "hide")) {
+        selectProj(vis[0]);
+      }
+    };
+
+    if (projFilterBar) {
+      projFilterBar.querySelectorAll("[data-proj-plat]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          activeProjPlat = btn.getAttribute("data-proj-plat") || "all";
+          projFilterBar.querySelectorAll("[data-proj-plat]").forEach(function (x) {
+            x.setAttribute("aria-pressed", String(x === btn));
+          });
+          var sf = doc.getElementById("odl-shelf-filter");
+          applyProjFilter(sf ? sf.value : "", true);
+        });
+      });
+    }
+
+    projItems.forEach(function (el) {
       el.addEventListener("mouseenter", function () { selectProj(el); });
       el.addEventListener("focus", function () { selectProj(el); });
       el.addEventListener("keydown", function (e) {
@@ -402,7 +441,10 @@
           var ci = vis.indexOf(el);
           var ni = (ci + (e.key === "ArrowDown" ? 1 : -1) + vis.length) % vis.length;
           selectProj(vis[ni]);
-          vis[ni].focus();
+          if (vis[ni].focus) {
+            try { vis[ni].focus({ preventScroll: true }); } catch (_) { vis[ni].focus(); }
+          }
+          if (vis[ni].scrollIntoView) vis[ni].scrollIntoView({ block: "nearest" });
         }
       });
     });
@@ -411,10 +453,11 @@
   // ------------------------------------------------------------------ Live RobCo Terminal Archive Filter
   var shelfFilter = doc.getElementById("odl-shelf-filter");
   if (shelfFilter) {
-    var filterRows = Array.prototype.slice.call(doc.querySelectorAll("[data-filter]"));
+    var linkFilterRows = Array.prototype.slice.call(doc.querySelectorAll(".term-link-row[data-filter]"));
     shelfFilter.addEventListener("input", function () {
       var q = shelfFilter.value.trim().toLowerCase();
-      filterRows.forEach(function (row) {
+      if (applyProjFilter) applyProjFilter(q, false);
+      linkFilterRows.forEach(function (row) {
         var hay = (row.getAttribute("data-filter") || "").toLowerCase();
         row.setAttribute("data-filtered", (!q || hay.indexOf(q) !== -1) ? "show" : "hide");
       });
