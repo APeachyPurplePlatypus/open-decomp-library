@@ -26,6 +26,7 @@ import sys
 from . import (
     __version__,
     backup as backupm,
+    bisect as bisectm,
     checker as checkerm,
     companion as compm,
     diff as diffm,
@@ -256,6 +257,39 @@ def _cmd_fingerprint(args: argparse.Namespace) -> int:
     else:
         print(fpm.format_fingerprint_report(res, top=args.top, show_diff=args.show_diff))
     return 0 if res.get("best") else 1
+
+
+def _cmd_bisect(args: argparse.Namespace) -> int:
+    if not args.source or not args.target:
+        print("odl bisect requires <source_file> and --target <target_asm_file>.", file=sys.stderr)
+        return 2
+    src_p = pathlib.Path(args.source)
+    src_text = src_p.read_text(encoding="utf-8", errors="replace") if src_p.is_file() else args.source
+    tgt_text = sys.stdin.read() if args.target == "-" else pathlib.Path(args.target).read_text(encoding="utf-8", errors="replace")
+    try:
+        res = bisectm.run_bisect(
+            src_text,
+            tgt_text,
+            toolchain=args.toolchain,
+            symbol=args.symbol,
+            lang=args.lang,
+            isa_id=args.isa,
+            base_flags=args.base_flags,
+            toggles=args.toggle or None,
+            max_rounds=args.max_rounds,
+            minimize=not args.no_minimize,
+            url=args.url,
+            offline=args.offline,
+            toolchains_path=args.toolchains,
+        )
+    except Exception as e:
+        print(f"bisect error: {e}", file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(res, indent=2))
+    else:
+        print(bisectm.format_bisect_report(res, show_diff=args.show_diff))
+    return 0 if (res.get("best") or {}).get("score", 0) > 0 else 1
 
 
 def _cmd_probe(args: argparse.Namespace) -> int:
@@ -689,6 +723,23 @@ def main(argv: list[str] | None = None) -> int:
     p_fp.add_argument("--show-diff", action="store_true", help="Show aligned diff for best candidate")
     p_fp.add_argument("--json", action="store_true", help="Emit JSON output")
 
+    p_bi = sub.add_parser("bisect", help="Automated zero-leak compiler flag bisector (finds minimal matching flag set locally)")
+    p_bi.add_argument("source", help="Clean-room C/C++ snippet file (or inline C/C++ code)")
+    p_bi.add_argument("--target", required=True, help="Local target assembly file (or '-' for stdin; NEVER uploaded)")
+    p_bi.add_argument("--toolchain", required=True, help="Compiler toolchain slug (e.g. x64/msvc-17.00, x86/msvc-2003, ppc/mwcc-2.4.7, mips/ido-5.3)")
+    p_bi.add_argument("--base-flags", default="", help="Optional starting compiler flags (defaults to toolchain preset)")
+    p_bi.add_argument("--toggle", action="append", default=[], help="Extra flag toggle spec ('-ffast-math' or '/O1|/O2|/Ox'; repeatable)")
+    p_bi.add_argument("--max-rounds", type=int, default=5, help="Max coordinate-descent bisection rounds (default: 5)")
+    p_bi.add_argument("--no-minimize", action="store_true", help="Skip final redundant-flag pruning pass")
+    p_bi.add_argument("--symbol", default="probe_fn", help="Exported symbol name in source (default: probe_fn)")
+    p_bi.add_argument("--lang", default="", choices=["", "c", "cpp"])
+    p_bi.add_argument("--isa", default="", help="Optional ISA pack override")
+    p_bi.add_argument("--url", default=os.environ.get("ODL_URL", "https://odl.hashemlabs.com"))
+    p_bi.add_argument("--offline", action="store_true", help="Compile strictly offline using local toolchains")
+    p_bi.add_argument("--toolchains", default=None, help="Optional toolchains.json for --offline mode")
+    p_bi.add_argument("--show-diff", action="store_true", help="Show aligned local diff for winning flags")
+    p_bi.add_argument("--json", action="store_true", help="Emit JSON output")
+
     p_prv = sub.add_parser("prove", help="One-command clean-room A/B probe authoring: compile -> synthesize regexes -> validate -> write/submit")
     p_prv.add_argument("--toolchain", required=True, help="Target toolchain slug (e.g. x64/msvc-17.00, ppc/mwcc-2.4.7, mips/ido-5.3, arm/agbcc)")
     p_prv.add_argument("--source-a", required=True, help="Side A C/C++ file path or inline clean-room source")
@@ -817,6 +868,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_probe(args)
     if args.cmd == "fingerprint":
         return _cmd_fingerprint(args)
+    if args.cmd == "bisect":
+        return _cmd_bisect(args)
     if args.cmd == "prove":
         return _cmd_prove(args)
     if args.cmd == "init":

@@ -55,6 +55,13 @@ TOOL_DOCS: dict[str, tuple[str, dict[str, Any]]] = {
     "facts_type": ("Read-only class/struct layout lookup (forgiving class/struct/namespace prefixes).", {
         "type": "object", "properties": {"name": {"type": "string"}, "project": {"type": "string"}}, "required": ["name"],
     }),
+    "facts_type_diff": ("Compare a C++ class/struct/union layout (size, inheritance bases, member fields, and byte-offset shifts) side-by-side across all mounted PDB/symbol databases.", {
+        "type": "object",
+        "properties": {
+            "name": {"type": "string", "description": "Class or struct name such as NiNode, NiAVObject, TESForm, TESObjectREFR, hkReferencedObject, hkpWorld"},
+        },
+        "required": ["name"],
+    }),
     "facts_unit": ("Read-only translation unit/object file metadata and function list.", {
         "type": "object", "properties": {"unit": {"type": "string"}, "project": {"type": "string"}}, "required": ["unit"],
     }),

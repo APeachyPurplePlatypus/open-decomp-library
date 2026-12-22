@@ -26,7 +26,7 @@ from . import backup as backupm, brief as briefm, c2_passes as c2pm, facts as fa
 READ_TOOLS = {
     "whoami", "list_sections", "list_claims", "get_claim", "find_fix",
     "search_library", "search_terms", "brief", "brief_many",
-    "facts_function", "facts_type", "facts_unit", "facts_search", "facts_twins",
+    "facts_function", "facts_type", "facts_type_diff", "facts_unit", "facts_search", "facts_twins",
     "list_roadmaps", "get_roadmap", "tried_list", "get_rubric",
     "pending_checks", "list_workers", "list_c2_passes", "list_compiler_passes",
 }
@@ -587,6 +587,8 @@ class LibraryApp:
             return factsm.lookup_function(self.facts_path, str(data.get("target") or data.get("address") or ""), project=str(data.get("project") or ""))
         if tool == "facts_type":
             return factsm.lookup_type(self.facts_path, str(data.get("name") or ""), project=str(data.get("project") or ""))
+        if tool == "facts_type_diff":
+            return factsm.diff_type_layouts(self.facts_path, str(data.get("name") or ""))
         if tool == "facts_unit":
             return factsm.lookup_unit(self.facts_path, str(data.get("unit") or ""), project=str(data.get("project") or ""))
         if tool == "facts_search":
@@ -972,6 +974,8 @@ class LibraryApp:
             {"kind": "page", "title": "Interactive Clean-Room A/B Compiler Playground", "sub": "/playground · compile live on air-gapped compilers", "href": "/playground"},
             {"kind": "page", "title": "Live Compiler Verification Farm (Workers)", "sub": "/workers · air-gapped compiler nodes", "href": "/workers"},
             {"kind": "page", "title": "Multi-Compiler Pass Atlas (6 Backends, 37 Passes)", "sub": "/passes · MSVC, Xenon, CodeWarrior, IDO, agbcc, GCC/LLVM", "href": "/passes"},
+            {"kind": "page", "title": "Cross-Game Struct Layout Diff (PDB TPI)", "sub": "/facts/types/diff · compare NiNode / TESForm / Havok field offsets across games", "href": "/facts/types/diff"},
+            {"kind": "page", "title": "Cross-Project Middleware Twin Matcher", "sub": "/facts/twins · align identical methods across games & consoles", "href": "/facts/twins"},
             {"kind": "page", "title": "c2.dll Compiler-Pass Cross-Links (Why Did MSVC Do That?)", "sub": "/c2-passes · 12 MSVC backend passes", "href": "/c2-passes"},
             {"kind": "page", "title": "Zero-Leak Search & Diff Analyzer", "sub": "/search · client-side multi-ISA diff", "href": "/search"},
         ]
@@ -2703,7 +2707,8 @@ class LibraryApp:
                 flds = "".join(f"<tr><td class='mono'>{ui.esc(str(fl.get('offset', '')))}</td><td class='mono'>{ui.esc(str(fl.get('type', '')))}</td><td class='mono'>{ui.esc(str(fl.get('name', '')))}</td></tr>" for fl in (tres.get("fields") or []))
                 detail_html = (
                     f'<div class="card"><header><h2>Type: <span class="mono">{ui.esc(tres["name"])}</span></h2>'
-                    f'<span class="pill">{ui.esc(tres["kind"])} · {tres.get("size") or "?"} B</span></header><div class="body">'
+                    f'<div class="pg-res-actions"><span class="pill">{ui.esc(tres["kind"])} · {tres.get("size") if tres.get("size") is not None else "?"} B</span>'
+                    f'<a class="btn sm" href="/facts/types/diff?name={ui.esc(urllib.parse.quote(tres["name"]))}">Diff Across Games &rarr;</a></div></header><div class="body">'
                     f'<p class="small"><strong>Header:</strong> <span class="mono">{ui.esc(tres.get("header") or "—")}</span> · <strong>Bases:</strong> {ui.esc(", ".join(str(b) for b in (tres.get("bases") or [])) or "—")}</p>'
                     '<div class="tablewrap"><table class="grid"><thead><tr><th>Offset</th><th>Type</th><th>Field</th></tr></thead>'
                     f'<tbody>{flds or "<tr><td colspan=3 class=muted>No fields recorded.</td></tr>"}</tbody></table></div></div></div>'
@@ -2788,6 +2793,7 @@ class LibraryApp:
         side_btns = []
         if multi:
             side_btns.append('<a class="btn primary sm" href="/facts/twins">Cross-Project Twins &rarr;</a>')
+            side_btns.append('<a class="btn sm" href="/facts/types/diff">Struct Layout Diff &rarr;</a>')
         if has_c2:
             side_btns.append('<a class="btn sm" href="/c2-passes">c2.dll Passes &rarr;</a>')
         c2_btn = f'<div class="side">{"".join(side_btns)}</div>' if side_btns else ""
@@ -2899,11 +2905,159 @@ class LibraryApp:
         body = (
             '<div class="head"><div><h1>Cross-Project Middleware Twin Matcher</h1>'
             '<div class="sub">Align identical Gamebryo, Havok, Scaleform, Dolphin SDK, and Nintendo JSystem methods side-by-side across PC &amp; console games, addresses, and compiler generations.</div></div>'
-            '<div class="side"><a class="btn sm" href="/facts">&larr; Symbols</a><a class="btn sm" href="/playground?mode=matrix">Compiler Matrix &rarr;</a></div></div>'
+            '<div class="side"><a class="btn sm" href="/facts">&larr; Symbols</a><a class="btn sm" href="/facts/types/diff">Struct Layout Diff &rarr;</a><a class="btn sm" href="/playground?mode=matrix">Compiler Matrix &rarr;</a></div></div>'
             + search_card
             + table_card
         )
         return self._page(f"Twins: {q_str}", body, "facts", theme, density, user=user)
+
+    def render_facts_type_diff(self, query: dict[str, list[str]], theme: str, density: str, *, user: dict[str, Any] | None = None) -> bytes:
+        all_dbs = factsm.list_facts_dbs(self.facts_path) if self.facts_path else []
+        if not all_dbs:
+            body = (
+                '<div class="head"><div><h1>Cross-Game Struct Layout Diff</h1>'
+                '<div class="sub">Compare C++ class/struct sizes, base inheritance, and member byte-offset shifts across mounted game PDBs.</div></div>'
+                '<div class="side"><a class="btn sm" href="/facts">&larr; Symbols</a></div></div>'
+                '<div class="card"><div class="body muted">No read-only symbol databases are currently mounted on this instance.</div></div>'
+            )
+            return self._page("Struct Layout Diff", body, "facts", theme, density, user=user)
+
+        name_q = (query.get("name") or query.get("q") or [""])[0].strip() or "NiNode"
+        preset_chips = "".join(
+            f'<a class="chip" href="/facts/types/diff?name={ui.esc(urllib.parse.quote(p["name"]))}"'
+            f'{" aria-current=\"true\"" if name_q.lower() == p["name"].lower() else ""}>'
+            f'{ui.esc(p["label"])} <span class="num">{ui.esc(p["family"])}</span></a>'
+            for p in factsm.TYPE_DIFF_PRESETS
+        )
+
+        err_msg = ""
+        res: dict[str, Any] | None = None
+        try:
+            res = factsm.diff_type_layouts(self.facts_path, name_q)
+        except store.StoreError as e:
+            err_msg = e.message
+
+        avail_projs = (res or {}).get("available_type_projects") or []
+        matched = (res or {}).get("projects") or []
+        field_rows = (res or {}).get("field_rows") or []
+        st_counts = (res or {}).get("status_counts") or {}
+        hints = (res or {}).get("did_you_mean") or []
+
+        search_card = (
+            '<div class="card"><header><h2>Struct &amp; Class Layout Comparator</h2>'
+            f'<span class="pill ok">{len(avail_projs)} PDB type DBs mounted · read-only</span></header><div class="body">'
+            f'<div class="chips" role="navigation" aria-label="Struct presets">{preset_chips}</div>'
+            '<form class="search-bar" method="get" action="/facts/types/diff">'
+            f'<input type="search" name="name" value="{ui.esc(name_q)}" placeholder="Class or struct name (NiNode, NiAVObject, TESForm, TESObjectREFR, hkReferencedObject, hkpWorld)...">'
+            '<button type="submit" class="btn primary">Diff Layout</button>'
+            '</form>'
+            '<p class="small muted">Parsed from read-only PDB TPI Stream 2 metadata (sizes, bases, member types &amp; byte offsets — zero binary bytes or source code). Also available via <code class="mono">GET /api/v1/facts/type_diff?name=...</code> and MCP <code class="mono">facts_type_diff</code>.</p>'
+            '</div></div>'
+        )
+
+        if err_msg:
+            diff_html = f'<div class="notice warn">{ui.esc(err_msg)}</div>'
+        elif not matched:
+            hlinks = " ".join(
+                f'<a class="pill" href="/facts/types/diff?name={ui.esc(urllib.parse.quote(h))}">{ui.esc(h)}</a>'
+                for h in hints
+            )
+            avail_note = ", ".join(f"{p['title']} ({p['types']:,} types)" for p in avail_projs) or "none yet"
+            diff_html = (
+                f'<div class="notice warn">No PDB type layout found for <code class="mono">{ui.esc(name_q)}</code>. '
+                f'<span class="small muted">Mounted type databases: {ui.esc(avail_note)}.</span>'
+                + (f'<div class="rev-strip">{hlinks}</div>' if hlinks else "")
+                + '</div>'
+            )
+        else:
+            # Summary card comparing size, inheritance bases, field count, and method count per game
+            sum_rows = []
+            base_sz = matched[0]["size"] if isinstance(matched[0].get("size"), int) else None
+            for mp in matched:
+                sz = mp.get("size")
+                sz_cell = f"{mp['size_hex']} ({sz:,} B)" if isinstance(sz, int) else "?"
+                if base_sz is not None and isinstance(sz, int) and sz != base_sz:
+                    d_sz = sz - base_sz
+                    sz_cell += f" [{'+' if d_sz > 0 else '-'}0x{abs(d_sz):x}]"
+                bases_s = ", ".join(mp.get("bases") or []) or "—"
+                view_href = f"/facts?project={urllib.parse.quote(mp['project'])}&type={urllib.parse.quote(mp['name'])}"
+                sum_rows.append(
+                    f"<tr><td><strong>{ui.esc(mp['title'])}</strong> <span class='pill sec'>{ui.esc(mp['project'])}</span></td>"
+                    f"<td class='mono'>{ui.esc(mp['kind'])}</td>"
+                    f"<td class='mono'><strong>{ui.esc(sz_cell)}</strong></td>"
+                    f"<td class='mono small'>{ui.esc(bases_s)}</td>"
+                    f"<td class='r num'>{mp['field_count']}</td>"
+                    f"<td class='r num'>{mp['method_count'] if mp.get('method_count') is not None else '—'}</td>"
+                    f"<td class='r'><a class='btn sm' href='{ui.esc(view_href)}'>Inspect</a></td></tr>"
+                )
+            summary_card = (
+                '<div class="card"><header>'
+                f'<h2>Size &amp; Inheritance Overview: <code class="mono">{ui.esc(matched[0]["name"])}</code></h2>'
+                f'<div class="pg-res-actions">'
+                f'<span class="pill ok">{len(matched)} game{"s" if len(matched) != 1 else ""}</span>'
+                + (f'<span class="pill warn">{st_counts.get("SHIFTED", 0)} shifted</span>' if st_counts.get("SHIFTED") else "")
+                + (f'<span class="pill cert">{st_counts.get("MATCH", 0)} matched</span>' if st_counts.get("MATCH") else "")
+                + f'<a class="btn sm" href="/facts/twins?q={ui.esc(urllib.parse.quote(matched[0]["name"]))}&amp;min=1">Method Twins &rarr;</a>'
+                '</div></header><div class="body"><div class="tablewrap">'
+                '<table class="grid"><thead><tr><th>Game / PDB</th><th>Kind</th><th>Size</th><th>Base Classes</th><th class="r">Fields</th><th class="r">Methods</th><th></th></tr></thead>'
+                f'<tbody>{"".join(sum_rows)}</tbody></table></div></div></div>'
+            )
+
+            # Side-by-side aligned member layout table
+            th_projs = "".join(f'<th>{ui.esc(mp["title"])}</th>' for mp in matched)
+            f_rows_html = []
+            _ST_BADGE = {
+                "MATCH": ("ok", "MATCH"),
+                "SHIFTED": ("warn", "SHIFTED"),
+                "TYPE_DIFF": ("cert", "TYPE DIFF"),
+                "ONLY_IN": ("sec", "UNIQUE"),
+                "SINGLE": ("sec", "SINGLE"),
+            }
+            for fr in field_rows:
+                cls_pill, lbl = _ST_BADGE.get(fr["status"], ("", fr["status"]))
+                if fr["status"] == "SHIFTED" and fr.get("max_shift"):
+                    lbl = f"SHIFT +0x{fr['max_shift']:x}"
+                cells = []
+                for idx_p, mp in enumerate(matched):
+                    cell = (fr.get("projects") or {}).get(mp["project"])
+                    if not cell:
+                        cells.append('<td class="muted small">—</td>')
+                        continue
+                    delta_s = ""
+                    if idx_p > 0 and cell.get("delta"):
+                        delta_s = f' <span class="pill warn">{ui.esc(cell["delta_hex"])}</span>'
+                    cells.append(
+                        f'<td class="mono small"><strong>+{ui.esc(cell["offset"])}</strong>{delta_s}'
+                        f'<div class="muted">{ui.esc(cell["type"])}</div></td>'
+                    )
+                f_rows_html.append(
+                    f'<tr><td class="mono"><strong>{ui.esc(fr["field"])}</strong></td>'
+                    f'<td><span class="pill {cls_pill}">{ui.esc(lbl)}</span></td>'
+                    f'{"".join(cells)}</tr>'
+                )
+
+            fields_card = (
+                '<div class="card"><header>'
+                f'<h2>Aligned Member Offsets ({len(field_rows)} fields)</h2>'
+                f'<div class="pg-res-actions">'
+                f'<button type="button" class="btn sm" data-copy-table-md="type-diff-grid" data-copy-title="ODL Struct Layout Diff: {ui.esc(matched[0]["name"])}">Copy Markdown</button>'
+                '</div></header><div class="body"><div class="tablewrap">'
+                '<table id="type-diff-grid" class="grid"><thead><tr>'
+                f'<th>Member Field</th><th>Diff</th>{th_projs}'
+                '</tr></thead><tbody>'
+                + ("".join(f_rows_html) or f'<tr><td colspan="{2 + len(matched)}" class="muted">No direct data members (check inherited base classes above).</td></tr>')
+                + '</tbody></table></div></div></div>'
+            )
+            diff_html = summary_card + fields_card
+
+        body = (
+            '<div class="head"><div><h1>Cross-Game Struct Layout Diff</h1>'
+            '<div class="sub">Track how Gamebryo, Bethesda Creation, and Havok C++ structs shift across 32-bit, Xbox 360 PowerPC, and 64-bit engine generations.</div></div>'
+            '<div class="side"><a class="btn sm" href="/facts">&larr; Symbols</a><a class="btn sm" href="/facts/twins">Method Twins &rarr;</a></div></div>'
+            + search_card
+            + diff_html
+        )
+        return self._page(f"Layout Diff: {name_q}", body, "facts", theme, density, user=user)
 
     def render_atom_feed(self, section_slug: str = "") -> bytes:
         conn = self._conn()
@@ -3223,7 +3377,7 @@ def make_handler(app: LibraryApp):
 
             if (
                 path.startswith("/api/v1/")
-                and path not in ("/api/v1/workers", "/api/v1/c2_passes", "/api/v1/passes", "/api/v1/playground_presets", "/api/v1/facts/twins")
+                and path not in ("/api/v1/workers", "/api/v1/c2_passes", "/api/v1/passes", "/api/v1/playground_presets", "/api/v1/facts/twins", "/api/v1/facts/type_diff")
                 and not path.startswith(("/api/v1/claim_status/", "/api/v1/playground_job/", "/api/v1/playground_matrix/"))
             ) or path == "/mcp":
                 return self._send_json(405, {"ok": False, "error": "use POST with a JSON body"}, [("Allow", "POST")])
@@ -3497,6 +3651,15 @@ def make_handler(app: LibraryApp):
                 return self._send(200, app.render_facts(query, theme, density, user=user), "text/html; charset=utf-8")
             if path == "/facts/twins":
                 return self._send(200, app.render_facts_twins(query, theme, density, user=user), "text/html; charset=utf-8")
+            if path == "/facts/types/diff":
+                return self._send(200, app.render_facts_type_diff(query, theme, density, user=user), "text/html; charset=utf-8")
+            if path == "/api/v1/facts/type_diff":
+                nm_t = (query.get("name") or query.get("q") or [""])[0].strip()
+                try:
+                    out_td = factsm.diff_type_layouts(app.facts_path, nm_t)
+                    return self._send_json(200, {"ok": True, **out_td})
+                except store.StoreError as e:
+                    return self._send_json(e.status, {"ok": False, "error": e.message})
             if path == "/api/v1/facts/twins":
                 q_t = (query.get("q") or query.get("query") or [""])[0].strip()
                 try:

@@ -16,7 +16,84 @@ def _pack_cv_rec(rectyp: int, payload: bytes) -> bytes:
     return struct.pack("<HH", len(body) + 2, rectyp) + body
 
 
-def _build_synthetic_msf7_pdb(path: pathlib.Path, *, machine: int = 0x01F2) -> None:
+def _build_synthetic_tpi(*, use_v2: bool = False, ptr_shift: int = 0) -> bytes:
+    """Build a minimal 100% synthetic CodeView TPI Stream 2 with LF_CLASS/LF_STRUCTURE (v1 or v2),
+    LF_FIELDLIST, LF_INDEX continuation, LF_BCLASS, LF_MEMBER, LF_POINTER, and LF_ARRAY."""
+    recs: list[bytes] = []
+
+    def add(leaf: int, payload: bytes) -> int:
+        ti = 0x1000 + len(recs)
+        recs.append(_pack_cv_rec(leaf, payload))
+        return ti
+
+    # 0x1000: LF_FIELDLIST for base class NiObject (m_uiRefCount @ 0x4)
+    fl_base = struct.pack("<HHIH", pdb_reader.LF_MEMBER, 3, 0x0075, 4) + b"m_uiRefCount\x00"
+    fl_base += b"\xf2\xf1"[:(-len(fl_base)) % 4]
+    ti_fl_base = add(pdb_reader.LF_FIELDLIST, fl_base)
+
+    # 0x1001: NiObject struct (v1 or v2)
+    if use_v2:
+        # LF_STRUCTURE2: property(u32), field(u32), derived(u32), vshape(u32), num_count, num_size, name
+        base_pay = struct.pack("<IIIIHH", 0, ti_fl_base, 0, 0, 1, 8 + ptr_shift) + b"NiObject\x00"
+        ti_base = add(pdb_reader.LF_STRUCTURE2, base_pay)
+    else:
+        base_pay = struct.pack("<HHIIIH", 1, 0, ti_fl_base, 0, 0, 8 + ptr_shift) + b"NiObject\x00"
+        ti_base = add(pdb_reader.LF_STRUCTURE, base_pay)
+
+    # 0x1002: LF_POINTER -> NiObject*
+    ti_ptr_base = add(pdb_reader.LF_POINTER, struct.pack("<II", ti_base, 0x0000000A))
+
+    # 0x1003: LF_ARRAY -> float[3] (12 bytes)
+    ti_arr_f3 = add(pdb_reader.LF_ARRAY, struct.pack("<IIH", 0x0040, 0x0075, 12) + b"\x00")
+
+    # 0x1004: Continuation LF_FIELDLIST chunk (LF_BCLASS NiObject @ 0 + LF_MEMBER m_pkParent)
+    fl_part1 = bytearray()
+    fl_part1 += struct.pack("<HHIH", pdb_reader.LF_BCLASS, 3, ti_base, 0)
+    m1 = struct.pack("<HHIH", pdb_reader.LF_MEMBER, 3, ti_ptr_base, 8 + ptr_shift) + b"m_pkParent\x00"
+    if len(m1) % 4:
+        pad = 4 - (len(m1) % 4)
+        m1 += bytes([0xF0 + pad]) + b"\x00" * (pad - 1)
+    fl_part1 += m1
+    ti_fl_part1 = add(pdb_reader.LF_FIELDLIST, bytes(fl_part1))
+
+    # 0x1005: Primary LF_FIELDLIST referencing continuation via LF_INDEX + m_vPos + m_uFlags
+    fl_main = bytearray()
+    fl_main += struct.pack("<HHI", pdb_reader.LF_INDEX, 0, ti_fl_part1)
+    m2 = struct.pack("<HHIH", pdb_reader.LF_MEMBER, 3, ti_arr_f3, 0x10 + ptr_shift * 2) + b"m_vPos\x00"
+    if len(m2) % 4:
+        pad = 4 - (len(m2) % 4)
+        m2 += bytes([0xF0 + pad]) + b"\x00" * (pad - 1)
+    fl_main += m2
+    if ptr_shift > 0:
+        # Extra field unique to the 64-bit build
+        m3 = struct.pack("<HHIH", pdb_reader.LF_MEMBER, 3, 0x0075, 0x24 + ptr_shift * 2) + b"m_uRemasteredFlags\x00"
+        if len(m3) % 4:
+            pad = 4 - (len(m3) % 4)
+            m3 += bytes([0xF0 + pad]) + b"\x00" * (pad - 1)
+        fl_main += m3
+    ti_fl_main = add(pdb_reader.LF_FIELDLIST, bytes(fl_main))
+
+    # 0x1006: Forward-ref stub for NiNode (props & 0x0080 -> must be skipped!)
+    fwd_pay = struct.pack("<HHIIIH", 0, 0x0080, 0, 0, 0, 0) + b"NiNode\x00"
+    add(pdb_reader.LF_CLASS, fwd_pay)
+
+    # 0x1007: Complete NiNode definition
+    node_sz = 0x20 + ptr_shift * 3
+    if use_v2:
+        node_pay = struct.pack("<IIIIHH", 0, ti_fl_main, 0, 0, 3, node_sz) + b"NiNode\x00"
+        add(pdb_reader.LF_CLASS2, node_pay)
+    else:
+        node_pay = struct.pack("<HHIIIH", 3, 0, ti_fl_main, 0, 0, node_sz) + b"NiNode\x00"
+        add(pdb_reader.LF_CLASS, node_pay)
+
+    body = b"".join(recs)
+    hdr = struct.pack("<IIIII", 20040203, 56, 0x1000, 0x1000 + len(recs), len(body)) + (b"\x00" * 36)
+    return hdr + body
+
+
+def _build_synthetic_msf7_pdb(
+    path: pathlib.Path, *, machine: int = 0x01F2, tpi_data: bytes = b""
+) -> None:
     """Build a minimal 100% synthetic clean-room MSF 7.0 PDB in memory (zero proprietary data)."""
     bs = 4096
 
@@ -59,7 +136,7 @@ def _build_synthetic_msf7_pdb(path: pathlib.Path, *, machine: int = 0x01F2) -> N
     dbi_data = dbi_hdr + mod_entry + opt_dbg
 
     # Streams 0..6: 0=olddir, 1=PDB, 2=TPI, 3=DBI, 4=SectionHdr, 5=Mod0, 6=SymRecs
-    streams = [b"", b"\x00" * 16, b"", dbi_data, sec_stream_data, mod0_syms, sym_rec_data]
+    streams = [b"", b"\x00" * 16, tpi_data, dbi_data, sec_stream_data, mod0_syms, sym_rec_data]
 
     # Allocate blocks starting at block 3 (block 0=superblock, 1=FPM1, 2=FPM2)
     next_blk = 3
@@ -156,6 +233,64 @@ class PdbImporterTests(unittest.TestCase):
         self.assertEqual(pr.default_isa, "ppc-mwcc")
         self.assertIn("Static Recompilation", pr.source_status)
         self.assertIn("ppc/msvc-x360", pr.inherits_sections)
+
+    def test_tpi_struct_layout_v1_v2_and_cross_game_type_diff(self):
+        from odl import server as srvm
+
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            facts_dir = root / "facts"
+            facts_dir.mkdir()
+
+            # Build 32-bit X360 (v1 LF_CLASS) and 64-bit MSVC 2022 (v2 LF_CLASS2) synthetic PDBs
+            pdb_32 = root / "fnv_x360.pdb"
+            pdb_64 = root / "oblivion_rem.pdb"
+            _build_synthetic_msf7_pdb(pdb_32, machine=0x01F2, tpi_data=_build_synthetic_tpi(use_v2=False, ptr_shift=0))
+            _build_synthetic_msf7_pdb(pdb_64, machine=0x8664, tpi_data=_build_synthetic_tpi(use_v2=True, ptr_shift=4))
+
+            r32 = importers.import_pdb(pdb_32, facts_dir / "fnv-x360.sqlite3", project_name="fnv-x360")
+            r64 = importers.import_pdb(pdb_64, facts_dir / "oblivion-remastered.sqlite3", project_name="oblivion-remastered")
+            self.assertEqual(r32["types"], 2)
+            self.assertEqual(r64["types"], 2)
+
+            # Single-type lookup confirms base inheritance, array count, and LF_INDEX continuation fields
+            t32 = facts.lookup_type(facts_dir, "NiNode", project="fnv-x360")["type"]
+            self.assertEqual(t32["size"], 0x20)
+            self.assertEqual(t32["bases"], ["NiObject"])
+            self.assertEqual([f["name"] for f in t32["fields"]], ["m_pkParent", "m_vPos"])
+            self.assertEqual(t32["fields"][0]["type"], "NiObject*")
+            self.assertEqual(t32["fields"][1]["type"], "float[3]")
+
+            # Cross-game struct layout diff aligns shifted offsets + unique 64-bit fields
+            diff = facts.diff_type_layouts(facts_dir, "class NiNode")
+            self.assertEqual(diff["matched_count"], 2)
+            self.assertEqual(diff["size_min"], 0x20)
+            self.assertEqual(diff["size_max"], 0x2C)
+            self.assertEqual(diff["size_delta"], 0x0C)
+            by_fld = {r["field"]: r for r in diff["field_rows"]}
+            self.assertEqual(by_fld["m_pkParent"]["status"], "SHIFTED")
+            self.assertEqual(by_fld["m_pkParent"]["max_shift"], 4)
+            self.assertEqual(by_fld["m_vPos"]["status"], "SHIFTED")
+            self.assertEqual(by_fld["m_vPos"]["max_shift"], 8)
+            self.assertEqual(by_fld["m_uRemasteredFlags"]["status"], "ONLY_IN")
+
+            # Verify HTTP UI, JSON API, and MCP facts_type_diff tool end-to-end
+            app = srvm.LibraryApp(
+                db_path=str(root / "lib.sqlite3"),
+                profile=profiles.load_profile("commons"),
+                facts_path=str(facts_dir),
+            )
+            html = app.render_facts_type_diff({"name": ["NiNode"]}, "blue", "cozy").decode("utf-8")
+            self.assertIn("Cross-Game Struct Layout Diff", html)
+            self.assertIn("m_pkParent", html)
+            self.assertIn("m_uRemasteredFlags", html)
+            self.assertIn("SHIFT +0x8", html)
+            self.assertIn('data-copy-table-md="type-diff-grid"', html)
+
+            st, mcp_out = app.execute_tool("facts_type_diff", {"name": "NiNode"}, None)
+            self.assertEqual(st, 200)
+            self.assertEqual(mcp_out["matched_count"], 2)
+            self.assertEqual(mcp_out["status_counts"]["SHIFTED"], 2)
 
 
 if __name__ == "__main__":

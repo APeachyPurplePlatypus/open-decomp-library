@@ -930,3 +930,236 @@ def find_twins(
         "twin_count": len(twins),
         "twins": twins,
     }
+
+
+# ---------------------------------------------------------------------------
+# Cross-Game Struct / Class Layout Diff (v0.4.0)
+# ---------------------------------------------------------------------------
+
+TYPE_DIFF_PRESETS: tuple[dict[str, str], ...] = (
+    {"label": "NiNode", "name": "NiNode", "family": "Gamebryo"},
+    {"label": "NiAVObject", "name": "NiAVObject", "family": "Gamebryo"},
+    {"label": "NiObjectNET", "name": "NiObjectNET", "family": "Gamebryo"},
+    {"label": "NiMatrix3", "name": "NiMatrix3", "family": "Gamebryo"},
+    {"label": "TESForm", "name": "TESForm", "family": "Bethesda"},
+    {"label": "TESObjectREFR", "name": "TESObjectREFR", "family": "Bethesda"},
+    {"label": "BSFadeNode", "name": "BSFadeNode", "family": "Bethesda"},
+    {"label": "hkReferencedObject", "name": "hkReferencedObject", "family": "Havok"},
+    {"label": "hkpWorld", "name": "hkpWorld", "family": "Havok"},
+    {"label": "hkpRigidBody", "name": "hkpRigidBody", "family": "Havok"},
+    {"label": "hkVector4f", "name": "hkVector4f", "family": "Havok"},
+)
+
+
+def _parse_offset_int(raw: Any) -> int:
+    if isinstance(raw, int):
+        return raw
+    s = str(raw or "0").strip().lower()
+    if s.startswith("+"):
+        s = s[1:].strip()
+    try:
+        return int(s, 0)
+    except ValueError:
+        try:
+            return int(s, 16)
+        except ValueError:
+            return 0
+
+
+def _norm_type_str(t: str) -> str:
+    return re.sub(r"\s+", " ", (t or "").strip())
+
+
+def diff_type_layouts(
+    path: str | pathlib.Path,
+    name: str,
+) -> dict[str, Any]:
+    """Compare a C++ class/struct/union layout (size, bases, member fields & byte offsets) across all mounted facts DBs."""
+    dbs = list_facts_dbs(path)
+    if not dbs:
+        raise store.StoreError(404, NOT_LOADED)
+    raw = (name or "").strip()
+    if not raw:
+        raise store.StoreError(400, "type name is required (e.g. NiNode, TESForm, hkReferencedObject)")
+    cleaned = re.sub(r"^(?:class|struct|union|enum)\s+", "", raw, flags=re.I)
+    cleaned = re.sub(r"^::", "", cleaned)
+    cleaned = re.sub(r"^(?:RE|Spore)::", "", cleaned)
+
+    matched_projects: list[dict[str, Any]] = []
+    type_projects: list[dict[str, Any]] = []
+    all_hints: list[str] = []
+
+    for d_info in dbs:
+        conn = open_readonly(d_info["path"])
+        if conn is None:
+            continue
+        try:
+            ty_cnt = conn.execute("SELECT COUNT(*) FROM facts_types").fetchone()[0]
+            if ty_cnt > 0:
+                type_projects.append({
+                    "project": d_info["project"],
+                    "title": d_info["title"],
+                    "types": ty_cnt,
+                })
+            else:
+                continue
+            row = conn.execute(
+                "SELECT * FROM facts_types WHERE name = ? COLLATE NOCASE ORDER BY (CASE WHEN fields != '[]' THEN 0 ELSE 1 END), COALESCE(size, 0) DESC LIMIT 1",
+                (cleaned,),
+            ).fetchone()
+            if row:
+                d = dict(row)
+                bases = json.loads(d.get("bases") or "[]")
+                raw_fields = json.loads(d.get("fields") or "[]")
+                norm_fields: list[dict[str, Any]] = []
+                for fl in raw_fields:
+                    if not isinstance(fl, dict):
+                        continue
+                    oi = _parse_offset_int(fl.get("offset"))
+                    norm_fields.append({
+                        "offset": f"0x{oi:x}",
+                        "offset_int": oi,
+                        "type": _norm_type_str(str(fl.get("type") or "")),
+                        "name": str(fl.get("name") or "").strip(),
+                    })
+                matched_projects.append({
+                    "project": d_info["project"],
+                    "title": d_info["title"],
+                    "name": d["name"],
+                    "kind": d.get("kind") or "struct",
+                    "size": d.get("size"),
+                    "size_hex": f"0x{int(d['size']):x}" if isinstance(d.get("size"), int) else "?",
+                    "bases": [str(b) for b in bases],
+                    "fields": norm_fields,
+                    "field_count": len(norm_fields),
+                    "method_count": d.get("method_count"),
+                    "header": d.get("header") or "",
+                    "source": d.get("source") or d_info["source"],
+                })
+            else:
+                esc = cleaned.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+                for pat in (esc + "%", "%" + esc + "%"):
+                    for r in conn.execute(
+                        "SELECT DISTINCT name FROM facts_types WHERE name LIKE ? ESCAPE '\\' COLLATE NOCASE ORDER BY length(name), name LIMIT 8",
+                        (pat,),
+                    ).fetchall():
+                        if r[0] not in all_hints and len(all_hints) < 12:
+                            all_hints.append(r[0])
+                    if len(all_hints) >= 8:
+                        break
+        finally:
+            conn.close()
+
+    # Align member fields across matched projects by field name (preserving offset order)
+    buckets: dict[str, dict[str, Any]] = {}
+    for p_idx, mp in enumerate(matched_projects):
+        pid = mp["project"]
+        seen_in_proj: dict[str, int] = {}
+        for f_idx, fl in enumerate(mp["fields"]):
+            fname = fl["name"] or f"field_{fl['offset']}"
+            base_key = fname.lower()
+            occ = seen_in_proj.get(base_key, 0) + 1
+            seen_in_proj[base_key] = occ
+            key = base_key if occ == 1 else f"{base_key}#{occ}"
+            b = buckets.get(key)
+            if b is None:
+                b = {
+                    "field": fname if occ == 1 else f"{fname} #{occ}",
+                    "min_offset": fl["offset_int"],
+                    "first_order": (p_idx, f_idx),
+                    "projects": {},
+                }
+                buckets[key] = b
+            else:
+                if fl["offset_int"] < b["min_offset"]:
+                    b["min_offset"] = fl["offset_int"]
+            b["projects"][pid] = {
+                "offset": fl["offset"],
+                "offset_int": fl["offset_int"],
+                "type": fl["type"],
+                "name": fl["name"],
+            }
+
+    n_matched = len(matched_projects)
+    baseline_pid = matched_projects[0]["project"] if matched_projects else ""
+    status_counts = {"MATCH": 0, "SHIFTED": 0, "TYPE_DIFF": 0, "ONLY_IN": 0, "SINGLE": 0}
+    aligned_rows: list[dict[str, Any]] = []
+
+    for b in buckets.values():
+        pmap = b["projects"]
+        offs = {v["offset_int"] for v in pmap.values()}
+        types_set = {v["type"].lower() for v in pmap.values()}
+        if n_matched <= 1:
+            st = "SINGLE"
+            delta = 0
+        elif len(pmap) < n_matched and len(pmap) == 1:
+            st = "ONLY_IN"
+            delta = 0
+        elif len(offs) > 1:
+            st = "SHIFTED"
+            delta = max(offs) - min(offs)
+        elif len(types_set) > 1:
+            st = "TYPE_DIFF"
+            delta = 0
+        elif len(pmap) < n_matched:
+            st = "ONLY_IN"
+            delta = 0
+        else:
+            st = "MATCH"
+            delta = 0
+        status_counts[st] = status_counts.get(st, 0) + 1
+
+        # Compute signed offset delta vs first present project (prefer baseline_pid if present)
+        ref_off = pmap[baseline_pid]["offset_int"] if baseline_pid in pmap else min(offs)
+        proj_cells: dict[str, dict[str, Any]] = {}
+        for pid, cell in pmap.items():
+            d_off = cell["offset_int"] - ref_off
+            proj_cells[pid] = {
+                **cell,
+                "delta": d_off,
+                "delta_hex": (f"+0x{d_off:x}" if d_off > 0 else (f"-0x{-d_off:x}" if d_off < 0 else "0")),
+            }
+
+        aligned_rows.append({
+            "field": b["field"],
+            "status": st,
+            "min_offset": b["min_offset"],
+            "max_shift": delta,
+            "present_count": len(pmap),
+            "projects": proj_cells,
+            "_sort": (b["min_offset"], b["first_order"][0], b["first_order"][1], b["field"].lower()),
+        })
+
+    aligned_rows.sort(key=lambda r: r["_sort"])
+    for r in aligned_rows:
+        r.pop("_sort", None)
+
+    sizes = [int(mp["size"]) for mp in matched_projects if isinstance(mp.get("size"), int)]
+    return {
+        "query": raw,
+        "resolved_name": cleaned,
+        "matched_count": n_matched,
+        "projects": [
+            {
+                "project": mp["project"],
+                "title": mp["title"],
+                "name": mp["name"],
+                "kind": mp["kind"],
+                "size": mp["size"],
+                "size_hex": mp["size_hex"],
+                "bases": mp["bases"],
+                "field_count": mp["field_count"],
+                "method_count": mp["method_count"],
+                "header": mp["header"],
+                "source": mp["source"],
+            }
+            for mp in matched_projects
+        ],
+        "available_type_projects": type_projects,
+        "size_min": min(sizes) if sizes else None,
+        "size_max": max(sizes) if sizes else None,
+        "size_delta": (max(sizes) - min(sizes)) if len(sizes) >= 2 else 0,
+        "status_counts": status_counts,
+        "field_rows": aligned_rows,
+        "did_you_mean": all_hints if not matched_projects else [],
+    }

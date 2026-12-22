@@ -1475,15 +1475,22 @@ def import_pdb(
     image_base: int | None = None,
     credit: str = "",
     include_module_procs: bool = True,
+    include_types: bool = True,
 ) -> dict[str, Any]:
     """Import a Microsoft MSF 7.0 PDB file into a strictly local/private read-only `facts.sqlite3`.
 
     Uses ODL's pure-Python zero-dependency MSF 7.0 reader (`odl.pdb_reader`) — supports Win32,
-    Win64, and Xbox 360 Xenon PDBs with zero external binaries. Intended strictly for Layer 2
-    local/private symbol lookup (never upload non-public PDB databases to public commons).
+    Win64, and Xbox 360 Xenon PDBs (symbols, units, globals, and TPI Stream 2 struct/class layouts)
+    with zero external binaries. Intended strictly for Layer 2 local/private symbol lookup (never
+    upload non-public PDB databases to public commons).
     """
     p = pathlib.Path(pdb_path)
-    parsed = pdbm.read_pdb_symbols(p, image_base=image_base, include_module_procs=include_module_procs)
+    parsed = pdbm.read_pdb_symbols(
+        p,
+        image_base=image_base,
+        include_module_procs=include_module_procs,
+        include_types=include_types,
+    )
     tc = (toolchain or "").strip() or parsed["default_toolchain"]
     pad_w = 16 if parsed["image_base"] > 0xFFFFFFFF else 8
 
@@ -1548,6 +1555,20 @@ def import_pdb(
         for u in parsed["units"]
     ]
 
+    types_out = [
+        {
+            "name": t["name"],
+            "kind": t["kind"],
+            "size": t["size"],
+            "bases": t.get("bases") or [],
+            "fields": t.get("fields") or [],
+            "header": "",
+            "method_count": t.get("method_count"),
+            "source": f"pdb:{p.name}",
+        }
+        for t in (parsed.get("types") or [])
+    ]
+
     res = factsm.build_facts_db(
         dest_facts_db,
         meta={
@@ -1557,6 +1578,7 @@ def import_pdb(
             "visibility": "local-private",
         },
         functions=fns_out,
+        types=types_out,
         units=units_out,
         globals_=globs_out,
     )
