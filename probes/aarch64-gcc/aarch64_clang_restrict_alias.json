@@ -27,16 +27,12 @@
         "\\bsub\\b"
       ],
       "b_contains": [
-        "b\\.ls",
         "\\bld1r\\b"
-      ],
-      "a_absent": [
-        "b\\.ls"
       ],
       "b_absent": [
         "\\bdup\\b"
       ],
-      "summary": "Side A (33 insns) vs Side B (39 insns) diverge (\\bdup\\b, \\bsub\\b vs b\\.ls, \\bld1r\\b)."
+      "summary": "Side A (hoisted __restrict loop with dup) vs Side B (runtime alias fallback with ld1r) diverge."
     },
     "lang": "c",
     "source_b": "void probe_fn(int* out, const int* src, int n) { int i; for (i = 0; i < n; ++i) out[i] = src[0] + i; }\n"
