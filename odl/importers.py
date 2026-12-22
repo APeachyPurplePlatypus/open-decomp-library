@@ -2150,7 +2150,8 @@ def import_cro_symbols(
             clean_nm, cls = factsm.decode_itanium_mangled(raw_sym) if raw_sym.startswith("_Z") else (raw_sym, "")
             if not clean_nm:
                 continue
-            tref = f"unit:{uname}::{clean_nm}"
+            safe_ref_sym = re.sub(r"[^A-Za-z0-9_.:~-]", "_", raw_sym)[:160]
+            tref = f"unit:{uname}::{safe_ref_sym}"
             if tref in seen_refs:
                 continue
             seen_refs.add(tref)
