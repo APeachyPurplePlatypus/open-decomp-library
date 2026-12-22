@@ -11,7 +11,8 @@ permissions:
 
 jobs:
   preview-probes:
-    runs-on: ubuntu-latest
+    # 26.04 (ubuntu-latest) no longer packages gcc-mipsel-linux-gnu.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
@@ -56,7 +57,7 @@ jobs:
           for rel in changed[:20]:
               p = pathlib.Path(rel)
               try:
-                  spec = probe.validate_probe_file(p)
+                  spec = probe.validate_probe_doc(json.loads(p.read_text(encoding="utf-8")))
               except Exception as e:
                   any_fail = True
                   rows.append(f"| `{rel}` | — | **INVALID** | `{str(e)[:120]}` |")
@@ -68,17 +69,17 @@ jobs:
                   rows.append(f"| `{rel}` | `{tc_id}` | VALID (needs `/toolchains:ro`) | Schema OK; will verify on air-gapped farm |")
                   continue
               res = probe.verify_probe(spec, reg)
-              prev = probe.compile_ab_preview(pr, reg)
-              if res["passed"]:
-                  rows.append(f"| `{rel}` | `{tc.id} {tc.version}` | **PASS** | A={prev.get('a_count',0)} · B={prev.get('b_count',0)} insns |")
+              if res.ok:
+                  rows.append(f"| `{rel}` | `{tc.id} {tc.version}` | **PASS** | A={len(res.a_instructions)} · B={len(res.b_instructions)} insns |")
               else:
                   any_fail = True
-                  rows.append(f"| `{rel}` | `{tc.id} {tc.version}` | **FAIL** | `{'; '.join(res.get('failures') or [res.get('error','')])[:120]}` |")
-              if prev.get("ok"):
-                  a_txt = "\n".join(prev.get("a_instructions") or [])
-                  b_txt = "\n".join(prev.get("b_instructions") or [])
+                  why = res.error or "; ".join(f"{c.name}: {c.detail}" for c in res.checks if not c.passed)
+                  rows.append(f"| `{rel}` | `{tc.id} {tc.version}` | **FAIL** | `{why[:120]}` |")
+              if res.a_instructions:
+                  a_txt = "\n".join(res.a_instructions[:200])
+                  b_txt = "\n".join(res.b_instructions[:200])
                   details.append(
-                      f"<details><summary><code>{spec['id']}</code> ({tc.id}) — A={prev['a_count']} vs B={prev['b_count']} insns</summary>\n\n"
+                      f"<details><summary><code>{spec['id']}</code> ({tc.id}) — A={len(res.a_instructions)} vs B={len(res.b_instructions)} insns</summary>\n\n"
                       f"**Side A (`{pr.get('flags','')}`)**\n```asm\n{a_txt}\n```\n"
                       f"**Side B (`{pr.get('flags_b') or pr.get('flags','')}`)**\n```asm\n{b_txt}\n```\n</details>"
                   )
