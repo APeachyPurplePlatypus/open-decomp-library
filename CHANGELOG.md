@@ -2,6 +2,12 @@
 
 All notable changes to **The Open Decompilation Library (`odl`)** are documented in this file.
 
+## [0.3.1] — 2026-12-22
+
+- **Pure-Python Zero-Dependency MSF 7.0 PDB Reader (`odl/pdb_reader.py`, `odl import-facts --format pdb`):** extracts functions, byte sizes, `.obj` translation units, exact PE section RVAs, globals, and MSVC demangled names from Win32, Win64, and Xbox 360 Xenon PDBs using Python's standard library only (plus MSVC demangling in `--format linker-map`).
+- **GTA IV / `LibertyRecomp` (`STATIC RECOMP`), `fnv-x360`, and `oblivion-remastered` Project Profiles:** added 3 new project shelves, 7 new middleware sections (`mw/rage`, `mw/bullet`, `mw/euphoria`, `mw/wwise`, `mw/speedtree`, `mw/facegen`, `mw/unreal`), and refined `saints-row-4` (2013/2017 `x86` MSVC 2010 SP1 + Re-Elected `x64`) & `jedi-outcast` (Mac 2002 PowerPC PEF/CodeWarrior reference).
+- **3 New Verified Xbox 360 Xenon Probes (`206 → 209`):** `ppc-x360-14-switch-bctr-jump-table`, `ppc-x360-16-savegprlr-out-of-line-prolog`, and `ppc-x360-16-restrict-alias`.
+
 ## [0.3.0] — 2026-12-21
 
 Major cross-compiler intelligence, console symbol atlas, and developer workflow release for **The Open Decompilation Library (`odl`)**.

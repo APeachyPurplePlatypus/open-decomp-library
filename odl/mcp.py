@@ -143,7 +143,7 @@ def handle_rpc_message(
         return _rpc(id_, {
             "protocolVersion": want if want in SUPPORTED else PROTOCOL,
             "capabilities": {"tools": {"listChanged": False}},
-            "serverInfo": {"name": f"odl-{profile_id}", "version": "0.3.0"},
+            "serverInfo": {"name": f"odl-{profile_id}", "version": "0.3.1"},
             "instructions": f"Read-only access to {profile_title} (The Open Decompilation Library). {forbidden_note}",
         })
     if method == "ping":
