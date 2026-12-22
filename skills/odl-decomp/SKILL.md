@@ -1,6 +1,6 @@
 ---
 name: odl-decomp
-description: Use The Open Decompilation Library (https://odl.hashemlabs.com) during any matching decompilation task to look up compiler-verified quirks, backend compiler passes, symbol provenance, cross-game struct layout diffs, and build flags via zero-leak local analysis (`odl diff`, `odl watch`, `odl decompme`, `odl fingerprint`, `odl bisect`, `odl prove`) and Streamable HTTP MCP (`/mcp`), and close the loop with `applied`, `record_match`, `tried`, or clean-room synthetic compiler probes.
+description: Use The Open Decompilation Library (https://odl.hashemlabs.com) during any matching decompilation task to look up compiler-verified quirks, backend compiler passes, symbol provenance, cross-game struct layout diffs & C++ headers, and build flags via zero-leak local analysis (`odl diff`, `odl watch`, `odl decompme`, `odl fingerprint`, `odl bisect`, `odl header`, `odl doctor`, `odl prove`) and Streamable HTTP MCP (`/mcp`), and close the loop with `applied`, `record_match`, `tried`, or clean-room synthetic compiler probes.
 ---
 
 # The Open Decompilation Library (`odl`) — Matching Decompilation Workflow
@@ -29,8 +29,8 @@ Before editing a target function, call `brief(target, project=...)` (or read `ht
 3. **Prior `tried` dead-end notes** so you never repeat an approach that already failed.
 4. **Top compiler-verified claims** applicable to the target's toolchain and middleware (sortable by empirical hit-rate at `/catalog?sort=impact`).
 5. **Multi-Compiler Pass Atlas insight:** call `list_compiler_passes(family=..., claim_id=...)` (or `list_c2_passes` for deep `c2.dll` MS-PDB entry points) or browse `https://odl.hashemlabs.com/passes` across all 6 backends (`msvc`, `xenon`, `mwcc`, `ido`, `agbcc`, `gcc-llvm`).
-6. **Cross-project middleware twins:** call `facts_twins(query="NiNode", min_projects=2)`, `facts_twins(query="osSendMesg", min_projects=2)`, `facts_twins(query="m4aSound", min_projects=2)`, or open `https://odl.hashemlabs.com/facts/twins` to align identical Gamebryo, Havok, Scaleform, Creation Engine, Dolphin SDK, Nintendo JSystem, N64 `libultra`, or GBA `m4a`/`agbcc` methods across 20 mounted PC & console projects (~1.45M indexed functions).
-7. **Cross-game C++ struct layout diffs:** call `facts_type_diff(name="NiNode")` / `facts_type_diff(name="TESForm")` / `facts_type_diff(name="hkpWorld")` or open `https://odl.hashemlabs.com/facts/types/diff` to inspect exact PDB TPI sizes, inheritance bases, and 32-bit/X360/64-bit member byte-offset shifts across 331k+ indexed C++ structs/classes.
+6. **Cross-project middleware twins:** call `facts_twins(query="NiNode", min_projects=2)`, `facts_twins(query="osSendMesg", min_projects=2)`, `facts_twins(query="m4aSound", min_projects=2)`, `facts_twins(query="sead::SafeStringBase", min_projects=2)`, or open `https://odl.hashemlabs.com/facts/twins` to align identical Gamebryo, Havok, Scaleform, Creation Engine, Dolphin SDK, Nintendo JSystem, N64 `libultra`, GBA `m4a`/`agbcc`, or Switch `sead::`/`nn::` methods across 25 mounted PC & console projects (~1.64M indexed functions).
+7. **Cross-game C++ struct layout diffs, enums & C++ header stubs:** call `facts_type_diff(name="NiNode", flatten=true)` or `facts_header(name="NiNode", project="fnv-x360", flatten=true)` (or CLI `odl header NiNode --project fnv-x360`, or web `https://odl.hashemlabs.com/facts/types/diff?name=NiNode&flatten=1`) to inspect exact PDB TPI sizes, inheritance chains, enum constant tables, byte-offset shifts, and generated `static_assert` C++ skeleton headers across 348k+ indexed structs/classes/enums.
 
 ### Mounted Symbol Projects & Project Shelves (`24` Profiles, `20` Mounted Facts DBs)
 

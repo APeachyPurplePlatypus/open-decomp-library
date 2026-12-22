@@ -1,0 +1,38 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "sh4-gcc-short-sign-vs-zero",
+  "title": "On SuperH SH-4 GCC, signed short loads with mov.w (sign-extending) while unsigned short appends extu.w",
+  "isa": "sh4-gcc",
+  "sections": [
+    "sh4/gcc"
+  ],
+  "symptoms": [
+    "delay-slot"
+  ],
+  "patterns": [
+    "width-extend"
+  ],
+  "fix": "Check short vs unsigned short when SH-4 GCC appends extu.w after mov.w.",
+  "notes": "Empirically verified clean-room A/B contrast probe on sh4/gcc via ODL's air-gapped farm.",
+  "probe": {
+    "mode": "synthetic",
+    "toolchain": "sh4/gcc",
+    "symbol": "probe_fn",
+    "flags": "-O2 -m4",
+    "source_a": "int probe_fn(const short* p) { return *p; }\n",
+    "expect": {
+      "asm_differs": true,
+      "b_contains": [
+        "extu\\.w",
+        "\\bnop\\b"
+      ],
+      "a_absent": [
+        "extu\\.w"
+      ],
+      "summary": "Side A (2 insns) vs Side B (4 insns) diverge (A vs extu\\.w, \\bnop\\b)."
+    },
+    "lang": "c",
+    "source_b": "int probe_fn(const unsigned short* p) { return *p; }\n"
+  }
+}

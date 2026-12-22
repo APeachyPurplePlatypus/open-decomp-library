@@ -1,0 +1,46 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "m68k-gcc-restrict-alias",
+  "title": "On M68k GCC, __restrict hoists src[0] into a data register outside the write loop",
+  "isa": "m68k-gcc",
+  "sections": [
+    "m68k/gcc"
+  ],
+  "symptoms": [
+    "addr-vs-data-reg",
+    "constant-load",
+    "moveq-quick",
+    "dead-store"
+  ],
+  "patterns": [
+    "shift-mul"
+  ],
+  "fix": "Add __restrict or cache src[0] in a local when M68k GCC reloads inside the loop.",
+  "notes": "Empirically verified clean-room A/B contrast probe on m68k/gcc via ODL's air-gapped farm.",
+  "probe": {
+    "mode": "synthetic",
+    "toolchain": "m68k/gcc",
+    "symbol": "probe_fn",
+    "flags": "-O2",
+    "source_a": "void probe_fn(int* __restrict out, const int* __restrict src, int n) { int i; for (i = 0; i < n; ++i) out[i] = src[0] + i; }\n",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "\\blsll\\b"
+      ],
+      "b_contains": [
+        "\\bclrl\\b"
+      ],
+      "a_absent": [
+        "\\bclrl\\b"
+      ],
+      "b_absent": [
+        "\\blsll\\b"
+      ],
+      "summary": "Side A (12 insns) vs Side B (14 insns) diverge (\\blsll\\b vs \\bclrl\\b)."
+    },
+    "lang": "c",
+    "source_b": "void probe_fn(int* out, const int* src, int n) { int i; for (i = 0; i < n; ++i) out[i] = src[0] + i; }\n"
+  }
+}

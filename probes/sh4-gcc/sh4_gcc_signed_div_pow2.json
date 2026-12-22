@@ -1,0 +1,43 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "sh4-gcc-signed-div-pow2",
+  "title": "On SuperH SH-4 GCC, signed x / 4 emits negative-rounding bias + shar while unsigned x / 4 emits shlr2",
+  "isa": "sh4-gcc",
+  "sections": [
+    "sh4/gcc"
+  ],
+  "symptoms": [
+    "delay-slot"
+  ],
+  "patterns": [],
+  "fix": "Use unsigned int when SH-4 GCC emits bare shlr2 instead of sign-bias + shar.",
+  "notes": "Empirically verified clean-room A/B contrast probe on sh4/gcc via ODL's air-gapped farm.",
+  "probe": {
+    "mode": "synthetic",
+    "toolchain": "sh4/gcc",
+    "symbol": "probe_fn",
+    "flags": "-O2 -m4",
+    "source_a": "int probe_fn(int x) { return x / 4; }\n",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "\\bshll\\b",
+        "\\bsubc\\b"
+      ],
+      "b_contains": [
+        "\\bshlr2\\b",
+        "\\bnop\\b"
+      ],
+      "a_absent": [
+        "\\bshlr2\\b"
+      ],
+      "b_absent": [
+        "\\bshll\\b"
+      ],
+      "summary": "Side A (8 insns) vs Side B (4 insns) diverge (\\bshll\\b, \\bsubc\\b vs \\bshlr2\\b, \\bnop\\b)."
+    },
+    "lang": "c",
+    "source_b": "unsigned int probe_fn(unsigned int x) { return x / 4; }\n"
+  }
+}

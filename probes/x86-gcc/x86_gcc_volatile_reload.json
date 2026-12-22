@@ -1,0 +1,42 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x86-gcc-volatile-reload",
+  "title": "On IA-32 x86 GCC, volatile pointer keeps the memory load inside the loop instead of hoisting",
+  "isa": "x86-msvc",
+  "sections": [
+    "x86/gcc"
+  ],
+  "symptoms": [
+    "branch-layout"
+  ],
+  "patterns": [],
+  "fix": "Check volatile qualification when IA-32 GCC reloads a loop-invariant address every iteration.",
+  "notes": "Empirically verified clean-room A/B contrast probe on x86/gcc via ODL's air-gapped farm.",
+  "probe": {
+    "mode": "synthetic",
+    "toolchain": "x86/gcc",
+    "symbol": "probe_fn",
+    "flags": "-O2",
+    "source_a": "int probe_fn(volatile int* p, int n) { int s = 0; for (int i = 0; i < n; ++i) s += *p; return s; }\n",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "\\bpush\\b",
+        "\\blea\\b"
+      ],
+      "b_contains": [
+        "\\bimul\\b"
+      ],
+      "a_absent": [
+        "\\bimul\\b"
+      ],
+      "b_absent": [
+        "\\bpush\\b"
+      ],
+      "summary": "Side A (24 insns) vs Side B (8 insns) diverge (\\bpush\\b, \\blea\\b vs \\bimul\\b)."
+    },
+    "lang": "c",
+    "source_b": "int probe_fn(const int* p, int n) { int s = 0; for (int i = 0; i < n; ++i) s += *p; return s; }\n"
+  }
+}

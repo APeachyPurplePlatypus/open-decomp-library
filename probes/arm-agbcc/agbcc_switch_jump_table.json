@@ -1,0 +1,48 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "arm-agbcc-switch-jump-table",
+  "title": "On GBA agbcc, a dense 6-case switch emits a Thumb jump table instead of sequential cmp/beq branches",
+  "isa": "arm-gcc",
+  "sections": [
+    "arm/agbcc"
+  ],
+  "symptoms": [
+    "constant-load",
+    "branch-layout",
+    "literal-pool"
+  ],
+  "patterns": [
+    "push-pop-regs",
+    "barrel-shift"
+  ],
+  "fix": "Use a dense switch when agbcc generates pc-relative table dispatch instead of cascaded cmp/beq.",
+  "notes": "Empirically verified clean-room A/B contrast probe on arm/agbcc via ODL's air-gapped farm.",
+  "probe": {
+    "mode": "synthetic",
+    "toolchain": "arm/agbcc",
+    "symbol": "probe_fn",
+    "flags": "-O2 -mthumb-interwork",
+    "source_a": "int probe_fn(int x) {\n  switch (x) {\n    case 0: return 11; case 1: return 23; case 2: return 37;\n    case 3: return 41; case 4: return 53; case 5: return 67;\n    default: return -1;\n  }\n}\n",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "bhi\\.n",
+        "\\blsls\\b"
+      ],
+      "b_contains": [
+        "bne\\.n",
+        "beq\\.n"
+      ],
+      "a_absent": [
+        "bne\\.n"
+      ],
+      "b_absent": [
+        "bhi\\.n"
+      ],
+      "summary": "Side A (31 insns) vs Side B (30 insns) diverge (bhi\\.n, \\blsls\\b vs bne\\.n, beq\\.n)."
+    },
+    "lang": "c",
+    "source_b": "int probe_fn(int x) {\n  if (x == 0) return 11; if (x == 1) return 23; if (x == 2) return 37;\n  if (x == 3) return 41; if (x == 4) return 53; if (x == 5) return 67;\n  return -1;\n}\n"
+  }
+}

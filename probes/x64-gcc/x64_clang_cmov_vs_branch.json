@@ -1,0 +1,48 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x64-clang-cmov-vs-branch",
+  "title": "On x64 Clang, -O2 if-converts a pure ternary into cmov while -O0 emits a conditional jump",
+  "isa": "x64-gcc",
+  "sections": [
+    "x64/clang"
+  ],
+  "symptoms": [
+    "dead-store",
+    "rbp-frame",
+    "branch-layout"
+  ],
+  "patterns": [
+    "cmov-vs-branch",
+    "compare-form"
+  ],
+  "fix": "Verify optimization level (-O2 vs -O0) or branchless ternary structure on x64 Clang.",
+  "notes": "Empirically verified clean-room A/B contrast probe on x64/clang via ODL's air-gapped farm.",
+  "probe": {
+    "mode": "synthetic",
+    "toolchain": "x64/clang",
+    "symbol": "probe_fn",
+    "flags": "-O2",
+    "source_a": "int probe_fn(int cond, int a, int b) { return cond ? a : b; }\n",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "\\btest\\b",
+        "\\bcmove\\b"
+      ],
+      "b_contains": [
+        "\\bpush\\b",
+        "\\bcmp\\b"
+      ],
+      "a_absent": [
+        "\\bpush\\b"
+      ],
+      "b_absent": [
+        "\\btest\\b"
+      ],
+      "summary": "Side A (4 insns) vs Side B (15 insns) diverge (\\btest\\b, \\bcmove\\b vs \\bpush\\b, \\bcmp\\b)."
+    },
+    "lang": "c",
+    "flags_b": "-O0"
+  }
+}

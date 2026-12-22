@@ -1,0 +1,33 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "arm-old-agbcc-volatile-reload",
+  "title": "On GBA old-agbcc, volatile pointer reloads inside counted loops while const pointer hoists the load",
+  "isa": "arm-gcc",
+  "sections": [
+    "arm/old-agbcc"
+  ],
+  "symptoms": [],
+  "patterns": [],
+  "fix": "Match volatile hardware I/O or DMA register qualifiers when old-agbcc keeps a load inside the loop.",
+  "notes": "Empirically verified clean-room A/B contrast probe on arm/old-agbcc via ODL's air-gapped farm.",
+  "probe": {
+    "mode": "synthetic",
+    "toolchain": "arm/old-agbcc",
+    "symbol": "probe_fn",
+    "flags": "-O2 -mthumb-interwork",
+    "source_a": "int probe_fn(volatile int* p, int n) { int i, s = 0; for (i = 0; i < n; ++i) s += *p; return s; }\n",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "\\bnop\\b"
+      ],
+      "b_absent": [
+        "\\bnop\\b"
+      ],
+      "summary": "Side A (12 insns) vs Side B (10 insns) diverge (\\bnop\\b vs B)."
+    },
+    "lang": "c",
+    "source_b": "int probe_fn(const int* p, int n) { int i, s = 0; for (i = 0; i < n; ++i) s += *p; return s; }\n"
+  }
+}

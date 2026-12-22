@@ -1,0 +1,41 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "aarch64-clang-ldrsb-vs-ldrb",
+  "title": "On AArch64 Clang, signed char loads with ldrsb while unsigned char loads with ldrb",
+  "isa": "aarch64-gcc",
+  "sections": [
+    "aarch64/clang"
+  ],
+  "symptoms": [],
+  "patterns": [
+    "width-extend"
+  ],
+  "fix": "Check signed char vs unsigned char (or -fsigned-char / -funsigned-char) on AArch64 Clang.",
+  "notes": "Empirically verified clean-room A/B contrast probe on aarch64/clang via ODL's air-gapped farm.",
+  "probe": {
+    "mode": "synthetic",
+    "toolchain": "aarch64/clang",
+    "symbol": "probe_fn",
+    "flags": "-O2",
+    "source_a": "int probe_fn(const signed char* p) { return *p; }\n",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "\\bldrsb\\b"
+      ],
+      "b_contains": [
+        "\\bldrb\\b"
+      ],
+      "a_absent": [
+        "\\bldrb\\b"
+      ],
+      "b_absent": [
+        "\\bldrsb\\b"
+      ],
+      "summary": "Side A (2 insns) vs Side B (2 insns) diverge (\\bldrsb\\b vs \\bldrb\\b)."
+    },
+    "lang": "c",
+    "source_b": "int probe_fn(const unsigned char* p) { return *p; }\n"
+  }
+}

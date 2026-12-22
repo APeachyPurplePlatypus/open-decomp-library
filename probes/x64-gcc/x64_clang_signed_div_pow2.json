@@ -1,0 +1,43 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x64-clang-signed-div-pow2",
+  "title": "On x64 Clang, signed x / 4 emits lea/test/cmov + sar while unsigned x / 4 emits bare shr",
+  "isa": "x64-gcc",
+  "sections": [
+    "x64/clang"
+  ],
+  "symptoms": [],
+  "patterns": [
+    "cmov-vs-branch"
+  ],
+  "fix": "Use unsigned int when x64 Clang emits bare shr instead of negative-rounding bias + sar.",
+  "notes": "Empirically verified clean-room A/B contrast probe on x64/clang via ODL's air-gapped farm.",
+  "probe": {
+    "mode": "synthetic",
+    "toolchain": "x64/clang",
+    "symbol": "probe_fn",
+    "flags": "-O2",
+    "source_a": "int probe_fn(int x) { return x / 4; }\n",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "\\blea\\b",
+        "\\btest\\b"
+      ],
+      "b_contains": [
+        "\\bmov\\b",
+        "\\bshr\\b"
+      ],
+      "a_absent": [
+        "\\bmov\\b"
+      ],
+      "b_absent": [
+        "\\blea\\b"
+      ],
+      "summary": "Side A (5 insns) vs Side B (3 insns) diverge (\\blea\\b, \\btest\\b vs \\bmov\\b, \\bshr\\b)."
+    },
+    "lang": "c",
+    "source_b": "unsigned int probe_fn(unsigned int x) { return x / 4; }\n"
+  }
+}

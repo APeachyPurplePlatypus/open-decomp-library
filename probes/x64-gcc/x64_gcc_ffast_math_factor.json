@@ -1,0 +1,37 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x64-gcc-ffast-math-factor",
+  "title": "On x64 GCC, -ffast-math factors (a*b)+(a*c) into a single addss+mulss while default -O2 keeps two mulss",
+  "isa": "x64-gcc",
+  "sections": [
+    "x64/gcc"
+  ],
+  "symptoms": [
+    "constant-load"
+  ],
+  "patterns": [
+    "simd-move"
+  ],
+  "fix": "Check -ffast-math when GCC collapses distributive float multiplies into a single addss+mulss.",
+  "notes": "Empirically verified clean-room A/B contrast probe on x64/gcc via ODL's air-gapped farm.",
+  "probe": {
+    "mode": "synthetic",
+    "toolchain": "x64/gcc",
+    "symbol": "probe_fn",
+    "flags": "-O2 -ffast-math",
+    "source_a": "float probe_fn(float a, float b, float c) { return (a * b) + (a * c); }\n",
+    "expect": {
+      "asm_differs": true,
+      "b_contains": [
+        "\\bmovaps\\b"
+      ],
+      "a_absent": [
+        "\\bmovaps\\b"
+      ],
+      "summary": "Side A (3 insns) vs Side B (6 insns) diverge (A vs \\bmovaps\\b)."
+    },
+    "lang": "c",
+    "flags_b": "-O2"
+  }
+}

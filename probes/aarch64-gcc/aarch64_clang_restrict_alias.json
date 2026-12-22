@@ -1,0 +1,44 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "aarch64-clang-restrict-alias",
+  "title": "On AArch64 Clang, __restrict eliminates pointer aliasing checks and hoists src[0] before the store loop",
+  "isa": "aarch64-gcc",
+  "sections": [
+    "aarch64/clang"
+  ],
+  "symptoms": [
+    "adrp-literal",
+    "branch-layout"
+  ],
+  "patterns": [],
+  "fix": "Add __restrict or cache src[0] in a local when AArch64 Clang emits alias guards or loop reloads.",
+  "notes": "Empirically verified clean-room A/B contrast probe on aarch64/clang via ODL's air-gapped farm.",
+  "probe": {
+    "mode": "synthetic",
+    "toolchain": "aarch64/clang",
+    "symbol": "probe_fn",
+    "flags": "-O2",
+    "source_a": "void probe_fn(int* __restrict out, const int* __restrict src, int n) { int i; for (i = 0; i < n; ++i) out[i] = src[0] + i; }\n",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "\\bdup\\b",
+        "\\bsub\\b"
+      ],
+      "b_contains": [
+        "b\\.ls",
+        "\\bld1r\\b"
+      ],
+      "a_absent": [
+        "b\\.ls"
+      ],
+      "b_absent": [
+        "\\bdup\\b"
+      ],
+      "summary": "Side A (33 insns) vs Side B (39 insns) diverge (\\bdup\\b, \\bsub\\b vs b\\.ls, \\bld1r\\b)."
+    },
+    "lang": "c",
+    "source_b": "void probe_fn(int* out, const int* src, int n) { int i; for (i = 0; i < n; ++i) out[i] = src[0] + i; }\n"
+  }
+}

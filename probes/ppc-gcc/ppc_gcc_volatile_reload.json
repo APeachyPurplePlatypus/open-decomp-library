@@ -1,0 +1,43 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "ppc-gcc-volatile-reload",
+  "title": "On PowerPC GCC, volatile pointer forces per-iteration lwz reloads instead of hoisting before the loop",
+  "isa": "ppc-mwcc",
+  "sections": [
+    "ppc/gcc"
+  ],
+  "symptoms": [
+    "branch-layout",
+    "rlwinm-mask"
+  ],
+  "patterns": [],
+  "fix": "Match volatile qualifiers when PowerPC GCC reloads a loop-invariant memory word every iteration.",
+  "notes": "Empirically verified clean-room A/B contrast probe on ppc/gcc via ODL's air-gapped farm.",
+  "probe": {
+    "mode": "synthetic",
+    "toolchain": "ppc/gcc",
+    "symbol": "probe_fn",
+    "flags": "-O2",
+    "source_a": "int probe_fn(volatile int* p, int n) { int i, s = 0; for (i = 0; i < n; ++i) s += *p; return s; }\n",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "andi\\.",
+        "\\baddi\\b"
+      ],
+      "b_contains": [
+        "\\bmullw\\b"
+      ],
+      "a_absent": [
+        "\\bmullw\\b"
+      ],
+      "b_absent": [
+        "andi\\."
+      ],
+      "summary": "Side A (38 insns) vs Side B (10 insns) diverge (andi\\., \\baddi\\b vs \\bmullw\\b)."
+    },
+    "lang": "c",
+    "source_b": "int probe_fn(const int* p, int n) { int i, s = 0; for (i = 0; i < n; ++i) s += *p; return s; }\n"
+  }
+}

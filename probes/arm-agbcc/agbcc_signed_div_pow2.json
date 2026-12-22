@@ -1,0 +1,46 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "arm-agbcc-signed-div-pow2",
+  "title": "On GBA agbcc, signed x / 4 emits negative-dividend bias + asr while unsigned x / 4 emits a single lsr",
+  "isa": "arm-gcc",
+  "sections": [
+    "arm/agbcc"
+  ],
+  "symptoms": [
+    "branch-layout",
+    "dead-store"
+  ],
+  "patterns": [
+    "push-pop-regs",
+    "barrel-shift"
+  ],
+  "fix": "Match signed vs unsigned integer types when agbcc emits extra add/lsr bias before arithmetic right shift.",
+  "notes": "Empirically verified clean-room A/B contrast probe on arm/agbcc via ODL's air-gapped farm.",
+  "probe": {
+    "mode": "synthetic",
+    "toolchain": "arm/agbcc",
+    "symbol": "probe_fn",
+    "flags": "-O2 -mthumb-interwork",
+    "source_a": "int probe_fn(int x) { return x / 4; }\n",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "\\bpush\\b",
+        "\\bcmp\\b"
+      ],
+      "b_contains": [
+        "\\blsrs\\b"
+      ],
+      "a_absent": [
+        "\\blsrs\\b"
+      ],
+      "b_absent": [
+        "\\bpush\\b"
+      ],
+      "summary": "Side A (8 insns) vs Side B (2 insns) diverge (\\bpush\\b, \\bcmp\\b vs \\blsrs\\b)."
+    },
+    "lang": "c",
+    "source_b": "unsigned int probe_fn(unsigned int x) { return x / 4; }\n"
+  }
+}

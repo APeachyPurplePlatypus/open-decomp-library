@@ -1,0 +1,44 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x64-gcc-volatile-reload",
+  "title": "On x64 GCC, volatile pointer forces per-iteration memory loads whereas const int* hoists and folds",
+  "isa": "x64-gcc",
+  "sections": [
+    "x64/gcc"
+  ],
+  "symptoms": [
+    "branch-layout"
+  ],
+  "patterns": [
+    "width-extend"
+  ],
+  "fix": "Check volatile qualifiers when x64 GCC refuses to hoist a loop-invariant load.",
+  "notes": "Empirically verified clean-room A/B contrast probe on x64/gcc via ODL's air-gapped farm.",
+  "probe": {
+    "mode": "synthetic",
+    "toolchain": "x64/gcc",
+    "symbol": "probe_fn",
+    "flags": "-O2",
+    "source_a": "int probe_fn(volatile int* p, int n) { int s = 0; for (int i = 0; i < n; ++i) s += *p; return s; }\n",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "\\badd\\b",
+        "\\bcmp\\b"
+      ],
+      "b_contains": [
+        "\\bimul\\b"
+      ],
+      "a_absent": [
+        "\\bimul\\b"
+      ],
+      "b_absent": [
+        "\\badd\\b"
+      ],
+      "summary": "Side A (16 insns) vs Side B (8 insns) diverge (\\badd\\b, \\bcmp\\b vs \\bimul\\b)."
+    },
+    "lang": "c",
+    "source_b": "int probe_fn(const int* p, int n) { int s = 0; for (int i = 0; i < n; ++i) s += *p; return s; }\n"
+  }
+}

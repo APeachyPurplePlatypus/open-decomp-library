@@ -1,0 +1,35 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "aarch64-gcc-restrict-alias",
+  "title": "On AArch64 GCC, __restrict lets src[0] hoist out of a write loop instead of reloading after str",
+  "isa": "aarch64-gcc",
+  "sections": [
+    "aarch64/gcc"
+  ],
+  "symptoms": [],
+  "patterns": [
+    "width-extend"
+  ],
+  "fix": "Use __restrict or a cached local variable when AArch64 GCC reloads src[0] after stores.",
+  "notes": "Empirically verified clean-room A/B contrast probe on aarch64/gcc via ODL's air-gapped farm.",
+  "probe": {
+    "mode": "synthetic",
+    "toolchain": "aarch64/gcc",
+    "symbol": "probe_fn",
+    "flags": "-O2",
+    "source_a": "void probe_fn(int* __restrict out, const int* __restrict src, int n) { int i; for (i = 0; i < n; ++i) out[i] = src[0] + i; }\n",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "\\bnop\\b"
+      ],
+      "b_absent": [
+        "\\bnop\\b"
+      ],
+      "summary": "Side A (14 insns) vs Side B (11 insns) diverge (\\bnop\\b vs B)."
+    },
+    "lang": "c",
+    "source_b": "void probe_fn(int* out, const int* src, int n) { int i; for (i = 0; i < n; ++i) out[i] = src[0] + i; }\n"
+  }
+}

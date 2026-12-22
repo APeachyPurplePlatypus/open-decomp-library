@@ -407,14 +407,20 @@ def _parse_slot(row: str, pack: isam.IsaPack) -> tuple[str, int] | None:
     if not m:
         return None
     g = m.groups()
-    if len(g) == 3:
-        # [rsp +/- off]
-        reg, sign, num = g
-        return reg.lower(), (-1 if sign == "-" else 1) * int(num, 0)
-    if len(g) == 2:
-        # off(r1) / off($sp)
-        num, reg = g
-        return reg.lower(), int(num, 0)
+    try:
+        if len(g) == 3:
+            # [rsp +/- off]
+            reg, sign, num = g
+            return reg.lower(), (-1 if sign == "-" else 1) * int(num, 0)
+        if len(g) == 2:
+            # off(r1) / off($sp) OR m68k sp@(off)
+            a, b = g
+            try:
+                return b.lower(), int(a, 0)
+            except ValueError:
+                return a.lower(), int(b, 0)
+    except (ValueError, TypeError):
+        return None
     return None
 
 

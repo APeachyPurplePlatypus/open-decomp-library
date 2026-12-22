@@ -1,0 +1,39 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "mips-ido-62-lhu-vs-lh",
+  "title": "On SGI IDO 6.2, signed short loads via lh while unsigned short zero-extends via lhu",
+  "isa": "mips-ido",
+  "sections": [
+    "mips/ido-6.2"
+  ],
+  "symptoms": [],
+  "patterns": [],
+  "fix": "Use s16 vs u16 to select lh vs lhu halfword loads in SGI IDO 6.2.",
+  "notes": "Empirically verified clean-room A/B contrast probe on mips/ido-6.2 via ODL's air-gapped farm.",
+  "probe": {
+    "mode": "synthetic",
+    "toolchain": "mips/ido-6.2",
+    "symbol": "probe_fn",
+    "flags": "-O2 -mips2 -non_shared",
+    "source_a": "int probe_fn(const short* p) { return *p; }\n",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "\\blh\\b"
+      ],
+      "b_contains": [
+        "\\blhu\\b"
+      ],
+      "a_absent": [
+        "\\blhu\\b"
+      ],
+      "b_absent": [
+        "\\blh\\b"
+      ],
+      "summary": "Side A (2 insns) vs Side B (2 insns) diverge (\\blh\\b vs \\blhu\\b)."
+    },
+    "lang": "c",
+    "source_b": "int probe_fn(const unsigned short* p) { return *p; }\n"
+  }
+}

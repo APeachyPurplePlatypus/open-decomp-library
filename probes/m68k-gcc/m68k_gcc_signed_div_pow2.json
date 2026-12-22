@@ -1,0 +1,46 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "m68k-gcc-signed-div-pow2",
+  "title": "On M68k GCC, signed x / 4 emits negative bias + asr.l while unsigned x / 4 emits bare lsr.l",
+  "isa": "m68k-gcc",
+  "sections": [
+    "m68k/gcc"
+  ],
+  "symptoms": [
+    "constant-load",
+    "branch-layout",
+    "moveq-quick"
+  ],
+  "patterns": [
+    "shift-mul"
+  ],
+  "fix": "Use unsigned int when M68k GCC emits lsr.l without sign-bias adjustment.",
+  "notes": "Empirically verified clean-room A/B contrast probe on m68k/gcc via ODL's air-gapped farm.",
+  "probe": {
+    "mode": "synthetic",
+    "toolchain": "m68k/gcc",
+    "symbol": "probe_fn",
+    "flags": "-O2",
+    "source_a": "int probe_fn(int x) { return x / 4; }\n",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "\\bbmis\\b",
+        "\\basrl\\b"
+      ],
+      "b_contains": [
+        "\\blsrl\\b"
+      ],
+      "a_absent": [
+        "\\blsrl\\b"
+      ],
+      "b_absent": [
+        "\\bbmis\\b"
+      ],
+      "summary": "Side A (7 insns) vs Side B (3 insns) diverge (\\bbmis\\b, \\basrl\\b vs \\blsrl\\b)."
+    },
+    "lang": "c",
+    "source_b": "unsigned int probe_fn(unsigned int x) { return x / 4; }\n"
+  }
+}

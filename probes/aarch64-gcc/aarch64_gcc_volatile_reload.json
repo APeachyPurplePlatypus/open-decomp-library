@@ -1,0 +1,42 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "aarch64-gcc-volatile-reload",
+  "title": "On AArch64 GCC, volatile pointer prevents hoisting ldr out of a counted loop",
+  "isa": "aarch64-gcc",
+  "sections": [
+    "aarch64/gcc"
+  ],
+  "symptoms": [
+    "branch-layout"
+  ],
+  "patterns": [],
+  "fix": "Check volatile qualifiers when AArch64 GCC keeps ldr inside a loop body.",
+  "notes": "Empirically verified clean-room A/B contrast probe on aarch64/gcc via ODL's air-gapped farm.",
+  "probe": {
+    "mode": "synthetic",
+    "toolchain": "aarch64/gcc",
+    "symbol": "probe_fn",
+    "flags": "-O2",
+    "source_a": "int probe_fn(volatile int* p, int n) { int s = 0; for (int i = 0; i < n; ++i) s += *p; return s; }\n",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "\\bnop\\b",
+        "\\badd\\b"
+      ],
+      "b_contains": [
+        "\\bmul\\b"
+      ],
+      "a_absent": [
+        "\\bmul\\b"
+      ],
+      "b_absent": [
+        "\\bnop\\b"
+      ],
+      "summary": "Side A (16 insns) vs Side B (7 insns) diverge (\\bnop\\b, \\badd\\b vs \\bmul\\b)."
+    },
+    "lang": "c",
+    "source_b": "int probe_fn(const int* p, int n) { int s = 0; for (int i = 0; i < n; ++i) s += *p; return s; }\n"
+  }
+}

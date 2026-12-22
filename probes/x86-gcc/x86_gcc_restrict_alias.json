@@ -1,0 +1,44 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x86-gcc-restrict-alias",
+  "title": "On IA-32 x86 GCC, __restrict lets the loop hoist src[0] without runtime alias checking or reload",
+  "isa": "x86-msvc",
+  "sections": [
+    "x86/gcc"
+  ],
+  "symptoms": [
+    "load-order",
+    "dead-store",
+    "branch-layout"
+  ],
+  "patterns": [],
+  "fix": "Use __restrict or hoist src[0] to a local when IA-32 GCC reloads across stores.",
+  "notes": "Empirically verified clean-room A/B contrast probe on x86/gcc via ODL's air-gapped farm.",
+  "probe": {
+    "mode": "synthetic",
+    "toolchain": "x86/gcc",
+    "symbol": "probe_fn",
+    "flags": "-O2",
+    "source_a": "void probe_fn(int* __restrict out, const int* __restrict src, int n) { int i; for (i = 0; i < n; ++i) out[i] = src[0] + i; }\n",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "\\bsub\\b",
+        "\\band\\b"
+      ],
+      "b_contains": [
+        "\\bxor\\b"
+      ],
+      "a_absent": [
+        "\\bxor\\b"
+      ],
+      "b_absent": [
+        "\\bsub\\b"
+      ],
+      "summary": "Side A (27 insns) vs Side B (19 insns) diverge (\\bsub\\b, \\band\\b vs \\bxor\\b)."
+    },
+    "lang": "c",
+    "source_b": "void probe_fn(int* out, const int* src, int n) { int i; for (i = 0; i < n; ++i) out[i] = src[0] + i; }\n"
+  }
+}

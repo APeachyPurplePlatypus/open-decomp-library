@@ -1,0 +1,39 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "mips-ido-71-lhu-vs-lh",
+  "title": "On SGI IDO 7.1, signed short emits lh while unsigned short emits lhu",
+  "isa": "mips-ido",
+  "sections": [
+    "mips/ido-7.1"
+  ],
+  "symptoms": [],
+  "patterns": [],
+  "fix": "Use s16 vs u16 to match lh vs lhu halfword load instructions in IDO 7.1.",
+  "notes": "Empirically verified clean-room A/B contrast probe on mips/ido-7.1 via ODL's air-gapped farm.",
+  "probe": {
+    "mode": "synthetic",
+    "toolchain": "mips/ido-7.1",
+    "symbol": "probe_fn",
+    "flags": "-O2 -mips2 -non_shared",
+    "source_a": "int probe_fn(const short* p) { return *p; }\n",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "\\blh\\b"
+      ],
+      "b_contains": [
+        "\\blhu\\b"
+      ],
+      "a_absent": [
+        "\\blhu\\b"
+      ],
+      "b_absent": [
+        "\\blh\\b"
+      ],
+      "summary": "Side A (2 insns) vs Side B (2 insns) diverge (\\blh\\b vs \\blhu\\b)."
+    },
+    "lang": "c",
+    "source_b": "int probe_fn(const unsigned short* p) { return *p; }\n"
+  }
+}

@@ -1,0 +1,48 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "ppc-gcc-restrict-alias",
+  "title": "On PowerPC GCC, __restrict lets the compiler hoist src[0] out of a write loop instead of reloading after stw",
+  "isa": "ppc-mwcc",
+  "sections": [
+    "ppc/gcc"
+  ],
+  "symptoms": [
+    "dead-store",
+    "rlwinm-mask",
+    "branch-layout"
+  ],
+  "patterns": [
+    "return-shape",
+    "call-target"
+  ],
+  "fix": "Add __restrict or cache src[0] in a local variable when PowerPC GCC reloads after a store.",
+  "notes": "Empirically verified clean-room A/B contrast probe on ppc/gcc via ODL's air-gapped farm.",
+  "probe": {
+    "mode": "synthetic",
+    "toolchain": "ppc/gcc",
+    "symbol": "probe_fn",
+    "flags": "-O2",
+    "source_a": "void probe_fn(int* __restrict out, const int* __restrict src, int n) { int i; for (i = 0; i < n; ++i) out[i] = src[0] + i; }\n",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "\\bbeq\\b",
+        "\\bstwu\\b"
+      ],
+      "b_contains": [
+        "\\bli\\b",
+        "\\bbne\\b"
+      ],
+      "a_absent": [
+        "\\bli\\b"
+      ],
+      "b_absent": [
+        "\\bbeq\\b"
+      ],
+      "summary": "Side A (35 insns) vs Side B (31 insns) diverge (\\bbeq\\b, \\bstwu\\b vs \\bli\\b, \\bbne\\b)."
+    },
+    "lang": "c",
+    "source_b": "void probe_fn(int* out, const int* src, int n) { int i; for (i = 0; i < n; ++i) out[i] = src[0] + i; }\n"
+  }
+}

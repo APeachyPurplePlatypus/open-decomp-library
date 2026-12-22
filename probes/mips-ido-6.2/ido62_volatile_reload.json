@@ -1,0 +1,28 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "mips-ido-62-volatile-reload",
+  "title": "On SGI IDO 6.2, volatile pointer prevents uopt from hoisting a loop-invariant lw load",
+  "isa": "mips-ido",
+  "sections": [
+    "mips/ido-6.2"
+  ],
+  "symptoms": [],
+  "patterns": [],
+  "fix": "Add or remove volatile on hardware/shared pointers when IDO 6.2 keeps lw inside the loop.",
+  "notes": "Empirically verified clean-room A/B contrast probe on mips/ido-6.2 via ODL's air-gapped farm.",
+  "probe": {
+    "mode": "synthetic",
+    "toolchain": "mips/ido-6.2",
+    "symbol": "probe_fn",
+    "flags": "-O2 -mips2 -non_shared",
+    "source_a": "int probe_fn(volatile int* p, int n) { int i, s = 0; for (i = 0; i < n; ++i) s += *p; return s; }\n",
+    "expect": {
+      "asm_differs": true,
+      "b_insns_lt_a": true,
+      "summary": "Side A (24 insns) and Side B (21 insns) emit different instruction sequences."
+    },
+    "lang": "c",
+    "source_b": "int probe_fn(const int* p, int n) { int i, s = 0; for (i = 0; i < n; ++i) s += *p; return s; }\n"
+  }
+}

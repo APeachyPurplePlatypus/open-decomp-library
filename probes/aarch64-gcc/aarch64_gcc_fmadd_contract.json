@@ -1,0 +1,42 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "aarch64-gcc-fmadd-contract-v2",
+  "title": "On AArch64 GCC, -ffp-contract=fast fuses a*b+c into fmadd while -ffp-contract=off emits fmul + fadd",
+  "isa": "aarch64-gcc",
+  "sections": [
+    "aarch64/gcc"
+  ],
+  "symptoms": [],
+  "patterns": [
+    "simd-neon"
+  ],
+  "fix": "Toggle -ffp-contract=off vs fast when AArch64 GCC fuses or separates fmul+fadd.",
+  "notes": "Empirically verified clean-room A/B contrast probe on aarch64/gcc via ODL's air-gapped farm.",
+  "probe": {
+    "mode": "synthetic",
+    "toolchain": "aarch64/gcc",
+    "symbol": "probe_fn",
+    "flags": "-O2 -ffp-contract=fast",
+    "source_a": "float probe_fn(float a, float b, float c) { return a * b + c; }\n",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "\\bfmadd\\b"
+      ],
+      "b_contains": [
+        "\\bfmul\\b",
+        "\\bfadd\\b"
+      ],
+      "a_absent": [
+        "\\bfmul\\b"
+      ],
+      "b_absent": [
+        "\\bfmadd\\b"
+      ],
+      "summary": "Side A (2 insns) vs Side B (3 insns) diverge (\\bfmadd\\b vs \\bfmul\\b, \\bfadd\\b)."
+    },
+    "lang": "c",
+    "flags_b": "-O2 -ffp-contract=off"
+  }
+}

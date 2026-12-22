@@ -1,0 +1,35 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "arm-agbcc-volatile-reload",
+  "title": "On GBA agbcc, volatile pointer forces per-iteration ldr reloads while non-volatile hoists out of the loop",
+  "isa": "arm-gcc",
+  "sections": [
+    "arm/agbcc"
+  ],
+  "symptoms": [],
+  "patterns": [
+    "push-pop-regs"
+  ],
+  "fix": "Check volatile MMIO/struct qualifiers when agbcc refuses to hoist a loop-invariant load.",
+  "notes": "Empirically verified clean-room A/B contrast probe on arm/agbcc via ODL's air-gapped farm.",
+  "probe": {
+    "mode": "synthetic",
+    "toolchain": "arm/agbcc",
+    "symbol": "probe_fn",
+    "flags": "-O2 -mthumb-interwork",
+    "source_a": "int probe_fn(volatile int* p, int n) { int i, s = 0; for (i = 0; i < n; ++i) s += *p; return s; }\n",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "\\bnop\\b"
+      ],
+      "b_absent": [
+        "\\bnop\\b"
+      ],
+      "summary": "Side A (14 insns) vs Side B (12 insns) diverge (\\bnop\\b vs B)."
+    },
+    "lang": "c",
+    "source_b": "int probe_fn(const int* p, int n) { int i, s = 0; for (i = 0; i < n; ++i) s += *p; return s; }\n"
+  }
+}

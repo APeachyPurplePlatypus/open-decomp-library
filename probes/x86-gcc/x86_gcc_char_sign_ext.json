@@ -1,0 +1,39 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x86-gcc-char-sign-ext",
+  "title": "On IA-32 x86 GCC, signed char widens via movsbl while unsigned char widens via movzbl",
+  "isa": "x86-msvc",
+  "sections": [
+    "x86/gcc"
+  ],
+  "symptoms": [],
+  "patterns": [],
+  "fix": "Match signed char vs unsigned char when IA-32 GCC emits movsbl instead of movzbl.",
+  "notes": "Empirically verified clean-room A/B contrast probe on x86/gcc via ODL's air-gapped farm.",
+  "probe": {
+    "mode": "synthetic",
+    "toolchain": "x86/gcc",
+    "symbol": "probe_fn",
+    "flags": "-O2",
+    "source_a": "int probe_fn(const signed char* p) { return *p; }\n",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "\\bmovsx\\b"
+      ],
+      "b_contains": [
+        "\\bmovzx\\b"
+      ],
+      "a_absent": [
+        "\\bmovzx\\b"
+      ],
+      "b_absent": [
+        "\\bmovsx\\b"
+      ],
+      "summary": "Side A (3 insns) vs Side B (3 insns) diverge (\\bmovsx\\b vs \\bmovzx\\b)."
+    },
+    "lang": "c",
+    "source_b": "int probe_fn(const unsigned char* p) { return *p; }\n"
+  }
+}

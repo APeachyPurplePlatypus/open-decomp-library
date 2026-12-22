@@ -2,6 +2,30 @@
 
 All notable changes to **The Open Decompilation Library (`odl`)** are documented in this file.
 
+## [0.5.0] — 2026-12-22
+
+Major C++ header generation, browser flag bisector, Switch/PS1/NDS/3DS symbol atlas, 251-probe coverage, and OpenAPI 3.1 release for **The Open Decompilation Library (`odl`)**.
+
+### Inheritance Flattening, PDB Enum Tables & Clean-Room C++ Header Generator (`odl header`, MCP `facts_header`)
+- Extended **`odl/pdb_reader.py`** to extract complete **`LF_ENUM` + `LF_ENUMERATE`** constant tables from TPI Stream 2 (`+17,113` real engine enums indexed alongside `331k+` structs → `348,672` total PDB types/enums).
+- Added recursive `LF_BCLASS` inheritance flattening (`flatten_type_layout`, `/facts/types/diff?flatten=1`, MCP `facts_type_diff(flatten=true)`) and clean-room **C++ Layout Stub Header Generation** (`generate_cpp_header`, `GET /api/v1/facts/header`, `odl header`, MCP `facts_header`, inline **Copy C++ Header** card on `/facts/types/diff`) with explicit padding gaps and `static_assert(sizeof/offsetof)` checks.
+
+### Browser Zero-Leak Flag Bisector (`/playground?mode=bisect`) & `odl decompme --bisect`
+- Added a dedicated **Zero-Leak Flag Bisector** tab right inside `/playground` (reusing the browser-local scorer & `/api/v1/playground_matrix` in progressive coordinate-descent rounds — **0 target ASM bytes uploaded**) with live trace table, winning flags banner, local side-by-side diff, and 1-click **Open in A vs B →**.
+- Upgraded **`odl decompme`** with `--bisect` and `--fingerprint` flags so any decomp.me scratch feeds directly into zero-leak flag bisection or compiler fingerprinting locally.
+
+### Switch (`aarch64`), PS1 (`mips`), NDS (`arm9`) & 3DS (`CRO0`) Symbol Atlas (`20 → 25` Mounted DBs, `~1.64M` Functions)
+- Added a pure-Python **Itanium C++ ABI demangler** (`decode_itanium_mangled`) wired into `/facts/twins`, plus clean-room **Switch CSV / `file_list.yml`** (`--format switch-csv`) and **Nintendo 3DS `CRO0`** (`--format cro`) importers.
+- Added **5 new console project profiles (`24 → 29`)**: **Zelda: Breath of the Wild** (`106,056` Switch fns), **Super Mario Odyssey** (`68,564` Switch fns — live `sead::` & `nn::os` Switch twins!), **Castlevania: Symphony of the Night** (PS1), **Pokémon HeartGold** (`10,797` NDS fns), and **Pokémon Y** (3DS `CRO0` exports).
+
+### 251 Live-Verified Clean-Room Probes (`209 → 251`) & M68k Bug Fix
+- Authored and empirically verified **42 new clean-room probes** via `odl prove` across all 13 thin compilers (`arm/old-agbcc`, `arm/agbcc`, `mips/ido-6.2`, `mips/ido-7.1`, `ppc/gcc`, `ppc/msvc-x360-14.00`, `x64/clang`, `x64/gcc`, `x86/gcc`, `aarch64/clang`, `aarch64/gcc`, `m68k/gcc`, `sh4/gcc`).
+- Fixed an M68k `sp@(offset)` argument-order `ValueError` in `odl/diff.py:_parse_slot` caught during live probe verification.
+
+### Agent Ecosystem & Public Launch Readiness
+- Added **`odl doctor`** (checks local toolchains, live `/healthz`, `/mcp` tool discovery, 26-compiler farm & optional Bearer auth), **`odl applied`**, and **`odl record-match`** CLI commands for closing the empirical hit-rate loop.
+- Added machine-readable **OpenAPI 3.1.0 (`GET /openapi.json`)**, interactive **`GET /docs`** API Reference, GitHub Issue & PR clean-room templates (`.github/ISSUE_TEMPLATE/`, `.github/pull_request_template.md`), and community launch drafts (`docs/LAUNCH_POST.md`).
+
 ## [0.4.0] — 2026-12-22
 
 Major PDB type intelligence, automated zero-leak flag bisection, and N64/GBA console symbol expansion release for **The Open Decompilation Library (`odl`)**.

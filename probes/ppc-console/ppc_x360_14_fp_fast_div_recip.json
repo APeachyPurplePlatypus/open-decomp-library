@@ -1,0 +1,41 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "ppc-x360-14-fp-fast-div-recip",
+  "title": "On Xbox 360 Xenon MSVC 14.00, /fp:fast turns float division by a constant into reciprocal fmuls while /fp:precise emits fdivs",
+  "isa": "ppc-mwcc",
+  "sections": [
+    "ppc/msvc-x360-14.00"
+  ],
+  "symptoms": [
+    "constant-load"
+  ],
+  "patterns": [],
+  "fix": "Toggle /fp:fast vs /fp:precise when Xenon MSVC 14.00 emits fmuls with reciprocal constant instead of fdivs.",
+  "notes": "Empirically verified clean-room A/B contrast probe on ppc/msvc-x360-14.00 via ODL's air-gapped farm.",
+  "probe": {
+    "mode": "synthetic",
+    "toolchain": "ppc/msvc-x360-14.00",
+    "symbol": "probe_fn",
+    "flags": "/O2 /GS- /GR- /fp:fast",
+    "source_a": "extern \"C\" float probe_fn(float a) { return a / 3.0f; }\n",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "\\bfmuls\\b"
+      ],
+      "b_contains": [
+        "\\bfdivs\\b"
+      ],
+      "a_absent": [
+        "\\bfdivs\\b"
+      ],
+      "b_absent": [
+        "\\bfmuls\\b"
+      ],
+      "summary": "Side A (4 insns) vs Side B (4 insns) diverge (\\bfmuls\\b vs \\bfdivs\\b)."
+    },
+    "lang": "cpp",
+    "flags_b": "/O2 /GS- /GR- /fp:precise"
+  }
+}

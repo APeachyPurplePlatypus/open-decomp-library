@@ -1,0 +1,47 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x64-gcc-tail-call-jmp",
+  "title": "On x64 GCC, -O2 lowers a tail return to jmp while -fno-optimize-sibling-calls emits call + ret",
+  "isa": "x64-gcc",
+  "sections": [
+    "x64/gcc"
+  ],
+  "symptoms": [
+    "tail-call",
+    "frame-size",
+    "load-order"
+  ],
+  "patterns": [
+    "return-shape",
+    "call-target"
+  ],
+  "fix": "Check -fno-optimize-sibling-calls or stack-escaping locals when GCC emits call+ret instead of tail jmp.",
+  "notes": "Empirically verified clean-room A/B contrast probe on x64/gcc via ODL's air-gapped farm.",
+  "probe": {
+    "mode": "synthetic",
+    "toolchain": "x64/gcc",
+    "symbol": "probe_fn",
+    "flags": "-O2",
+    "source_a": "extern int helper(int x); int probe_fn(int x) { return helper(x + 1); }\n",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "\\bjmp\\b"
+      ],
+      "b_contains": [
+        "\\bsub\\b",
+        "\\bcall\\b"
+      ],
+      "a_absent": [
+        "\\bsub\\b"
+      ],
+      "b_absent": [
+        "\\bjmp\\b"
+      ],
+      "summary": "Side A (2 insns) vs Side B (5 insns) diverge (\\bjmp\\b vs \\bsub\\b, \\bcall\\b)."
+    },
+    "lang": "c",
+    "flags_b": "-O2 -fno-optimize-sibling-calls"
+  }
+}

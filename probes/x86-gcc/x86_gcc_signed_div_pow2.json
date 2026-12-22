@@ -1,0 +1,42 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "x86-gcc-signed-div-pow2",
+  "title": "On IA-32 x86 GCC, signed x / 4 emits sign-bias + sar while unsigned x / 4 emits bare shr",
+  "isa": "x86-msvc",
+  "sections": [
+    "x86/gcc"
+  ],
+  "symptoms": [],
+  "patterns": [
+    "cmov-vs-branch"
+  ],
+  "fix": "Use unsigned int when IA-32 GCC emits bare shr without negative-dividend bias.",
+  "notes": "Empirically verified clean-room A/B contrast probe on x86/gcc via ODL's air-gapped farm.",
+  "probe": {
+    "mode": "synthetic",
+    "toolchain": "x86/gcc",
+    "symbol": "probe_fn",
+    "flags": "-O2",
+    "source_a": "int probe_fn(int x) { return x / 4; }\n",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "\\btest\\b",
+        "\\blea\\b"
+      ],
+      "b_contains": [
+        "\\bshr\\b"
+      ],
+      "a_absent": [
+        "\\bshr\\b"
+      ],
+      "b_absent": [
+        "\\btest\\b"
+      ],
+      "summary": "Side A (6 insns) vs Side B (3 insns) diverge (\\btest\\b, \\blea\\b vs \\bshr\\b)."
+    },
+    "lang": "c",
+    "source_b": "unsigned int probe_fn(unsigned int x) { return x / 4; }\n"
+  }
+}

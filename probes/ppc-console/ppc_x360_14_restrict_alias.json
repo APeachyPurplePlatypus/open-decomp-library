@@ -1,0 +1,30 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "ppc-x360-14-restrict-alias",
+  "title": "On Xbox 360 Xenon MSVC 14.00, __restrict hoists src[0] out of a write loop instead of reloading after stw",
+  "isa": "ppc-mwcc",
+  "sections": [
+    "ppc/msvc-x360-14.00"
+  ],
+  "symptoms": [
+    "cr-ops",
+    "register-swap"
+  ],
+  "patterns": [],
+  "fix": "Add __restrict or hoist src[0] into a local when Xenon MSVC 14.00 reloads across a store.",
+  "notes": "Empirically verified clean-room A/B contrast probe on ppc/msvc-x360-14.00 via ODL's air-gapped farm.",
+  "probe": {
+    "mode": "synthetic",
+    "toolchain": "ppc/msvc-x360-14.00",
+    "symbol": "probe_fn",
+    "flags": "/O2 /GS- /GR-",
+    "source_a": "extern \"C\" void probe_fn(int* __restrict out, const int* __restrict src, int n) { for (int i = 0; i < n; ++i) out[i] = src[0] + i; }\n",
+    "expect": {
+      "asm_differs": true,
+      "summary": "Side A (12 insns) and Side B (12 insns) emit different instruction sequences."
+    },
+    "lang": "cpp",
+    "source_b": "extern \"C\" void probe_fn(int* out, const int* src, int n) { for (int i = 0; i < n; ++i) out[i] = src[0] + i; }\n"
+  }
+}
