@@ -55,10 +55,20 @@ TOOL_DOCS: dict[str, tuple[str, dict[str, Any]]] = {
     "facts_type": ("Read-only class/struct layout lookup (forgiving class/struct/namespace prefixes).", {
         "type": "object", "properties": {"name": {"type": "string"}, "project": {"type": "string"}}, "required": ["name"],
     }),
-    "facts_type_diff": ("Compare a C++ class/struct/union layout (size, inheritance bases, member fields, and byte-offset shifts) side-by-side across all mounted PDB/symbol databases.", {
+    "facts_type_diff": ("Compare a C++ class/struct/union/enum layout (size, inheritance bases, member fields, and byte-offset shifts) side-by-side across all mounted PDB/symbol databases. Pass flatten=true to recursively flatten inherited base classes.", {
         "type": "object",
         "properties": {
-            "name": {"type": "string", "description": "Class or struct name such as NiNode, NiAVObject, TESForm, TESObjectREFR, hkReferencedObject, hkpWorld"},
+            "name": {"type": "string", "description": "Class, struct, or enum name such as NiNode, NiAVObject, TESForm, TESObjectREFR, hkReferencedObject, hkpWorld"},
+            "flatten": {"type": "boolean", "description": "Recursively flatten LF_BCLASS inheritance chains into absolute byte offsets (default false)"},
+        },
+        "required": ["name"],
+    }),
+    "facts_header": ("Generate a clean-room C++ skeleton header (with recursive base flattening, explicit padding gaps, enum tables, and static_assert sizeof/offsetof checks) from read-only PDB TPI metadata.", {
+        "type": "object",
+        "properties": {
+            "name": {"type": "string", "description": "Class, struct, union, or enum name (e.g. NiNode, TESForm, hkReferencedObject)"},
+            "project": {"type": "string", "description": "Optional mounted PDB project slug (e.g. fnv-x360, oblivion-remastered, saints-row-4, spore-2008)"},
+            "flatten": {"type": "boolean", "description": "Recursively flatten inherited base classes (default true)"},
         },
         "required": ["name"],
     }),

@@ -980,9 +980,427 @@ def _norm_type_str(t: str) -> str:
     return re.sub(r"\s+", " ", (t or "").strip())
 
 
+_BASE_OFF_RE = re.compile(r"^(?:virtual\s+)?(.+?)(?:\s*\(\+?(-?(?:0x)?[0-9a-fA-F]+)\))?$")
+_ARR_DIM_RE = re.compile(r"^(.+?)\[(\d+)(B)?\]$")
+
+_PRIMITIVE_TYPE_SIZES: dict[str, int] = {
+    "bool": 1, "char": 1, "signed char": 1, "unsigned char": 1, "int8_t": 1, "uint8_t": 1, "byte": 1,
+    "short": 2, "unsigned short": 2, "wchar_t": 2, "char16_t": 2, "int16_t": 2, "uint16_t": 2, "bool16": 2,
+    "int": 4, "unsigned int": 4, "long": 4, "unsigned long": 4, "float": 4, "hresult": 4,
+    "int32_t": 4, "uint32_t": 4, "char32_t": 4, "bool32": 4,
+    "double": 8, "__int64": 8, "unsigned __int64": 8, "long long": 8, "unsigned long long": 8,
+    "int64_t": 8, "uint64_t": 8, "bool64": 8,
+}
+
+
+def _parse_base_entry(raw: str) -> tuple[str, int, bool]:
+    """Parse `'NiAVObject'`, `'BaseB (+0x10)'`, or `'virtual BaseC'` -> `(name, offset_int, is_virtual)`."""
+    s = (raw or "").strip()
+    is_virt = s.lower().startswith("virtual ")
+    m = _BASE_OFF_RE.match(s)
+    if not m:
+        return s, 0, is_virt
+    bname = m.group(1).strip()
+    boff = _parse_offset_int(m.group(2)) if m.group(2) else 0
+    return bname, boff, is_virt
+
+
+def _infer_ptr_size(project: str, meta: dict[str, str] | None = None) -> int:
+    p = (project or "").lower()
+    src = ((meta or {}).get("credit") or "") + " " + ((meta or {}).get("source") or "")
+    if any(k in p for k in ("f4decomp", "oblivion-remastered", "x64", "arm64", "aarch64")) or "arch=x64" in src.lower() or "win64" in src.lower():
+        return 8
+    return 4
+
+
+def _estimate_type_size(type_str: str, ptr_size: int, conn: sqlite3.Connection | None = None, size_memo: dict[str, int] | None = None) -> int:
+    """Best-effort byte size of a member type for padding gap calculation."""
+    t = _norm_type_str(type_str)
+    if not t:
+        return 0
+    # Strip leading const/volatile qualifiers
+    t_clean = re.sub(r"^(?:const|volatile)\s+", "", t).strip()
+    # Bitfield like `unsigned int:3 @0` -> 0 (multiple bitfields share the same backing unit)
+    if ":" in t_clean and " @" in t_clean:
+        return 0
+    # Pointer or reference
+    if t_clean.endswith(("*", "&", "* const", "& const")) or "(*)" in t_clean:
+        return ptr_size
+    # Array `elem[N]` or `elem[NB]`
+    ma = _ARR_DIM_RE.match(t_clean)
+    if ma:
+        elem_t, count_s, is_bytes = ma.group(1).strip(), ma.group(2), ma.group(3)
+        cnt = int(count_s)
+        if is_bytes:
+            return cnt
+        esz = _estimate_type_size(elem_t, ptr_size, conn, size_memo)
+        return esz * cnt if esz > 0 else 0
+    low = t_clean.lower()
+    if low in _PRIMITIVE_TYPE_SIZES:
+        return _PRIMITIVE_TYPE_SIZES[low]
+    if size_memo is not None and low in size_memo:
+        return size_memo[low]
+    if conn is not None:
+        r = conn.execute(
+            "SELECT size FROM facts_types WHERE name = ? COLLATE NOCASE AND size IS NOT NULL AND size > 0 ORDER BY size DESC LIMIT 1",
+            (t_clean,),
+        ).fetchone()
+        if r and isinstance(r[0], int):
+            if size_memo is not None:
+                size_memo[low] = r[0]
+            return r[0]
+    return 0
+
+
+def _flatten_type_in_conn(
+    conn: sqlite3.Connection,
+    name: str,
+    *,
+    project: str,
+    ptr_size: int,
+    max_depth: int = 12,
+) -> dict[str, Any] | None:
+    """Recursively flatten a type's inheritance tree inside one open read-only facts DB."""
+    cleaned = re.sub(r"^(?:class|struct|union|enum)\s+", "", (name or "").strip(), flags=re.I)
+    cleaned = re.sub(r"^::", "", cleaned)
+    cleaned = re.sub(r"^(?:RE|Spore)::", "", cleaned)
+    row = conn.execute(
+        "SELECT * FROM facts_types WHERE name = ? COLLATE NOCASE ORDER BY (CASE WHEN fields != '[]' THEN 0 ELSE 1 END), COALESCE(size, 0) DESC LIMIT 1",
+        (cleaned,),
+    ).fetchone()
+    if not row:
+        return None
+    root = dict(row)
+    root_kind = root.get("kind") or "struct"
+    root_size = root.get("size")
+    root_bases = [str(b) for b in json.loads(root.get("bases") or "[]")]
+    root_fields = json.loads(root.get("fields") or "[]")
+
+    if root_kind == "enum":
+        return {
+            "name": root["name"],
+            "kind": "enum",
+            "size": root_size,
+            "size_hex": f"0x{int(root_size):x}" if isinstance(root_size, int) else "?",
+            "underlying_type": root_bases[0] if root_bases else "int",
+            "bases": root_bases,
+            "inheritance_chain": [{"name": root["name"], "offset": 0, "offset_hex": "0x0", "size": root_size, "kind": "enum", "field_count": len(root_fields), "resolved": True}],
+            "fields": [
+                {"offset": str(fl.get("offset", "0")), "offset_int": _parse_offset_int(fl.get("offset")), "type": "enumerator", "name": str(fl.get("name", "")), "owner": root["name"], "size": 0}
+                for fl in root_fields if isinstance(fl, dict)
+            ],
+            "method_count": root.get("method_count"),
+            "header": root.get("header") or "",
+            "source": root.get("source") or "",
+            "ptr_size": ptr_size,
+        }
+
+    chain: list[dict[str, Any]] = []
+    flat_fields: list[tuple[int, int, int, dict[str, Any]]] = []
+    visited: set[tuple[str, int]] = set()
+    size_memo: dict[str, int] = {}
+    order = 0
+
+    def walk(tname: str, base_off: int, depth: int) -> None:
+        nonlocal order
+        key = (tname.lower(), base_off)
+        if depth > max_depth or key in visited:
+            return
+        visited.add(key)
+        trow = conn.execute(
+            "SELECT * FROM facts_types WHERE name = ? COLLATE NOCASE ORDER BY (CASE WHEN fields != '[]' THEN 0 ELSE 1 END), COALESCE(size, 0) DESC LIMIT 1",
+            (tname,),
+        ).fetchone()
+        if not trow:
+            chain.append({
+                "name": tname,
+                "offset": base_off,
+                "offset_hex": f"0x{base_off:x}",
+                "size": None,
+                "kind": "unknown",
+                "field_count": 0,
+                "resolved": False,
+                "depth": depth,
+            })
+            return
+        td = dict(trow)
+        tbases = [str(b) for b in json.loads(td.get("bases") or "[]")]
+        tfields = json.loads(td.get("fields") or "[]")
+        # Walk base classes first so root ancestors appear first in inheritance_chain
+        for bstr in tbases:
+            bname, boff, is_virt = _parse_base_entry(bstr)
+            if not bname or is_virt:
+                continue
+            walk(bname, base_off + boff, depth + 1)
+        chain.append({
+            "name": td["name"],
+            "offset": base_off,
+            "offset_hex": f"0x{base_off:x}",
+            "size": td.get("size"),
+            "kind": td.get("kind") or "struct",
+            "field_count": len(tfields),
+            "resolved": True,
+            "depth": depth,
+        })
+        for fl in tfields:
+            if not isinstance(fl, dict):
+                continue
+            rel_oi = _parse_offset_int(fl.get("offset"))
+            abs_oi = base_off + rel_oi
+            tstr = _norm_type_str(str(fl.get("type") or ""))
+            fsz = _estimate_type_size(tstr, ptr_size, conn, size_memo)
+            flat_fields.append((
+                abs_oi,
+                -depth,  # deeper base class comes before derived if tied at same offset
+                order,
+                {
+                    "offset": f"0x{abs_oi:x}",
+                    "offset_int": abs_oi,
+                    "type": tstr,
+                    "name": str(fl.get("name") or "").strip(),
+                    "owner": td["name"],
+                    "size": fsz,
+                },
+            ))
+            order += 1
+
+    walk(root["name"], 0, 0)
+    flat_fields.sort(key=lambda x: (x[0], x[1], x[2]))
+    return {
+        "name": root["name"],
+        "kind": root_kind,
+        "size": root_size,
+        "size_hex": f"0x{int(root_size):x}" if isinstance(root_size, int) else "?",
+        "bases": root_bases,
+        "inheritance_chain": chain,
+        "fields": [x[3] for x in flat_fields],
+        "direct_field_count": len(root_fields),
+        "field_count": len(flat_fields),
+        "method_count": root.get("method_count"),
+        "header": root.get("header") or "",
+        "source": root.get("source") or "",
+        "ptr_size": ptr_size,
+    }
+
+
+def flatten_type_layout(
+    path: str | pathlib.Path,
+    name: str,
+    *,
+    project: str = "",
+) -> dict[str, Any]:
+    """Return a type's full flattened layout walking `LF_BCLASS` inheritance bases recursively."""
+    dbs = _select_dbs(path, project)
+    if not dbs:
+        raise store.StoreError(404, NOT_LOADED)
+    raw = (name or "").strip()
+    if not raw:
+        raise store.StoreError(400, "type name is required")
+
+    best: dict[str, Any] | None = None
+    siblings: list[dict[str, Any]] = []
+    for d_info in dbs:
+        conn = open_readonly(d_info["path"])
+        if conn is None:
+            continue
+        try:
+            meta = {r[0]: r[1] for r in conn.execute("SELECT key, value FROM facts_meta").fetchall()}
+            psz = _infer_ptr_size(d_info["project"], meta)
+            res = _flatten_type_in_conn(conn, raw, project=d_info["project"], ptr_size=psz)
+            if res is not None:
+                entry = {"project": d_info["project"], "title": d_info["title"], **res}
+                siblings.append({
+                    "project": d_info["project"],
+                    "title": d_info["title"],
+                    "size": res["size"],
+                    "size_hex": res["size_hex"],
+                    "fields": len(res["fields"]),
+                })
+                if best is None or (len(res["fields"]) > len(best["fields"])):
+                    best = entry
+        finally:
+            conn.close()
+    if best is None:
+        raise store.StoreError(404, f"type {raw!r} not found in mounted facts databases")
+    best["siblings"] = siblings
+    return best
+
+
+def _sanitize_cpp_ident(name: str, fallback: str = "field") -> str:
+    s = re.sub(r"[^A-Za-z0-9_]", "_", (name or "").strip())
+    if not s or s[0].isdigit():
+        s = f"{fallback}_{s}" if s else fallback
+    if s in ("class", "struct", "union", "enum", "template", "operator", "new", "delete", "default", "register", "static", "virtual", "public", "private", "protected", "friend", "namespace", "typename"):
+        s += "_"
+    return s
+
+
+def _format_cpp_member(type_str: str, field_name: str) -> str:
+    """Format a C++ field declaration cleanly (moving `[N]` array brackets after the field name)."""
+    t = _norm_type_str(type_str) or "uint8_t"
+    # Bitfield `unsigned int:3 @0` -> `unsigned int name : 3;`
+    m_bf = re.match(r"^(.+?):(\d+)\s*@\d+$", t)
+    if m_bf:
+        return f"{m_bf.group(1).strip()} {field_name} : {m_bf.group(2)};"
+    # Array `float[3]` or `NiBound[24B]`
+    ma = _ARR_DIM_RE.match(t)
+    if ma:
+        elem_t, cnt_s, is_bytes = ma.group(1).strip(), ma.group(2), ma.group(3)
+        if is_bytes:
+            return f"uint8_t {field_name}[{cnt_s}];  /* {elem_t} */"
+        return f"{elem_t} {field_name}[{cnt_s}];"
+    # Function pointer `void(*)`
+    if "(*)" in t:
+        return t.replace("(*)", f"(*{field_name})", 1) + ";"
+    return f"{t} {field_name};"
+
+
+def generate_cpp_header(
+    path: str | pathlib.Path,
+    name: str,
+    *,
+    project: str = "",
+    flatten: bool = True,
+) -> dict[str, Any]:
+    """Generate a clean-room C++ skeleton header with padding gaps and static_assert(sizeof/offsetof) checks."""
+    flat = flatten_type_layout(path, name, project=project)
+    tname = flat["name"]
+    safe_struct = tname.split("::")[-1]
+    safe_ident = _sanitize_cpp_ident(safe_struct, "Type")
+    proj = flat["project"]
+    title = flat["title"]
+    kind = flat["kind"]
+    sz = flat.get("size")
+    psz = int(flat.get("ptr_size") or 4)
+    sibs = flat.get("siblings") or []
+
+    lines: list[str] = [
+        f"// Clean-room layout stub generated by The Open Decompilation Library (ODL)",
+        f"// Type: {tname} ({kind})  |  Project: {title} ({proj})",
+        f"// Source: {flat.get('source') or proj} (read-only PDB TPI metadata; zero game code)",
+    ]
+    if len(sibs) > 1:
+        sib_s = ", ".join(f"{s['project']}={s['size_hex']} ({s['fields']}f)" for s in sibs)
+        lines.append(f"// Cross-game sizes: {sib_s}")
+    lines.append("#pragma once")
+    lines.append("#include <cstddef>")
+    lines.append("#include <cstdint>")
+    lines.append("")
+
+    if kind == "enum":
+        utype = flat.get("underlying_type") or "int"
+        lines.append(f"enum {safe_ident} : {utype} {{")
+        for fl in flat.get("fields") or []:
+            val = fl["offset_int"]
+            hex_c = f"  // 0x{val:X}" if val >= 10 else ""
+            lines.append(f"    {_sanitize_cpp_ident(fl['name'], 'ENUM')} = {val},{hex_c}")
+        lines.append("};")
+        if isinstance(sz, int) and sz > 0:
+            lines.append(f'static_assert(sizeof({safe_ident}) == 0x{sz:X}, "{safe_ident} size mismatch");')
+        return {
+            "project": proj,
+            "title": title,
+            "name": tname,
+            "kind": kind,
+            "size": sz,
+            "size_hex": flat["size_hex"],
+            "flatten": flatten,
+            "inheritance_chain": flat["inheritance_chain"],
+            "field_count": len(flat.get("fields") or []),
+            "siblings": sibs,
+            "header_cpp": "\n".join(lines) + "\n",
+        }
+
+    # Choose flattened vs direct fields
+    all_fields = flat.get("fields") or []
+    use_fields = all_fields if flatten else [f for f in all_fields if f.get("owner", "").lower() == tname.lower()]
+    kw = "union" if kind == "union" else "struct"
+
+    if flatten:
+        chain_s = " -> ".join(c["name"] for c in flat["inheritance_chain"])
+        if len(flat["inheritance_chain"]) > 1:
+            lines.append(f"// Flattened inheritance chain: {chain_s}")
+        lines.append(f"{kw} {safe_ident} {{")
+    else:
+        bases_s = ", ".join(f"public {b.split(' (')[0]}" for b in (flat.get("bases") or []) if not b.startswith("virtual "))
+        lines.append(f"{kw} {safe_ident}" + (f" : {bases_s}" if bases_s else "") + " {")
+
+    asserts: list[tuple[str, int]] = []
+    seen_names: dict[str, int] = {}
+    cur_off = 0
+    if not flatten and use_fields:
+        # Start cursor at first direct field offset (base subobject occupies 0..cur_off)
+        cur_off = use_fields[0]["offset_int"]
+    elif flatten and kind != "union" and use_fields and use_fields[0]["offset_int"] > 0:
+        first_off = use_fields[0]["offset_int"]
+        if first_off == psz and (flat.get("method_count") or len(flat["inheritance_chain"]) > 1):
+            lines.append(f"    void* __vfptr;  // +0x0 (vtable pointer, {psz}B)")
+            cur_off = psz
+        else:
+            lines.append(f"    uint8_t pad_0x0[0x{first_off:X}];  // +0x0..+0x{first_off:X}")
+            cur_off = first_off
+
+    last_owner = ""
+    for idx_f, fl in enumerate(use_fields):
+        oi = fl["offset_int"]
+        owner = fl.get("owner") or tname
+        if flatten and owner != last_owner:
+            lines.append(f"    // --- {owner} ---")
+            last_owner = owner
+        if kind != "union" and oi > cur_off:
+            gap = oi - cur_off
+            lines.append(f"    uint8_t pad_0x{cur_off:X}[0x{gap:X}];  // +0x{cur_off:X}..+0x{oi:X}")
+            cur_off = oi
+        base_nm = _sanitize_cpp_ident(fl["name"], f"field_0x{oi:x}")
+        cnt = seen_names.get(base_nm, 0) + 1
+        seen_names[base_nm] = cnt
+        fname = base_nm if cnt == 1 else f"{base_nm}_{cnt}"
+        decl = _format_cpp_member(fl["type"], fname)
+        lines.append(f"    {decl:<48} // +0x{oi:X}")
+        is_bf = ":" in fl["type"] and " @" in fl["type"]
+        if not is_bf and len(asserts) < 16 and (idx_f == 0 or idx_f == len(use_fields) - 1 or owner.lower() == tname.lower() or idx_f % 4 == 0):
+            asserts.append((fname, oi))
+
+        est_sz = int(fl.get("size") or 0)
+        if kind != "union":
+            if est_sz > 0:
+                cur_off = max(cur_off, oi + est_sz)
+            elif idx_f + 1 < len(use_fields) and use_fields[idx_f + 1]["offset_int"] > oi:
+                # Unknown nested struct size: advance cursor cleanly to next field without false pad warning
+                cur_off = max(cur_off, use_fields[idx_f + 1]["offset_int"])
+            elif isinstance(sz, int) and sz > oi:
+                cur_off = sz
+
+    if kind != "union" and isinstance(sz, int) and sz > cur_off:
+        tail_gap = sz - cur_off
+        lines.append(f"    uint8_t pad_0x{cur_off:X}[0x{tail_gap:X}];  // +0x{cur_off:X}..+0x{sz:X} (tail)")
+
+    lines.append("};")
+    if isinstance(sz, int) and sz > 0:
+        lines.append(f'static_assert(sizeof({safe_ident}) == 0x{sz:X}, "{safe_ident} size mismatch");')
+    for aname, aoff in asserts:
+        lines.append(f'static_assert(offsetof({safe_ident}, {aname}) == 0x{aoff:X}, "{safe_ident}::{aname} offset mismatch");')
+
+    return {
+        "project": proj,
+        "title": title,
+        "name": tname,
+        "kind": kind,
+        "size": sz,
+        "size_hex": flat["size_hex"],
+        "flatten": flatten,
+        "inheritance_chain": flat["inheritance_chain"],
+        "field_count": len(use_fields),
+        "siblings": sibs,
+        "header_cpp": "\n".join(lines) + "\n",
+    }
+
+
 def diff_type_layouts(
     path: str | pathlib.Path,
     name: str,
+    *,
+    flatten: bool = False,
 ) -> dict[str, Any]:
     """Compare a C++ class/struct/union layout (size, bases, member fields & byte offsets) across all mounted facts DBs."""
     dbs = list_facts_dbs(path)
@@ -1021,17 +1439,26 @@ def diff_type_layouts(
                 d = dict(row)
                 bases = json.loads(d.get("bases") or "[]")
                 raw_fields = json.loads(d.get("fields") or "[]")
-                norm_fields: list[dict[str, Any]] = []
-                for fl in raw_fields:
-                    if not isinstance(fl, dict):
-                        continue
-                    oi = _parse_offset_int(fl.get("offset"))
-                    norm_fields.append({
-                        "offset": f"0x{oi:x}",
-                        "offset_int": oi,
-                        "type": _norm_type_str(str(fl.get("type") or "")),
-                        "name": str(fl.get("name") or "").strip(),
-                    })
+                if flatten and (d.get("kind") or "struct") != "enum":
+                    meta = {r[0]: r[1] for r in conn.execute("SELECT key, value FROM facts_meta").fetchall()}
+                    psz = _infer_ptr_size(d_info["project"], meta)
+                    fl_res = _flatten_type_in_conn(conn, d["name"], project=d_info["project"], ptr_size=psz)
+                    norm_fields = fl_res["fields"] if fl_res else []
+                    chain = fl_res["inheritance_chain"] if fl_res else []
+                else:
+                    chain = []
+                    norm_fields = []
+                    for fl in raw_fields:
+                        if not isinstance(fl, dict):
+                            continue
+                        oi = _parse_offset_int(fl.get("offset"))
+                        norm_fields.append({
+                            "offset": str(fl.get("offset")) if (d.get("kind") == "enum") else f"0x{oi:x}",
+                            "offset_int": oi,
+                            "type": _norm_type_str(str(fl.get("type") or "")),
+                            "name": str(fl.get("name") or "").strip(),
+                            "owner": d["name"],
+                        })
                 matched_projects.append({
                     "project": d_info["project"],
                     "title": d_info["title"],
@@ -1040,6 +1467,7 @@ def diff_type_layouts(
                     "size": d.get("size"),
                     "size_hex": f"0x{int(d['size']):x}" if isinstance(d.get("size"), int) else "?",
                     "bases": [str(b) for b in bases],
+                    "inheritance_chain": chain,
                     "fields": norm_fields,
                     "field_count": len(norm_fields),
                     "method_count": d.get("method_count"),
@@ -1075,6 +1503,7 @@ def diff_type_layouts(
             if b is None:
                 b = {
                     "field": fname if occ == 1 else f"{fname} #{occ}",
+                    "owner": fl.get("owner") or mp["name"],
                     "min_offset": fl["offset_int"],
                     "first_order": (p_idx, f_idx),
                     "projects": {},
@@ -1132,6 +1561,7 @@ def diff_type_layouts(
 
         aligned_rows.append({
             "field": b["field"],
+            "owner": b.get("owner", ""),
             "status": st,
             "min_offset": b["min_offset"],
             "max_shift": delta,
@@ -1148,6 +1578,7 @@ def diff_type_layouts(
     return {
         "query": raw,
         "resolved_name": cleaned,
+        "flatten": flatten,
         "matched_count": n_matched,
         "projects": [
             {

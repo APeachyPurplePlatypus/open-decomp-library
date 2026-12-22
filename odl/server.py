@@ -26,7 +26,7 @@ from . import backup as backupm, brief as briefm, c2_passes as c2pm, facts as fa
 READ_TOOLS = {
     "whoami", "list_sections", "list_claims", "get_claim", "find_fix",
     "search_library", "search_terms", "brief", "brief_many",
-    "facts_function", "facts_type", "facts_type_diff", "facts_unit", "facts_search", "facts_twins",
+    "facts_function", "facts_type", "facts_type_diff", "facts_header", "facts_unit", "facts_search", "facts_twins",
     "list_roadmaps", "get_roadmap", "tried_list", "get_rubric",
     "pending_checks", "list_workers", "list_c2_passes", "list_compiler_passes",
 }
@@ -588,7 +588,18 @@ class LibraryApp:
         if tool == "facts_type":
             return factsm.lookup_type(self.facts_path, str(data.get("name") or ""), project=str(data.get("project") or ""))
         if tool == "facts_type_diff":
-            return factsm.diff_type_layouts(self.facts_path, str(data.get("name") or ""))
+            return factsm.diff_type_layouts(
+                self.facts_path,
+                str(data.get("name") or ""),
+                flatten=bool(data.get("flatten", False)),
+            )
+        if tool == "facts_header":
+            return factsm.generate_cpp_header(
+                self.facts_path,
+                str(data.get("name") or ""),
+                project=str(data.get("project") or ""),
+                flatten=bool(data.get("flatten", True)),
+            )
         if tool == "facts_unit":
             return factsm.lookup_unit(self.facts_path, str(data.get("unit") or ""), project=str(data.get("project") or ""))
         if tool == "facts_search":
@@ -2925,8 +2936,11 @@ class LibraryApp:
             return self._page("Struct Layout Diff", body, "facts", theme, density, user=user)
 
         name_q = (query.get("name") or query.get("q") or [""])[0].strip() or "NiNode"
+        flatten_q = (query.get("flatten") or ["0"])[0].strip().lower() in ("1", "true", "yes", "on")
+        header_proj = (query.get("header") or [""])[0].strip()
+        flat_q_amp = "&amp;flatten=1" if flatten_q else ""
         preset_chips = "".join(
-            f'<a class="chip" href="/facts/types/diff?name={ui.esc(urllib.parse.quote(p["name"]))}"'
+            f'<a class="chip" href="/facts/types/diff?name={ui.esc(urllib.parse.quote(p["name"]))}{flat_q_amp}"'
             f'{" aria-current=\"true\"" if name_q.lower() == p["name"].lower() else ""}>'
             f'{ui.esc(p["label"])} <span class="num">{ui.esc(p["family"])}</span></a>'
             for p in factsm.TYPE_DIFF_PRESETS
@@ -2935,7 +2949,7 @@ class LibraryApp:
         err_msg = ""
         res: dict[str, Any] | None = None
         try:
-            res = factsm.diff_type_layouts(self.facts_path, name_q)
+            res = factsm.diff_type_layouts(self.facts_path, name_q, flatten=flatten_q)
         except store.StoreError as e:
             err_msg = e.message
 
@@ -2945,15 +2959,18 @@ class LibraryApp:
         st_counts = (res or {}).get("status_counts") or {}
         hints = (res or {}).get("did_you_mean") or []
 
+        flat_toggle_href = f"/facts/types/diff?name={urllib.parse.quote(name_q)}" + ("" if flatten_q else "&flatten=1")
         search_card = (
             '<div class="card"><header><h2>Struct &amp; Class Layout Comparator</h2>'
-            f'<span class="pill ok">{len(avail_projs)} PDB type DBs mounted · read-only</span></header><div class="body">'
+            f'<div class="pg-res-actions"><span class="pill ok">{len(avail_projs)} PDB type DBs mounted · read-only</span>'
+            f'<a class="btn sm{" primary" if flatten_q else ""}" href="{ui.esc(flat_toggle_href)}">{"Flattened Bases: ON" if flatten_q else "Flatten Bases"}</a></div></header><div class="body">'
             f'<div class="chips" role="navigation" aria-label="Struct presets">{preset_chips}</div>'
             '<form class="search-bar" method="get" action="/facts/types/diff">'
-            f'<input type="search" name="name" value="{ui.esc(name_q)}" placeholder="Class or struct name (NiNode, NiAVObject, TESForm, TESObjectREFR, hkReferencedObject, hkpWorld)...">'
-            '<button type="submit" class="btn primary">Diff Layout</button>'
+            f'<input type="search" name="name" value="{ui.esc(name_q)}" placeholder="Class, struct, or enum name (NiNode, NiAVObject, TESForm, TESObjectREFR, hkReferencedObject, hkpWorld)...">'
+            + ('<input type="hidden" name="flatten" value="1">' if flatten_q else '')
+            + '<button type="submit" class="btn primary">Diff Layout</button>'
             '</form>'
-            '<p class="small muted">Parsed from read-only PDB TPI Stream 2 metadata (sizes, bases, member types &amp; byte offsets — zero binary bytes or source code). Also available via <code class="mono">GET /api/v1/facts/type_diff?name=...</code> and MCP <code class="mono">facts_type_diff</code>.</p>'
+            '<p class="small muted">Parsed from read-only PDB TPI Stream 2 metadata (sizes, bases, enums, member types &amp; byte offsets — zero binary bytes or source code). Also available via <code class="mono">GET /api/v1/facts/type_diff?name=...&amp;flatten=1</code>, <code class="mono">GET /api/v1/facts/header?name=...</code>, <code class="mono">odl header</code>, and MCP <code class="mono">facts_type_diff</code> / <code class="mono">facts_header</code>.</p>'
             '</div></div>'
         )
 
@@ -2983,6 +3000,7 @@ class LibraryApp:
                     sz_cell += f" [{'+' if d_sz > 0 else '-'}0x{abs(d_sz):x}]"
                 bases_s = ", ".join(mp.get("bases") or []) or "—"
                 view_href = f"/facts?project={urllib.parse.quote(mp['project'])}&type={urllib.parse.quote(mp['name'])}"
+                hdr_href = f"/facts/types/diff?name={urllib.parse.quote(mp['name'])}&header={urllib.parse.quote(mp['project'])}" + ("&flatten=1" if flatten_q else "")
                 sum_rows.append(
                     f"<tr><td><strong>{ui.esc(mp['title'])}</strong> <span class='pill sec'>{ui.esc(mp['project'])}</span></td>"
                     f"<td class='mono'>{ui.esc(mp['kind'])}</td>"
@@ -2990,7 +3008,7 @@ class LibraryApp:
                     f"<td class='mono small'>{ui.esc(bases_s)}</td>"
                     f"<td class='r num'>{mp['field_count']}</td>"
                     f"<td class='r num'>{mp['method_count'] if mp.get('method_count') is not None else '—'}</td>"
-                    f"<td class='r'><a class='btn sm' href='{ui.esc(view_href)}'>Inspect</a></td></tr>"
+                    f"<td class='r'><a class='btn sm' href='{ui.esc(hdr_href)}#cpp-header'>C++ Header</a> <a class='btn sm' href='{ui.esc(view_href)}'>Inspect</a></td></tr>"
                 )
             summary_card = (
                 '<div class="card"><header>'
@@ -3032,25 +3050,49 @@ class LibraryApp:
                         f'<td class="mono small"><strong>+{ui.esc(cell["offset"])}</strong>{delta_s}'
                         f'<div class="muted">{ui.esc(cell["type"])}</div></td>'
                     )
+                owner_cell = f'<td class="mono small muted">{ui.esc(fr.get("owner") or "")}</td>' if flatten_q else ""
                 f_rows_html.append(
                     f'<tr><td class="mono"><strong>{ui.esc(fr["field"])}</strong></td>'
+                    f'{owner_cell}'
                     f'<td><span class="pill {cls_pill}">{ui.esc(lbl)}</span></td>'
                     f'{"".join(cells)}</tr>'
                 )
 
             fields_card = (
                 '<div class="card"><header>'
-                f'<h2>Aligned Member Offsets ({len(field_rows)} fields)</h2>'
+                f'<h2>{"Flattened " if flatten_q else ""}Aligned Member Offsets ({len(field_rows)} fields)</h2>'
                 f'<div class="pg-res-actions">'
                 f'<button type="button" class="btn sm" data-copy-table-md="type-diff-grid" data-copy-title="ODL Struct Layout Diff: {ui.esc(matched[0]["name"])}">Copy Markdown</button>'
                 '</div></header><div class="body"><div class="tablewrap">'
                 '<table id="type-diff-grid" class="grid"><thead><tr>'
-                f'<th>Member Field</th><th>Diff</th>{th_projs}'
+                f'<th>Member Field</th>{"<th>Owner Class</th>" if flatten_q else ""}<th>Diff</th>{th_projs}'
                 '</tr></thead><tbody>'
-                + ("".join(f_rows_html) or f'<tr><td colspan="{2 + len(matched)}" class="muted">No direct data members (check inherited base classes above).</td></tr>')
+                + ("".join(f_rows_html) or f'<tr><td colspan="{(3 if flatten_q else 2) + len(matched)}" class="muted">No direct data members (click <strong>Flatten Bases</strong> above to inspect inherited base fields).</td></tr>')
                 + '</tbody></table></div></div></div>'
             )
-            diff_html = summary_card + fields_card
+
+            # Auto-generate C++ layout stub card for the selected (or first) project
+            sel_hdr_proj = header_proj if any(m["project"] == header_proj for m in matched) else matched[0]["project"]
+            header_card = ""
+            try:
+                hdr_obj = factsm.generate_cpp_header(self.facts_path, matched[0]["name"], project=sel_hdr_proj, flatten=True)
+                raw_api_href = f"/api/v1/facts/header?name={urllib.parse.quote(matched[0]['name'])}&project={urllib.parse.quote(sel_hdr_proj)}&flatten=1&raw=1"
+                chain_pill = " &rarr; ".join(ui.esc(c["name"]) for c in (hdr_obj.get("inheritance_chain") or []))
+                header_card = (
+                    '<div id="cpp-header" class="card"><header>'
+                    f'<h2>Generated C++ Layout Stub (<code class="mono">{ui.esc(sel_hdr_proj)}</code>)</h2>'
+                    f'<div class="pg-res-actions">'
+                    f'<button type="button" class="btn sm primary" data-copy-pre="cpp-header-stub">Copy C++ Header</button>'
+                    f'<a class="btn sm" href="{ui.esc(raw_api_href)}">Raw .h</a>'
+                    '</div></header><div class="body">'
+                    + (f'<p class="small muted">Inheritance chain: <span class="mono">{chain_pill}</span></p>' if chain_pill else '')
+                    + f'<pre id="cpp-header-stub" class="code">{ui.esc(hdr_obj["header_cpp"])}</pre>'
+                    '</div></div>'
+                )
+            except store.StoreError:
+                pass
+
+            diff_html = summary_card + fields_card + header_card
 
         body = (
             '<div class="head"><div><h1>Cross-Game Struct Layout Diff</h1>'
@@ -3379,7 +3421,7 @@ def make_handler(app: LibraryApp):
 
             if (
                 path.startswith("/api/v1/")
-                and path not in ("/api/v1/workers", "/api/v1/c2_passes", "/api/v1/passes", "/api/v1/playground_presets", "/api/v1/facts/twins", "/api/v1/facts/type_diff")
+                and path not in ("/api/v1/workers", "/api/v1/c2_passes", "/api/v1/passes", "/api/v1/playground_presets", "/api/v1/facts/twins", "/api/v1/facts/type_diff", "/api/v1/facts/header")
                 and not path.startswith(("/api/v1/claim_status/", "/api/v1/playground_job/", "/api/v1/playground_matrix/"))
             ) or path == "/mcp":
                 return self._send_json(405, {"ok": False, "error": "use POST with a JSON body"}, [("Allow", "POST")])
@@ -3657,9 +3699,22 @@ def make_handler(app: LibraryApp):
                 return self._send(200, app.render_facts_type_diff(query, theme, density, user=user), "text/html; charset=utf-8")
             if path == "/api/v1/facts/type_diff":
                 nm_t = (query.get("name") or query.get("q") or [""])[0].strip()
+                fl_t = (query.get("flatten") or ["0"])[0].strip().lower() in ("1", "true", "yes", "on")
                 try:
-                    out_td = factsm.diff_type_layouts(app.facts_path, nm_t)
+                    out_td = factsm.diff_type_layouts(app.facts_path, nm_t, flatten=fl_t)
                     return self._send_json(200, {"ok": True, **out_td})
+                except store.StoreError as e:
+                    return self._send_json(e.status, {"ok": False, "error": e.message})
+            if path == "/api/v1/facts/header":
+                nm_h = (query.get("name") or query.get("q") or [""])[0].strip()
+                pr_h = (query.get("project") or [""])[0].strip()
+                fl_h = (query.get("flatten") or ["1"])[0].strip().lower() not in ("0", "false", "no", "off")
+                raw_h = (query.get("raw") or ["0"])[0].strip().lower() in ("1", "true", "yes")
+                try:
+                    out_h = factsm.generate_cpp_header(app.facts_path, nm_h, project=pr_h, flatten=fl_h)
+                    if raw_h:
+                        return self._send(200, out_h["header_cpp"].encode("utf-8"), "text/plain; charset=utf-8")
+                    return self._send_json(200, {"ok": True, **out_h})
                 except store.StoreError as e:
                     return self._send_json(e.status, {"ok": False, "error": e.message})
             if path == "/api/v1/facts/twins":

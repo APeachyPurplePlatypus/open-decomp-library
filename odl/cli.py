@@ -30,6 +30,7 @@ from . import (
     checker as checkerm,
     companion as compm,
     diff as diffm,
+    facts as factsm,
     fingerprint as fpm,
     importers as impm,
     isa as isam,
@@ -290,6 +291,46 @@ def _cmd_bisect(args: argparse.Namespace) -> int:
     else:
         print(bisectm.format_bisect_report(res, show_diff=args.show_diff))
     return 0 if (res.get("best") or {}).get("score", 0) > 0 else 1
+
+
+def _cmd_header(args: argparse.Namespace) -> int:
+    import urllib.parse
+    import urllib.request
+
+    flatten = not args.direct
+    if args.facts:
+        try:
+            res = factsm.generate_cpp_header(args.facts, args.name, project=args.project or "", flatten=flatten)
+        except Exception as e:
+            print(f"header error: {e}", file=sys.stderr)
+            return 1
+    else:
+        base = (args.url or os.environ.get("ODL_URL") or "https://odl.hashemlabs.com").rstrip("/")
+        qs = urllib.parse.urlencode({
+            "name": args.name,
+            "project": args.project or "",
+            "flatten": "1" if flatten else "0",
+        })
+        req = urllib.request.Request(f"{base}/api/v1/facts/header?{qs}", headers={"Accept": "application/json", "User-Agent": f"odl-cli/{__version__}"})
+        try:
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                res = json.loads(resp.read().decode("utf-8"))
+        except Exception as e:
+            print(f"header error: {e}", file=sys.stderr)
+            return 1
+        if not res.get("ok"):
+            print(f"header error: {res.get('error', 'not found')}", file=sys.stderr)
+            return 1
+
+    if args.out:
+        pathlib.Path(args.out).write_text(res["header_cpp"], encoding="utf-8", newline="\n")
+        print(f"Wrote {res['name']} ({res['project']}, {res['size_hex']}) -> {args.out}")
+        return 0
+    if args.json:
+        print(json.dumps(res, indent=2))
+    else:
+        sys.stdout.write(res["header_cpp"])
+    return 0
 
 
 def _cmd_probe(args: argparse.Namespace) -> int:
@@ -754,6 +795,15 @@ def main(argv: list[str] | None = None) -> int:
     p_bi.add_argument("--show-diff", action="store_true", help="Show aligned local diff for winning flags")
     p_bi.add_argument("--json", action="store_true", help="Emit JSON output")
 
+    p_hd = sub.add_parser("header", help="Generate a clean-room C++ skeleton header with padding & static_asserts from PDB TPI facts")
+    p_hd.add_argument("name", help="Class, struct, union, or enum name (e.g. NiNode, TESForm, hkReferencedObject)")
+    p_hd.add_argument("--project", default="", help="Optional project slug (e.g. fnv-x360, oblivion-remastered, saints-row-4)")
+    p_hd.add_argument("--direct", action="store_true", help="Emit direct members only instead of flattening inherited bases")
+    p_hd.add_argument("--facts", default="", help="Optional local facts.sqlite3 path or directory (skips remote HTTP)")
+    p_hd.add_argument("--url", default=os.environ.get("ODL_URL", "https://odl.hashemlabs.com"))
+    p_hd.add_argument("--out", default="", help="Write generated .h file to this path")
+    p_hd.add_argument("--json", action="store_true", help="Emit JSON metadata + header")
+
     p_prv = sub.add_parser("prove", help="One-command clean-room A/B probe authoring: compile -> synthesize regexes -> validate -> write/submit")
     p_prv.add_argument("--toolchain", required=True, help="Target toolchain slug (e.g. x64/msvc-17.00, ppc/mwcc-2.4.7, mips/ido-5.3, arm/agbcc)")
     p_prv.add_argument("--source-a", required=True, help="Side A C/C++ file path or inline clean-room source")
@@ -884,6 +934,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_fingerprint(args)
     if args.cmd == "bisect":
         return _cmd_bisect(args)
+    if args.cmd == "header":
+        return _cmd_header(args)
     if args.cmd == "prove":
         return _cmd_prove(args)
     if args.cmd == "init":

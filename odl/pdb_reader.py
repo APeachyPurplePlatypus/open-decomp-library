@@ -371,6 +371,8 @@ def read_pdb_types(msf: MsfFile, *, ptr_size: int = 4) -> list[dict[str, Any]]:
 
     # Best complete definition per case-insensitive type name: name_low -> (ti, kind, size, field_ti, name)
     defs: dict[str, tuple[int, str, int, int, str]] = {}
+    # Best complete enum definition: name_low -> (ti, utype_ti, field_ti, name)
+    enum_defs: dict[str, tuple[int, int, int, str]] = {}
 
     pos = hdr_sz
     ti_cur = ti_begin
@@ -400,11 +402,20 @@ def read_pdb_types(msf: MsfFile, *, ptr_size: int = 4) -> list[dict[str, Any]]:
                     prev = defs.get(key)
                     if prev is None or (prev[3] == 0 and field_ti != 0) or (field_ti != 0 and sz > prev[2]):
                         defs[key] = (ti_cur, kind, sz, field_ti, name)
+        elif leaf == LF_ENUM and pay_start + 12 <= rec_end:
+            _ecnt, eprops, utype_ti, efield_ti = struct.unpack_from("<HHII", tpi, pay_start)
+            if not (eprops & 0x0080) and efield_ti:
+                ename, _ = _read_cstr_bounded(tpi, pay_start + 12, rec_end)
+                ename = ename.strip()
+                if _is_useful_type_name(ename):
+                    ekey = ename.lower()
+                    if ekey not in enum_defs:
+                        enum_defs[ekey] = (ti_cur, utype_ti, efield_ti, ename)
 
         pos = rec_end
         ti_cur += 1
 
-    if not defs:
+    if not defs and not enum_defs:
         return []
 
     n_recs = len(rec_starts)
@@ -565,6 +576,43 @@ def read_pdb_types(msf: MsfFile, *, ptr_size: int = 4) -> list[dict[str, Any]]:
         fields.sort(key=lambda item: (item[0], item[1]))
         return bases, [f[2] for f in fields], method_count
 
+    def parse_enum_fieldlist(root_ti: int, *, max_items: int = 512) -> list[dict[str, Any]]:
+        items: list[dict[str, Any]] = []
+        visited: set[int] = set()
+
+        def walk_enum(fl_ti: int) -> None:
+            if not fl_ti or fl_ti < ti_begin or fl_ti in visited or len(items) >= max_items:
+                return
+            visited.add(fl_ti)
+            idx = fl_ti - ti_begin
+            if idx < 0 or idx >= n_recs or rec_leaves[idx] != LF_FIELDLIST:
+                return
+            p = rec_starts[idx]
+            end = rec_ends[idx]
+            while p + 2 <= end and len(items) < max_items:
+                b = tpi[p]
+                if b >= 0xF0:
+                    pad = b & 0x0F
+                    p += pad if pad > 0 else 1
+                    continue
+                sub = struct.unpack_from("<H", tpi, p)[0]
+                p += 2
+                if sub == LF_INDEX and p + 6 <= end:
+                    _pad, cont_ti = struct.unpack_from("<HI", tpi, p)
+                    p += 6
+                    walk_enum(cont_ti)
+                elif sub == LF_ENUMERATE and p + 2 <= end:
+                    val, p = _read_cv_num(tpi, p + 2, end)
+                    ename, p = _read_cstr_bounded(tpi, p, end)
+                    ename = ename.strip()
+                    if ename:
+                        items.append({"offset": str(int(val)), "type": "enumerator", "name": ename})
+                else:
+                    break
+
+        walk_enum(root_ti)
+        return items
+
     out: list[dict[str, Any]] = []
     for _ti, kind, sz, field_ti, name in sorted(defs.values(), key=lambda x: x[4].lower()):
         bases, fields, mcnt = parse_fieldlist(field_ti) if field_ti else ([], [], 0)
@@ -578,6 +626,22 @@ def read_pdb_types(msf: MsfFile, *, ptr_size: int = 4) -> list[dict[str, Any]]:
             "bases": bases,
             "fields": fields,
             "method_count": mcnt or None,
+        })
+    for _ti, utype_ti, efield_ti, ename in sorted(enum_defs.values(), key=lambda x: x[3].lower()):
+        if ename.lower() in defs:
+            continue
+        enumerators = parse_enum_fieldlist(efield_ti)
+        if not enumerators:
+            continue
+        uname = resolve_type(utype_ti)
+        usz = size_cache.get(utype_ti, 4) or 4
+        out.append({
+            "name": ename,
+            "kind": "enum",
+            "size": usz,
+            "bases": [uname],
+            "fields": enumerators,
+            "method_count": None,
         })
     return out
 

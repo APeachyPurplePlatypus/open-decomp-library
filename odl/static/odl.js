@@ -907,4 +907,18 @@
       }
     });
   });
+
+  // ------------------------------------------------------------------ One-click Copy Preformatted Block (e.g. C++ Header Stub)
+  doc.querySelectorAll("[data-copy-pre]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var pid = btn.getAttribute("data-copy-pre");
+      var pre = pid ? doc.getElementById(pid) : null;
+      if (!pre || !navigator.clipboard || !navigator.clipboard.writeText) return;
+      var orig = btn.textContent;
+      navigator.clipboard.writeText(pre.textContent || "").then(function () {
+        btn.textContent = "Copied!";
+        setTimeout(function () { btn.textContent = orig; }, 1800);
+      }).catch(function () {});
+    });
+  });
 })();

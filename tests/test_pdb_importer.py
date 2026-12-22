@@ -86,6 +86,21 @@ def _build_synthetic_tpi(*, use_v2: bool = False, ptr_shift: int = 0) -> bytes:
         node_pay = struct.pack("<HHIIIH", 3, 0, ti_fl_main, 0, 0, node_sz) + b"NiNode\x00"
         add(pdb_reader.LF_CLASS, node_pay)
 
+    # 0x1008 + 0x1009: LF_FIELDLIST (LF_ENUMERATE) + LF_ENUM FormType
+    fl_enum = bytearray()
+    e1 = struct.pack("<HHH", pdb_reader.LF_ENUMERATE, 3, 0) + b"kFormType_None\x00"
+    if len(e1) % 4:
+        pad = 4 - (len(e1) % 4)
+        e1 += bytes([0xF0 + pad]) + b"\x00" * (pad - 1)
+    fl_enum += e1
+    e2 = struct.pack("<HHH", pdb_reader.LF_ENUMERATE, 3, 42) + b"kFormType_NPC\x00"
+    if len(e2) % 4:
+        pad = 4 - (len(e2) % 4)
+        e2 += bytes([0xF0 + pad]) + b"\x00" * (pad - 1)
+    fl_enum += e2
+    ti_fl_enum = add(pdb_reader.LF_FIELDLIST, bytes(fl_enum))
+    add(pdb_reader.LF_ENUM, struct.pack("<HHII", 2, 0, 0x0074, ti_fl_enum) + b"FormType\x00")
+
     body = b"".join(recs)
     hdr = struct.pack("<IIIII", 20040203, 56, 0x1000, 0x1000 + len(recs), len(body)) + (b"\x00" * 36)
     return hdr + body
@@ -250,8 +265,13 @@ class PdbImporterTests(unittest.TestCase):
 
             r32 = importers.import_pdb(pdb_32, facts_dir / "fnv-x360.sqlite3", project_name="fnv-x360")
             r64 = importers.import_pdb(pdb_64, facts_dir / "oblivion-remastered.sqlite3", project_name="oblivion-remastered")
-            self.assertEqual(r32["types"], 2)
-            self.assertEqual(r64["types"], 2)
+            self.assertEqual(r32["types"], 3)
+            self.assertEqual(r64["types"], 3)
+
+            # Enum extraction verified (LF_ENUM + LF_ENUMERATE)
+            en = facts.lookup_type(facts_dir, "FormType", project="fnv-x360")["type"]
+            self.assertEqual(en["kind"], "enum")
+            self.assertEqual([(f["name"], f["offset"]) for f in en["fields"]], [("kFormType_None", "0"), ("kFormType_NPC", "42")])
 
             # Single-type lookup confirms base inheritance, array count, and LF_INDEX continuation fields
             t32 = facts.lookup_type(facts_dir, "NiNode", project="fnv-x360")["type"]
@@ -287,10 +307,35 @@ class PdbImporterTests(unittest.TestCase):
             self.assertIn("SHIFT +0x8", html)
             self.assertIn('data-copy-table-md="type-diff-grid"', html)
 
-            st, mcp_out = app.execute_tool("facts_type_diff", {"name": "NiNode"}, None)
+            st, mcp_out = app.execute_tool("facts_type_diff", {"name": "NiNode", "flatten": True}, None)
             self.assertEqual(st, 200)
             self.assertEqual(mcp_out["matched_count"], 2)
-            self.assertEqual(mcp_out["status_counts"]["SHIFTED"], 2)
+            self.assertTrue(mcp_out["flatten"])
+            flat_names = [r["field"] for r in mcp_out["field_rows"]]
+            self.assertIn("m_uiRefCount", flat_names)
+            self.assertIn("m_pkParent", flat_names)
+
+            # C++ header generator (MCP + CLI) emits flattened bases, padding gaps, and static_asserts
+            st_h, hdr_out = app.execute_tool("facts_header", {"name": "NiNode", "project": "fnv-x360", "flatten": True}, None)
+            self.assertEqual(st_h, 200)
+            cpp = hdr_out["header_cpp"]
+            self.assertIn("struct NiNode {", cpp)
+            self.assertIn("// --- NiObject ---", cpp)
+            self.assertIn("m_uiRefCount;", cpp)
+            self.assertIn("float m_vPos[3];", cpp)
+            self.assertIn('static_assert(sizeof(NiNode) == 0x20', cpp)
+            self.assertIn('static_assert(offsetof(NiNode, m_uiRefCount) == 0x4', cpp)
+
+            # Enum header generation
+            st_e, ehdr = app.execute_tool("facts_header", {"name": "FormType", "project": "fnv-x360"}, None)
+            self.assertEqual(st_e, 200)
+            self.assertIn("enum FormType : int", ehdr["header_cpp"])
+            self.assertIn("kFormType_NPC = 42,", ehdr["header_cpp"])
+
+            # CLI odl header --facts writes .h cleanly
+            out_h = root / "NiNode.h"
+            self.assertEqual(cli.main(["header", "NiNode", "--project", "fnv-x360", "--facts", str(facts_dir), "--out", str(out_h)]), 0)
+            self.assertIn("static_assert(sizeof(NiNode) == 0x20", out_h.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
