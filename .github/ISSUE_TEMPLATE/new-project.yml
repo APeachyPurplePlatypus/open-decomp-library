@@ -1,0 +1,37 @@
+name: Add a Project Shelf / Clean-Room Symbol Atlas
+description: Add a project profile (`profiles/projects/<id>.json`) or public symbol importer support.
+title: "[Project] "
+labels: ["project-shelf"]
+body:
+  - type: input
+    id: repo
+    attributes:
+      label: Public decompilation repository URL
+      placeholder: "https://github.com/org/project-decomp"
+    validations:
+      required: true
+  - type: input
+    id: compiler
+    attributes:
+      label: Primary compiler(s) & build flags
+      placeholder: "e.g. mips/ido-5.3 (-O2 -mips2) or ppc/mwcc-2.4.7 (-O4,p)"
+    validations:
+      required: true
+  - type: dropdown
+    id: format
+    attributes:
+      label: Public symbol map format
+      options:
+        - "decomp-toolkit (dtk symbols.txt + splits.txt)"
+        - "n64splat (symbol_addrs.txt)"
+        - "pret (ld_script.ld / .sym)"
+        - "Switch CSV / file_list.yml"
+        - "units.json / objdiff report / linker .map"
+        - "Other (describe below)"
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Middleware, license & notes
+      placeholder: "List shared middleware (Gamebryo, Havok, Scaleform, Dolphin SDK, JSystem, libultra, sead, m4a, etc.) and symbol file license."

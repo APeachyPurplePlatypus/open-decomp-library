@@ -1,0 +1,29 @@
+name: Submit a Clean-Room Compiler Quirk Probe
+description: Share a minimal, original A/B C/C++ snippet proving a compiler codegen rule.
+title: "[Probe] "
+labels: ["probe", "compiler-quirk"]
+body:
+  - type: markdown
+    attributes:
+      value: "**Clean-Room Rule:** Never paste copyrighted game code, binary bytes, hex dumps, or retail disassembly listings. Keep snippets minimal (<= 20 lines) and original."
+  - type: input
+    id: toolchain
+    attributes:
+      label: Toolchain & Flags
+      placeholder: "e.g. ppc/mwcc-2.4.7  |  -O4,p -fp hard -fp_contract on vs off"
+    validations:
+      required: true
+  - type: textarea
+    id: snippet
+    attributes:
+      label: Minimal Clean-Room A/B Snippet (or `odl prove` JSON)
+      placeholder: "Paste clean-room C/C++ Side A vs Side B (or a shareable https://odl.hashemlabs.com/playground?job=... permalink)."
+    validations:
+      required: true
+  - type: textarea
+    id: fix
+    attributes:
+      label: Actionable Fix for Decompers
+      placeholder: "What source idiom or compiler flag resolves this mismatch?"
+    validations:
+      required: true

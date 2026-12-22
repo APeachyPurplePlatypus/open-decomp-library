@@ -1,0 +1,29 @@
+name: Request a Compiler Toolchain
+description: Propose a new open-source or drop-in compiler toolchain for ODL's air-gapped verification farm.
+title: "[Compiler] "
+labels: ["compiler", "enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: "ODL never hosts proprietary binaries in Git or public Docker images — open-source compilers build from source in `Dockerfile.checker`, while legacy compilers mount via a user-supplied `/toolchains:ro` volume."
+  - type: input
+    id: slug
+    attributes:
+      label: Proposed toolchain slug
+      placeholder: "e.g. arm/mwccarm-2.0, mips/ps2-ee-gcc, ppc/ghs-wiiu"
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Target platform & ISA pack
+      placeholder: "e.g. Nintendo DS (arm-gcc), PS2 (mips-gcc), Wii U (ppc-mwcc)"
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Driver flags, upstream source/runner & example decomp projects
+      placeholder: "Include open-source repo URL or runner requirements (wibo / qemu-user / native ELF) and typical release build flags."
+    validations:
+      required: true

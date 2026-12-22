@@ -21,7 +21,7 @@ import urllib.error
 import urllib.parse
 from typing import Any
 
-from . import backup as backupm, bisect as bisectm, brief as briefm, c2_passes as c2pm, facts as factsm, isa as isam, mcp as mcpm, passes as passm, playground as pgm, probe as probem, profiles as profm, store, ui, web_auth as authm
+from . import backup as backupm, bisect as bisectm, brief as briefm, c2_passes as c2pm, facts as factsm, isa as isam, mcp as mcpm, openapi as openapim, passes as passm, playground as pgm, probe as probem, profiles as profm, store, ui, web_auth as authm
 
 READ_TOOLS = {
     "whoami", "list_sections", "list_claims", "get_claim", "find_fix",
@@ -828,7 +828,7 @@ class LibraryApp:
     <a class="pip-cell cert" href="/catalog"><span>VERIFIED</span><strong>{mc_cnt}/{c_cnt}</strong></a>
     <a class="pip-cell" href="/roadmaps"><span>ROADMAPS</span><strong>{r_cnt:02d}</strong></a>
     {f'<a class="pip-cell good" href="/facts"><span>SYMBOLS</span><strong>{facts_cnt:,}</strong></a>' if facts_cnt is not None else f'<a class="pip-cell" href="/sections"><span>SECTIONS</span><strong>{s_cnt:02d}</strong></a>'}
-    <span class="pip-cell grow"><a href="/playground">PLAYGROUND</a> · <a href="/workers">WORKERS</a> · <a href="/passes">PASS ATLAS</a> · <a href="/c2-passes">C2 PASSES</a> · <a href="/skill.md">SKILL.MD</a> · <a href="/feed.xml">ATOM</a> · <a href="/export/bundle.json">SYNC BUNDLE</a> · <a href="/start.md">MCP /mcp</a></span>
+    <span class="pip-cell grow"><a href="/playground">PLAYGROUND</a> · <a href="/workers">WORKERS</a> · <a href="/passes">PASS ATLAS</a> · <a href="/c2-passes">C2 PASSES</a> · <a href="/docs">API / OPENAPI</a> · <a href="/skill.md">SKILL.MD</a> · <a href="/feed.xml">ATOM</a> · <a href="/export/bundle.json">SYNC BUNDLE</a> · <a href="/start.md">MCP /mcp</a></span>
   </div>
   <div class="pip-subfoot">
     <span>THE OPEN DECOMPILATION LIBRARY // PROFILE {ui.esc(p.id).upper()} // ZERO-LEAK CLEAN ROOM</span>
@@ -992,6 +992,7 @@ class LibraryApp:
             {"kind": "page", "title": "Cross-Project Middleware Twin Matcher", "sub": "/facts/twins · align identical methods across games & consoles", "href": "/facts/twins"},
             {"kind": "page", "title": "c2.dll Compiler-Pass Cross-Links (Why Did MSVC Do That?)", "sub": "/c2-passes · 12 MSVC backend passes", "href": "/c2-passes"},
             {"kind": "page", "title": "Zero-Leak Search & Diff Analyzer", "sub": "/search · client-side multi-ISA diff", "href": "/search"},
+            {"kind": "page", "title": "API Reference & OpenAPI 3.1 Schema", "sub": "/docs · /openapi.json · REST & MCP endpoint index", "href": "/docs"},
         ]
         for p in c2pm.C2_PASSES:
             items.append({
@@ -3131,6 +3132,37 @@ class LibraryApp:
         )
         return self._page(f"Layout Diff: {name_q}", body, "facts", theme, density, user=user)
 
+    def render_api_docs(self, theme: str, density: str, *, user: dict[str, Any] | None = None) -> bytes:
+        spec = openapim.build_openapi_spec(self.base_url)
+        rows = []
+        for path_k, methods in spec["paths"].items():
+            for meth, meta in methods.items():
+                tags = ", ".join(meta.get("tags") or [])
+                auth_badge = '<span class="pill warn">BEARER</span>' if meta.get("security") else '<span class="pill ok">PUBLIC</span>'
+                rows.append(
+                    f"<tr><td><span class='pill sec mono'>{ui.esc(meth.upper())}</span></td>"
+                    f"<td class='mono'><strong>{ui.esc(path_k)}</strong></td>"
+                    f"<td>{auth_badge}</td>"
+                    f"<td class='small muted'>{ui.esc(tags)}</td>"
+                    f"<td class='small'>{ui.esc(meta.get('summary') or '')}</td></tr>"
+                )
+        body = (
+            '<div class="head"><div><h1>REST &amp; Streamable HTTP MCP API Reference</h1>'
+            '<div class="sub">Zero-leak public read API, air-gapped Playground &amp; Matrix, Symbol Atlas, and JSON-RPC 2.0 MCP endpoints.</div></div>'
+            '<div class="side"><a class="btn primary sm" href="/openapi.json">OpenAPI 3.1 JSON &rarr;</a><a class="btn sm" href="/start.md">start.md</a><a class="btn sm" href="/skill.md">SKILL.md</a></div></div>'
+            '<div class="card"><header><h2>Quick Agent &amp; CLI Setup</h2><span class="pill ok">NO API KEY FOR READS</span></header><div class="body">'
+            f'<pre class="code mono">claude mcp add --transport http odl-commons {ui.esc(self.base_url.rstrip("/"))}/mcp\n'
+            f'codex mcp add odl-commons --url {ui.esc(self.base_url.rstrip("/"))}/mcp\n'
+            f'opencode mcp add --global --url {ui.esc(self.base_url.rstrip("/"))}/mcp odl-commons\n'
+            'pip install open-decomp-library &amp;&amp; odl doctor</pre>'
+            '</div></div>'
+            '<div class="card"><header><h2>All Endpoints</h2>'
+            f'<span class="small muted">{len(rows)} endpoints · OpenAPI {ui.esc(spec["openapi"])}</span></header><div class="body"><div class="tablewrap">'
+            '<table class="grid" data-sort><thead><tr><th>Method</th><th>Path</th><th>Auth</th><th>Group</th><th>Summary</th></tr></thead>'
+            f'<tbody>{"".join(rows)}</tbody></table></div></div></div>'
+        )
+        return self._page("API Docs", body, "start", theme, density, user=user)
+
     def render_atom_feed(self, section_slug: str = "") -> bytes:
         conn = self._conn()
         try:
@@ -3485,6 +3517,13 @@ def make_handler(app: LibraryApp):
 
             if path == "/skill.md":
                 return self._send(200, render_skill_md().encode("utf-8"), "text/markdown; charset=utf-8", [("Cache-Control", "public, max-age=300")])
+
+            if path == "/openapi.json":
+                return self._send_json(200, openapim.build_openapi_spec(app.base_url), [("Cache-Control", "public, max-age=300")])
+
+            if path == "/docs":
+                user, _ = app.current_session(self.headers)
+                return self._send(200, app.render_api_docs(theme, density, user=user), "text/html; charset=utf-8")
 
             if path == "/rubric":
                 if "application/json" in (self.headers.get("Accept") or ""):

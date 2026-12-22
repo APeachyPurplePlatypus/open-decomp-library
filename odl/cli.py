@@ -343,6 +343,142 @@ def _cmd_header(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_doctor(args: argparse.Namespace) -> int:
+    import urllib.request
+
+    base = (args.url or os.environ.get("ODL_URL") or "https://odl.hashemlabs.com").rstrip("/")
+    key = (os.environ.get("ODL_API_KEY") or "").strip()
+    ua = f"odl-doctor/{__version__}"
+    report: dict[str, object] = {
+        "odl_version": __version__,
+        "python": sys.version.split()[0],
+        "url": base,
+        "api_key_set": bool(key),
+        "checks": {},
+    }
+    checks: dict[str, object] = {}
+    all_ok = True
+
+    # 1. Local toolchains
+    reg = tcm.discover_toolchains(config_path=args.toolchains)
+    checks["local_toolchains"] = {"ok": True, "count": len(reg), "ids": sorted(reg.keys())}
+
+    # 2. Remote /healthz
+    try:
+        req = urllib.request.Request(f"{base}/healthz", headers={"Accept": "application/json", "User-Agent": ua})
+        with urllib.request.urlopen(req, timeout=15) as r:
+            hz = json.loads(r.read().decode("utf-8"))
+        checks["healthz"] = {"ok": bool(hz.get("ok")), "claims": hz.get("claims"), "machine_verified": hz.get("machine_verified"), "sections": hz.get("sections")}
+        if not hz.get("ok"):
+            all_ok = False
+    except Exception as e:
+        checks["healthz"] = {"ok": False, "error": str(e)}
+        all_ok = False
+
+    # 3. Remote /mcp initialize + tools/list
+    try:
+        mreq = urllib.request.Request(
+            f"{base}/mcp",
+            data=json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}}).encode("utf-8"),
+            headers={"Content-Type": "application/json", "Accept": "application/json", "User-Agent": ua},
+            method="POST",
+        )
+        with urllib.request.urlopen(mreq, timeout=15) as r:
+            mr = json.loads(r.read().decode("utf-8"))
+        sinfo = ((mr.get("result") or {}).get("serverInfo") or {})
+        mreq2 = urllib.request.Request(
+            f"{base}/mcp",
+            data=json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}).encode("utf-8"),
+            headers={"Content-Type": "application/json", "Accept": "application/json", "User-Agent": ua},
+            method="POST",
+        )
+        with urllib.request.urlopen(mreq2, timeout=15) as r2:
+            tlist = ((json.loads(r2.read().decode("utf-8")).get("result") or {}).get("tools") or [])
+        checks["mcp"] = {"ok": bool(sinfo.get("name")), "server": sinfo.get("name"), "version": sinfo.get("version"), "tools": len(tlist)}
+    except Exception as e:
+        checks["mcp"] = {"ok": False, "error": str(e)}
+        all_ok = False
+
+    # 4. Live worker farm
+    try:
+        wreq = urllib.request.Request(f"{base}/api/v1/workers", headers={"Accept": "application/json", "User-Agent": ua})
+        with urllib.request.urlopen(wreq, timeout=15) as r:
+            wr = json.loads(r.read().decode("utf-8"))
+        checks["workers"] = {"ok": True, "online_compilers": wr.get("online_compilers", 0)}
+    except Exception as e:
+        checks["workers"] = {"ok": False, "error": str(e)}
+
+    # 5. Optional API key auth check via whoami (never prints key!)
+    if key:
+        try:
+            areq = urllib.request.Request(
+                f"{base}/api/v1/whoami",
+                data=b"{}",
+                headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}", "User-Agent": ua},
+                method="POST",
+            )
+            with urllib.request.urlopen(areq, timeout=15) as r:
+                ar = json.loads(r.read().decode("utf-8"))
+            checks["auth"] = {"ok": bool(ar.get("ok")), "login": ((ar.get("actor") or {}).get("login") or ar.get("login") or "")}
+        except Exception as e:
+            checks["auth"] = {"ok": False, "error": str(e)}
+            all_ok = False
+
+    report["checks"] = checks
+    report["ok"] = all_ok
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        print(f"ODL Doctor v{__version__}  (Python {report['python']} · {base})")
+        for k, v in checks.items():
+            mark = "OK  " if (isinstance(v, dict) and v.get("ok")) else "FAIL"
+            detail = ", ".join(f"{dk}={dv}" for dk, dv in (v.items() if isinstance(v, dict) else []) if dk != "ok")
+            print(f"  [{mark}] {k:<18} {detail}")
+        if not key:
+            print("  [INFO] ODL_API_KEY unset — read-only MCP/CLI works; set ODL_API_KEY to post applied/record-match/claims.")
+    return 0 if all_ok else 1
+
+
+def _cmd_applied(args: argparse.Namespace) -> int:
+    url = (args.url or os.environ.get("ODL_URL") or "https://odl.hashemlabs.com").strip()
+    key = (os.environ.get("ODL_API_KEY") or "").strip()
+    if not key:
+        print("odl applied requires ODL_API_KEY in the environment (mint one at /keys).", file=sys.stderr)
+        return 2
+    verdict = "no effect" if args.verdict == "no-effect" else args.verdict
+    payload = {
+        "id": args.claim_id,
+        "target": args.target,
+        "verdict": verdict,
+        "note": args.note or "",
+        "model": args.model,
+        "harness": args.harness,
+    }
+    res = checkerm._api_call(url, "applied", payload, key)
+    print(json.dumps(res, indent=2))
+    return 0 if res.get("ok") else 1
+
+
+def _cmd_record_match(args: argparse.Namespace) -> int:
+    url = (args.url or os.environ.get("ODL_URL") or "https://odl.hashemlabs.com").strip()
+    key = (os.environ.get("ODL_API_KEY") or "").strip()
+    if not key:
+        print("odl record-match requires ODL_API_KEY in the environment (mint one at /keys).", file=sys.stderr)
+        return 2
+    claims = [c.strip() for c in (args.claims or "").split(",") if c.strip()]
+    payload = {
+        "target": args.target,
+        "technique": args.technique,
+        "verdict": args.verdict,
+        "claims": claims,
+        "model": args.model,
+        "harness": args.harness,
+    }
+    res = checkerm._api_call(url, "record_match", payload, key)
+    print(json.dumps(res, indent=2))
+    return 0 if res.get("ok") else 1
+
+
 def _cmd_probe(args: argparse.Namespace) -> int:
     paths = probem.load_probe_files(args.path)
     if not paths:
@@ -835,6 +971,29 @@ def main(argv: list[str] | None = None) -> int:
     p_hd.add_argument("--out", default="", help="Write generated .h file to this path")
     p_hd.add_argument("--json", action="store_true", help="Emit JSON metadata + header")
 
+    p_doc = sub.add_parser("doctor", help="Check local toolchains, live ODL health, MCP connectivity, workers & optional API key")
+    p_doc.add_argument("--url", default=os.environ.get("ODL_URL", "https://odl.hashemlabs.com"))
+    p_doc.add_argument("--toolchains", default=None, help="Optional local toolchains.json path")
+    p_doc.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
+
+    p_app = sub.add_parser("applied", help="Record whether an ODL claim helped match a function (closes empirical hit-rate loop)")
+    p_app.add_argument("claim_id", help="ODL claim ID (e.g. L0001)")
+    p_app.add_argument("--target", required=True, help="Target ref (0x<hex> or unit:<obj>::<sym>)")
+    p_app.add_argument("--verdict", required=True, choices=["MATCH", "closer", "no-effect", "no effect"])
+    p_app.add_argument("--note", default="", help="Clean-room prose note (no game code/ASM)")
+    p_app.add_argument("--model", required=True, help="Model attribution (e.g. claude-sonnet-5-5, gpt-6.2-astra, human)")
+    p_app.add_argument("--harness", default="odl-cli", help="Harness attribution (e.g. claude-code, codex-cli, human)")
+    p_app.add_argument("--url", default=os.environ.get("ODL_URL", "https://odl.hashemlabs.com"))
+
+    p_rm = sub.add_parser("record-match", help="Record a verified clean-room match summary linked to contributing ODL claim IDs")
+    p_rm.add_argument("--target", required=True, help="Target ref (0x<hex> or unit:<obj>::<sym>)")
+    p_rm.add_argument("--technique", required=True, help="Clean-room prose summary of what matched the function")
+    p_rm.add_argument("--verdict", default="MATCH", choices=["MATCH", "closer"])
+    p_rm.add_argument("--claims", default="", help="Comma-separated contributing claim IDs (e.g. L0001,L0012)")
+    p_rm.add_argument("--model", required=True, help="Model attribution")
+    p_rm.add_argument("--harness", default="odl-cli", help="Harness attribution")
+    p_rm.add_argument("--url", default=os.environ.get("ODL_URL", "https://odl.hashemlabs.com"))
+
     p_prv = sub.add_parser("prove", help="One-command clean-room A/B probe authoring: compile -> synthesize regexes -> validate -> write/submit")
     p_prv.add_argument("--toolchain", required=True, help="Target toolchain slug (e.g. x64/msvc-17.00, ppc/mwcc-2.4.7, mips/ido-5.3, arm/agbcc)")
     p_prv.add_argument("--source-a", required=True, help="Side A C/C++ file path or inline clean-room source")
@@ -967,6 +1126,12 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_bisect(args)
     if args.cmd == "header":
         return _cmd_header(args)
+    if args.cmd == "doctor":
+        return _cmd_doctor(args)
+    if args.cmd == "applied":
+        return _cmd_applied(args)
+    if args.cmd == "record-match":
+        return _cmd_record_match(args)
     if args.cmd == "prove":
         return _cmd_prove(args)
     if args.cmd == "init":
