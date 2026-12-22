@@ -210,6 +210,74 @@ class CrossProjectTwinMatcherTests(unittest.TestCase):
             p = profiles.load_profile(pid)
             self.assertEqual(p.default_isa, "ppc-mwcc")
 
+    def test_n64_splat_and_gba_pret_importers_and_console_twins(self):
+        con_dir = self.root / "n64_gba_facts"
+        con_dir.mkdir()
+
+        # 1. N64 splat: single file + directory with multiple symbol_addrs*.txt
+        pm_txt = self.root / "pm_symbol_addrs.txt"
+        pm_txt.write_text(
+            "osSendMesg = 0x8002A100; // type:func size:0x14C\n"
+            "osCreateThread = 0x8002B200; // type:func size:0xC0\n"
+            "func_8002C000 = 0x8002C000; // type:func\n"
+            "gBattleStatus = 0x800DC070; // type:data size:0x40\n",
+            encoding="utf-8",
+        )
+        ys_dir = self.root / "yoshi_splat"
+        ys_dir.mkdir()
+        (ys_dir / "symbol_addrs.txt").write_text("Main_ThreadEntry = 0x80069000; // type:func\n", encoding="utf-8")
+        (ys_dir / "symbol_addrs_libultra.txt").write_text(
+            "osTvType = 0x80000300; // size:0x4\n"
+            "osSendMesg = 0x80082210; // size:0x14C defined:true\n"
+            "osCreateThread = 0x80083100; // size:0xC0\n",
+            encoding="utf-8",
+        )
+        r_pm = importers.import_splat_symbols(pm_txt, con_dir / "papermario.sqlite3", project_name="papermario", toolchain="mips/gcc")
+        r_ys = importers.import_splat_symbols(ys_dir, con_dir / "yoshis-story.sqlite3", project_name="yoshis-story", toolchain="mips/ido-5.3")
+        self.assertEqual(r_pm["functions"], 3)
+        self.assertEqual(r_pm["globals"], 1)
+        self.assertEqual(r_ys["functions"], 3)
+        self.assertEqual(r_ys["globals"], 1)
+
+        tw_n64 = facts.find_twins(con_dir, "osSendMesg", min_projects=2)
+        self.assertEqual(tw_n64["twin_count"], 1)
+        self.assertEqual(set(tw_n64["twins"][0]["projects"].keys()), {"papermario", "yoshis-story"})
+        self.assertEqual(tw_n64["twins"][0]["projects"]["yoshis-story"]["address"], "0x80082210")
+
+        # 2. GBA pret: .sym file mode + repo ld_script.ld directory mode
+        fr_sym = self.root / "pokefirered.sym"
+        fr_sym.write_text(
+            "080002ac T AgbMain\n"
+            "081dd010 T m4aSoundInit\n"
+            "02000000 B gHeap\n",
+            encoding="utf-8",
+        )
+        em_repo = self.root / "pokeemerald_repo"
+        (em_repo / "src").mkdir(parents=True)
+        (em_repo / "ld_script.ld").write_text(
+            "SECTIONS { .text : { src/main.o(.text); src/m4a.o(.text); } }\n",
+            encoding="utf-8",
+        )
+        (em_repo / "src" / "main.c").write_text("void AgbMain(void)\n{\n    return;\n}\n", encoding="utf-8")
+        (em_repo / "src" / "m4a.s").write_text("\tthumb_func_start m4aSoundInit\nm4aSoundInit:\n\tbx lr\n", encoding="utf-8")
+
+        r_fr = importers.import_pret_symbols(fr_sym, con_dir / "pokefirered.sqlite3", project_name="pokefirered")
+        r_em = importers.import_pret_symbols(em_repo, con_dir / "pokeemerald.sqlite3", project_name="pokeemerald")
+        self.assertEqual(r_fr["functions"], 2)
+        self.assertEqual(r_fr["globals"], 1)
+        self.assertEqual(r_em["functions"], 2)
+        self.assertEqual(r_em["units"], 2)
+
+        tw_gba = facts.find_twins(con_dir, "m4aSoundInit", min_projects=2)
+        self.assertEqual(tw_gba["twin_count"], 1)
+        self.assertEqual(set(tw_gba["twins"][0]["projects"].keys()), {"pokefirered", "pokeemerald"})
+
+        # Verify all 6 new N64 & GBA project profiles load cleanly
+        for pid in ("papermario", "sf64", "yoshis-story"):
+            self.assertEqual(profiles.load_profile(pid).default_isa, "mips-ido")
+        for pid in ("pokeemerald", "pokefirered", "zeldaret-tmc"):
+            self.assertEqual(profiles.load_profile(pid).default_isa, "arm-gcc")
+
 
 if __name__ == "__main__":
     unittest.main()

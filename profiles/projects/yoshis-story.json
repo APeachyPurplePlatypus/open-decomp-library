@@ -1,0 +1,34 @@
+{
+  "id": "yoshis-story",
+  "title": "Yoshi's Story (N64) Shelf",
+  "subtitle": "The Open Decompilation Library — N64 MIPS Profile (SGI IDO 5.3 / libultra)",
+  "mode": "project",
+  "public_read": true,
+  "default_isa": "mips-ido",
+  "isa_packs": ["mips-ido"],
+  "inherits_sections": ["mips/ido-5.3", "mips/ido"],
+  "oracles": ["byte-match", "asm-contrast"],
+  "upstream_repo": "decompals/yoshis-story",
+  "sections": [
+    {"slug": "mips/ido-5.3", "kind": "toolchain", "title": "SGI IDO 5.3", "arch": "mips", "compiler": "ido", "version": "5.3", "isa_pack": "mips-ido", "parent_slug": "mips/ido"},
+    {"slug": "proj/yoshis-story", "kind": "project", "title": "Yoshi's Story (N64 US)", "arch": "mips", "compiler": "ido", "version": "5.3", "isa_pack": "mips-ido", "parent_slug": "mips/ido-5.3"}
+  ],
+  "flag_variants": {
+    "default": "-O2 -mips2 -non_shared -G 0",
+    "accepted": [
+      "-O2 -mips2 -non_shared -G 0",
+      "-O1 -mips2 -non_shared -G 0"
+    ]
+  },
+  "policy": {
+    "forbidden_note": "Never post N64 ROM bytes, retail assets, or disassembly listings. Clean-room C idioms and public decompals/yoshis-story splat symbol metadata only."
+  },
+  "rubric": {
+    "version": "yoshis-story-v1",
+    "summary": "Clean-room verification rubric for Yoshi's Story (N64 US, SGI IDO 5.3).",
+    "checks": [
+      {"id": "YS-1", "severity": "blocker", "title": "IDO 5.3 exact codegen", "rule": "Matches SGI IDO 5.3 codegen, delay-slot scheduling, and libultra ABI."},
+      {"id": "YS-2", "severity": "blocker", "title": "Clean-room provenance", "rule": "Zero retail ROM bytes or disassembly; public decompals/yoshis-story symbol names only."}
+    ]
+  }
+}

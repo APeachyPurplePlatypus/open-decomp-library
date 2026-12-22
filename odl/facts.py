@@ -110,6 +110,12 @@ _PROJECT_TITLES = {
     "fnv-x360": "Fallout: New Vegas (Xbox 360)",
     "oblivion-remastered": "Oblivion Remastered (2025 x64)",
     "spore-2008": "Spore (2008-02 VC7.1)",
+    "papermario": "Paper Mario (N64)",
+    "sf64": "Star Fox 64 (N64)",
+    "yoshis-story": "Yoshi's Story (N64)",
+    "pokeemerald": "Pokemon Emerald (GBA)",
+    "pokefirered": "Pokemon FireRed (GBA)",
+    "zeldaret-tmc": "Zelda: The Minish Cap (GBA)",
 }
 
 
@@ -591,6 +597,10 @@ TWIN_PRESETS: tuple[dict[str, str], ...] = (
     {"label": "JSystem JKRHeap", "query": "JKRHeap", "family": "Nintendo JSystem"},
     {"label": "Dolphin GXSet", "query": "GXSet", "family": "Dolphin SDK"},
     {"label": "Dolphin OSCreateThread", "query": "OSCreateThread", "family": "Dolphin SDK"},
+    {"label": "N64 libultra osSendMesg", "query": "osSendMesg", "family": "N64 libultra"},
+    {"label": "N64 libultra osCreateThread", "query": "osCreateThread", "family": "N64 libultra"},
+    {"label": "GBA m4aSound", "query": "m4aSound", "family": "GBA Audio / pret"},
+    {"label": "GBA AgbMain", "query": "AgbMain", "family": "GBA / pret"},
 )
 
 _CALL_CONV_RE = re.compile(

@@ -1,0 +1,34 @@
+{
+  "id": "papermario",
+  "title": "Paper Mario (N64) Shelf",
+  "subtitle": "The Open Decompilation Library — N64 MIPS Profile (GCC 2.8.1 / libultra)",
+  "mode": "project",
+  "public_read": true,
+  "default_isa": "mips-ido",
+  "isa_packs": ["mips-ido"],
+  "inherits_sections": ["mips/gcc", "mips/ido-5.3", "mips/ido"],
+  "oracles": ["byte-match", "asm-contrast"],
+  "upstream_repo": "pmret/papermario",
+  "sections": [
+    {"slug": "mips/gcc", "kind": "toolchain", "title": "MIPS GCC (N64 / PS1 / PS2)", "arch": "mips", "compiler": "gcc", "isa_pack": "mips-ido"},
+    {"slug": "proj/papermario", "kind": "project", "title": "Paper Mario (N64 US)", "arch": "mips", "compiler": "gcc", "isa_pack": "mips-ido", "parent_slug": "mips/gcc"}
+  ],
+  "flag_variants": {
+    "default": "-O2 -G0 -mips2 -mabi=32 -fno-PIC",
+    "accepted": [
+      "-O2 -G0 -mips2 -mabi=32 -fno-PIC",
+      "-O1 -G0 -mips2 -mabi=32 -fno-PIC"
+    ]
+  },
+  "policy": {
+    "forbidden_note": "Never post N64 ROM bytes, retail assets, or disassembly listings. Clean-room C idioms and public pmret/papermario splat symbol metadata only."
+  },
+  "rubric": {
+    "version": "papermario-v1",
+    "summary": "Clean-room verification rubric for Paper Mario (N64 US, GCC 2.8.1 + libultra).",
+    "checks": [
+      {"id": "PM-1", "severity": "blocker", "title": "MIPS codegen parity", "rule": "Matches delay-slot fill, branch polarity, and register allocation under the target MIPS compiler."},
+      {"id": "PM-2", "severity": "blocker", "title": "Clean-room provenance", "rule": "Zero retail ROM bytes or disassembly; public pmret/papermario symbol names only."}
+    ]
+  }
+}

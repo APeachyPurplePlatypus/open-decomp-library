@@ -1589,4 +1589,334 @@ def import_pdb(
     return res
 
 
+# ---------------------------------------------------------------------------- N64 splat & GBA pret Console Symbol Importers (v0.4.0)
+
+_SPLAT_SYM_LINE = re.compile(
+    r"^\s*([A-Za-z_.$?][A-Za-z0-9_.$?]*)\s*=\s*(?:0x)?([0-9A-Fa-f]{4,16})\s*;?(.*)$"
+)
+_SPLAT_KV_RE = re.compile(r"\b([a-zA-Z_]+)\s*:\s*([^\s;,]+)")
+_SPLAT_LIBULTRA_PFX = ("os", "__os", "gu", "al", "sp", "bzero", "bcopy", "bcmp")
+
+
+def import_splat_symbols(
+    input_path: str | pathlib.Path,
+    dest_facts_db: str | pathlib.Path,
+    *,
+    project_name: str = "n64-splat",
+    toolchain: str = "mips/ido-5.3",
+    credit: str = "",
+) -> dict[str, Any]:
+    """Import N64 `n64splat` `symbol_addrs.txt` (single file or directory of `symbol_addrs*.txt`) into read-only `facts.sqlite3`.
+
+    Purely clean-room metadata (symbol names, virtual addresses, byte sizes, and segment/unit tags — zero ROM bytes or ASM).
+    """
+    p = pathlib.Path(input_path)
+    if p.is_dir():
+        files = sorted(fp for fp in p.glob("symbol_addrs*.txt") if fp.is_file())
+        if not files:
+            files = sorted(fp for fp in p.glob("*.txt") if fp.is_file())
+        src_label = f"{project_name}/splat"
+    else:
+        files = [p]
+        src_label = f"{project_name}/{p.name}"
+
+    functions: list[dict[str, Any]] = []
+    globals_: list[dict[str, Any]] = []
+    unit_counts: dict[str, int] = {}
+    seen_fn_refs: set[str] = set()
+    seen_glob_refs: set[str] = set()
+
+    for fp in files:
+        stem = fp.stem
+        for raw in fp.read_text(encoding="utf-8", errors="replace").splitlines():
+            line = raw.strip()
+            if not line or line.startswith(("//", "#", "/*", "*")):
+                continue
+            m = _SPLAT_SYM_LINE.match(line)
+            if not m:
+                continue
+            sym_name, addr_hex, tail = m.group(1).strip(), m.group(2), m.group(3)
+            try:
+                addr_int = int(addr_hex, 16)
+            except ValueError:
+                continue
+            addr_str = f"0x{addr_int:08x}"
+
+            kv = {k.lower(): v for k, v in _SPLAT_KV_RE.findall(tail)}
+            sym_type = kv.get("type", "").lower()
+            size_val: int | None = None
+            if "size" in kv:
+                try:
+                    size_val = int(kv["size"], 0)
+                except ValueError:
+                    size_val = None
+
+            if sym_type in ("func", "function"):
+                is_fn = True
+            elif sym_type in ("data", "object", "rodata", "bss", "sdata", "sbss", "string", "asciz", "bin"):
+                is_fn = False
+            else:
+                # Infer cleanly when type: is omitted (e.g. libultra symbol_addrs_libultra.txt)
+                is_data_name = (
+                    sym_name.startswith(("D_", "RO_", "L80", "jtbl_", "lbl_", "g_", "s_", "B_"))
+                    or (len(sym_name) >= 2 and sym_name[0] in ("g", "s") and sym_name[1].isupper())
+                    or sym_name in ("osTvType", "osRomBase", "osResetType", "osAppNMIBuffer", "osMemSize", "osRomType")
+                )
+                is_fn = not is_data_name
+
+            unit = kv.get("section") or kv.get("segment") or (
+                "libultra" if ("libultra" in stem.lower() or sym_name.startswith(_SPLAT_LIBULTRA_PFX)) else stem
+            )
+
+            if is_fn:
+                if addr_str in seen_fn_refs:
+                    continue
+                seen_fn_refs.add(addr_str)
+                tier = "low" if re.match(r"^(?:func|sub|fn)_[0-9A-Fa-f]+$", sym_name) else "high"
+                functions.append({
+                    "target_ref": addr_str,
+                    "address": addr_str,
+                    "size": size_val,
+                    "name": sym_name,
+                    "unit": unit,
+                    "module": project_name,
+                    "toolchain": toolchain,
+                    "tier": tier,
+                    "source": src_label,
+                    "cite": f"// @ {addr_str} ({project_name} splat)",
+                })
+                unit_counts[unit] = unit_counts.get(unit, 0) + 1
+            else:
+                if re.match(r"^(?:D_|L80|lbl_|jtbl_|RO_|B_)[0-9A-Fa-f]+$", sym_name):
+                    continue
+                if addr_str in seen_glob_refs:
+                    continue
+                seen_glob_refs.add(addr_str)
+                globals_.append({
+                    "target_ref": addr_str,
+                    "name": sym_name,
+                    "type": sym_type or "data",
+                    "section": kv.get("section") or ".data",
+                    "unit": unit,
+                    "tier": "high",
+                    "source": src_label,
+                })
+
+    units_out = [
+        {
+            "unit": u,
+            "module": project_name,
+            "source_file": "",
+            "toolchain": toolchain,
+            "flags": [],
+            "defines": [],
+            "function_count": cnt,
+        }
+        for u, cnt in sorted(unit_counts.items())
+        if cnt > 0
+    ]
+
+    return factsm.build_facts_db(
+        dest_facts_db,
+        meta={
+            "source": src_label,
+            "credit": credit or f"Public N64 splat symbol table ({project_name})",
+            "profile": project_name,
+        },
+        functions=functions,
+        units=units_out,
+        globals_=globals_,
+    )
+
+
+_PRET_NM_LINE = re.compile(r"^\s*(?:0x)?([0-9A-Fa-f]{7,8})\s+([TtBbDdRrWwAa])\s+([A-Za-z_.$][A-Za-z0-9_.$]*)\s*$")
+_PRET_NOGBA_LINE = re.compile(r"^\s*(?:0x)?([0-9A-Fa-f]{7,8})\s+(?:([0-9A-Fa-f]{1,8})\s+)?([A-Za-z_.$][A-Za-z0-9_.$]*)\s*$")
+_PRET_LD_OBJ = re.compile(r"([A-Za-z0-9_./-]+\.o)\s*\(\s*\.text")
+_PRET_ASM_FN = re.compile(r"^\s*(?:thumb_func_start|arm_func_start|non_word_aligned_thumb_func_start)\s+([A-Za-z_][A-Za-z0-9_]*)\b")
+_PRET_C_FN = re.compile(
+    r"^(?:(?:static|inline|NAKED|UNUSED|ARM_FUNC|THUMB_FUNC|extern|IWRAM_CODE|EWRAM_CODE)\s+)*"
+    r"(?:(?:const|unsigned|signed|struct|enum|union)\s+)*"
+    r"[A-Za-z_][A-Za-z0-9_]*[\s\*]+"
+    r"([A-Za-z_][A-Za-z0-9_]*)\s*\([^;{}]*\)\s*\{",
+    re.MULTILINE,
+)
+_C_KEYWORDS = frozenset({"if", "for", "while", "switch", "return", "sizeof", "else", "do", "typedef", "struct", "union", "enum"})
+
+
+def import_pret_symbols(
+    input_path: str | pathlib.Path,
+    dest_facts_db: str | pathlib.Path,
+    *,
+    project_name: str = "pret-gba",
+    toolchain: str = "arm/agbcc",
+    credit: str = "",
+) -> dict[str, Any]:
+    """Import GBA `pret` symbols into read-only `facts.sqlite3`.
+
+    Accepts EITHER:
+      - A NO$GBA `.sym` / GNU `nm` symbol file (extracting exact `0x08xxxxxx` GBA ROM addresses & EWRAM/IWRAM globals), OR
+      - A public `pret` repository directory (reading `ld_script.ld` / `linker.ld` `.o` units and scanning ONLY
+        public C/ASM function names into clean-room `unit:<obj>::<sym>` metadata — zero source code stored).
+    """
+    p = pathlib.Path(input_path)
+    functions: list[dict[str, Any]] = []
+    globals_: list[dict[str, Any]] = []
+    unit_counts: dict[str, int] = {}
+
+    if p.is_file():
+        src_label = f"{project_name}/{p.name}"
+        seen_fn: set[str] = set()
+        seen_gl: set[str] = set()
+        for raw in p.read_text(encoding="utf-8", errors="replace").splitlines():
+            line = raw.strip()
+            if not line or line.startswith(("#", ";", "//")):
+                continue
+            m_nm = _PRET_NM_LINE.match(line)
+            if m_nm:
+                addr_int = int(m_nm.group(1), 16)
+                kind_ch = m_nm.group(2)
+                sym = m_nm.group(3)
+                sz = None
+                is_fn = kind_ch in ("T", "t")
+            else:
+                m_ng = _PRET_NOGBA_LINE.match(line)
+                if not m_ng:
+                    continue
+                addr_int = int(m_ng.group(1), 16)
+                sz = int(m_ng.group(2), 16) if m_ng.group(2) else None
+                sym = m_ng.group(3)
+                is_fn = 0x08000000 <= addr_int < 0x0A000000
+            if sym.startswith(("$", ".", "_08")):
+                continue
+            addr_str = f"0x{addr_int:08x}"
+            if is_fn:
+                if addr_str in seen_fn:
+                    continue
+                seen_fn.add(addr_str)
+                tier = "low" if re.match(r"^(?:sub|fn|func)_[0-9A-Fa-f]+$", sym) else "high"
+                unit = "m4a" if sym.lower().startswith("m4a") else ("agbsyscall" if sym in ("SoftReset", "Sqrt", "VBlankIntrWait", "CpuSet", "CpuFastSet", "LZ77UnCompWram", "LZ77UnCompVram") else "rom")
+                functions.append({
+                    "target_ref": addr_str,
+                    "address": addr_str,
+                    "size": sz,
+                    "name": sym,
+                    "unit": unit,
+                    "module": project_name,
+                    "toolchain": toolchain,
+                    "tier": tier,
+                    "source": src_label,
+                    "cite": f"// @ {addr_str} ({project_name} sym)",
+                })
+                unit_counts[unit] = unit_counts.get(unit, 0) + 1
+            else:
+                if addr_str in seen_gl:
+                    continue
+                seen_gl.add(addr_str)
+                sec = ".ewram" if 0x02000000 <= addr_int < 0x02040000 else (".iwram" if 0x03000000 <= addr_int < 0x03008000 else ".data")
+                globals_.append({
+                    "target_ref": addr_str,
+                    "name": sym,
+                    "type": "data",
+                    "section": sec,
+                    "unit": sec.lstrip("."),
+                    "tier": "high",
+                    "source": src_label,
+                })
+    elif p.is_dir():
+        src_label = f"{project_name}/ld_script"
+        # Collect ordered .o units from ld_script.ld or linker.ld (fallback: scan src/)
+        ordered_units: list[str] = []
+        seen_u: set[str] = set()
+        for ld_name in ("ld_script.ld", "linker.ld"):
+            ld_p = p / ld_name
+            if ld_p.is_file():
+                for m in _PRET_LD_OBJ.finditer(ld_p.read_text(encoding="utf-8", errors="replace")):
+                    u = m.group(1).strip()
+                    if u not in seen_u:
+                        seen_u.add(u)
+                        ordered_units.append(u)
+                break
+        if not ordered_units:
+            for root_sub in ("src", "asm"):
+                sd = p / root_sub
+                if sd.is_dir():
+                    for fp in sorted(sd.rglob("*")):
+                        if fp.suffix in (".c", ".s") and fp.is_file():
+                            rel = fp.relative_to(p).as_posix()
+                            u = rel[:-2] + ".o"
+                            if u not in seen_u:
+                                seen_u.add(u)
+                                ordered_units.append(u)
+
+        seen_refs: set[str] = set()
+        for u in ordered_units:
+            stem = u[:-2] if u.endswith(".o") else u
+            # Locate corresponding .c or .s file (strictly reading symbol names, never storing bodies)
+            cands = [p / f"{stem}.c", p / f"{stem}.s"]
+            if stem.startswith("src/"):
+                cands.append(p / ("asm/" + stem[4:] + ".s"))
+            found_fp = next((c for c in cands if c.is_file()), None)
+            if found_fp is None:
+                continue
+            txt = found_fp.read_text(encoding="utf-8", errors="replace")
+            syms_here: list[str] = []
+            if found_fp.suffix == ".s":
+                for ln in txt.splitlines():
+                    ma = _PRET_ASM_FN.match(ln)
+                    if ma:
+                        syms_here.append(ma.group(1))
+            else:
+                for mc in _PRET_C_FN.finditer(txt):
+                    nm = mc.group(1)
+                    if nm not in _C_KEYWORDS and not nm.startswith("__"):
+                        syms_here.append(nm)
+            for sym in syms_here:
+                tref = f"unit:{u}::{sym}"
+                if tref in seen_refs:
+                    continue
+                seen_refs.add(tref)
+                tier = "low" if re.match(r"^(?:sub|fn|func)_[0-9A-Fa-f]+$", sym) else "high"
+                functions.append({
+                    "target_ref": tref,
+                    "address": "",
+                    "size": None,
+                    "name": sym,
+                    "unit": u,
+                    "module": project_name,
+                    "toolchain": toolchain,
+                    "tier": tier,
+                    "source": src_label,
+                    "cite": f"// src: {project_name} {u}::{sym}",
+                })
+                unit_counts[u] = unit_counts.get(u, 0) + 1
+    else:
+        raise FileNotFoundError(f"pret symbol source not found: {input_path}")
+
+    units_out = [
+        {
+            "unit": u,
+            "module": project_name,
+            "source_file": (u[:-2] + ".c") if u.endswith(".o") else "",
+            "toolchain": toolchain,
+            "flags": [],
+            "defines": [],
+            "function_count": cnt,
+        }
+        for u, cnt in sorted(unit_counts.items())
+        if cnt > 0
+    ]
+
+    return factsm.build_facts_db(
+        dest_facts_db,
+        meta={
+            "source": src_label,
+            "credit": credit or f"Public GBA pret symbol index ({project_name})",
+            "profile": project_name,
+        },
+        functions=functions,
+        units=units_out,
+        globals_=globals_,
+    )
+
+
 

@@ -1,0 +1,34 @@
+{
+  "id": "pokeemerald",
+  "title": "Pokemon Emerald (GBA) Shelf",
+  "subtitle": "The Open Decompilation Library — GBA ARM7TDMI Thumb Profile (pret/agbcc)",
+  "mode": "project",
+  "public_read": true,
+  "default_isa": "arm-gcc",
+  "isa_packs": ["arm-gcc"],
+  "inherits_sections": ["arm/agbcc", "arm/old-agbcc", "arm/gcc"],
+  "oracles": ["byte-match", "asm-contrast"],
+  "upstream_repo": "pret/pokeemerald",
+  "sections": [
+    {"slug": "arm/agbcc", "kind": "toolchain", "title": "pret/agbcc (GBA Thumb GCC 2.9)", "arch": "arm", "compiler": "agbcc", "isa_pack": "arm-gcc"},
+    {"slug": "proj/pokeemerald", "kind": "project", "title": "Pokemon Emerald (GBA)", "arch": "arm", "compiler": "agbcc", "isa_pack": "arm-gcc", "parent_slug": "arm/agbcc"}
+  ],
+  "flag_variants": {
+    "default": "-O2 -mthumb-interwork -fhex-asm",
+    "accepted": [
+      "-O2 -mthumb-interwork -fhex-asm",
+      "-O1 -mthumb-interwork -fhex-asm"
+    ]
+  },
+  "policy": {
+    "forbidden_note": "Never post GBA ROM bytes, retail assets, or disassembly listings. Clean-room C idioms and public pret/pokeemerald unit/symbol metadata only."
+  },
+  "rubric": {
+    "version": "pokeemerald-v1",
+    "summary": "Clean-room verification rubric for Pokemon Emerald (GBA, pret/agbcc).",
+    "checks": [
+      {"id": "PE-1", "severity": "blocker", "title": "agbcc Thumb exact codegen", "rule": "Matches pret/agbcc Thumb lsl/asr/lsr width extensions, literal pools, and register order."},
+      {"id": "PE-2", "severity": "blocker", "title": "Clean-room provenance", "rule": "Zero retail ROM bytes or disassembly; public pret/pokeemerald symbol names only."}
+    ]
+  }
+}

@@ -1,0 +1,35 @@
+{
+  "id": "sf64",
+  "title": "Star Fox 64 (N64) Shelf",
+  "subtitle": "The Open Decompilation Library — N64 MIPS Profile (SGI IDO 5.3 / libultra)",
+  "mode": "project",
+  "public_read": true,
+  "default_isa": "mips-ido",
+  "isa_packs": ["mips-ido"],
+  "inherits_sections": ["mips/ido-5.3", "mips/ido"],
+  "oracles": ["byte-match", "asm-contrast"],
+  "upstream_repo": "sonicdcer/sf64",
+  "sections": [
+    {"slug": "mips/ido", "kind": "toolchain", "title": "SGI IDO MIPS (N64)", "arch": "mips", "compiler": "ido", "isa_pack": "mips-ido"},
+    {"slug": "mips/ido-5.3", "kind": "toolchain", "title": "SGI IDO 5.3", "arch": "mips", "compiler": "ido", "version": "5.3", "isa_pack": "mips-ido", "parent_slug": "mips/ido"},
+    {"slug": "proj/sf64", "kind": "project", "title": "Star Fox 64 (N64)", "arch": "mips", "compiler": "ido", "version": "5.3", "isa_pack": "mips-ido", "parent_slug": "mips/ido-5.3"}
+  ],
+  "flag_variants": {
+    "default": "-O2 -mips2 -non_shared -G 0",
+    "accepted": [
+      "-O2 -mips2 -non_shared -G 0",
+      "-O1 -mips2 -non_shared -G 0"
+    ]
+  },
+  "policy": {
+    "forbidden_note": "Never post N64 ROM bytes, retail assets, or disassembly listings. Clean-room C idioms and public sonicdcer/sf64 splat symbol metadata only."
+  },
+  "rubric": {
+    "version": "sf64-v1",
+    "summary": "Clean-room verification rubric for Star Fox 64 (N64, SGI IDO 5.3).",
+    "checks": [
+      {"id": "SF64-1", "severity": "blocker", "title": "IDO 5.3 exact codegen", "rule": "Matches SGI IDO 5.3 MIPS-II instruction schedule, delay slots, and float temporaries."},
+      {"id": "SF64-2", "severity": "blocker", "title": "Clean-room provenance", "rule": "Zero retail ROM bytes or disassembly; public sonicdcer/sf64 symbol names only."}
+    ]
+  }
+}
