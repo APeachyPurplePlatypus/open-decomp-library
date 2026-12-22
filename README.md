@@ -3,14 +3,14 @@
 [![PyPI](https://img.shields.io/pypi/v/open-decomp-library?style=flat-square&logo=pypi&logoColor=white)](https://pypi.org/project/open-decomp-library/)
 [![CI](https://img.shields.io/github/actions/workflow/status/chaosen3/open-decomp-library/ci.yml?style=flat-square&label=CI)](https://github.com/chaosen3/open-decomp-library/actions)
 [![GHCR](https://img.shields.io/badge/GHCR-amd64%20%7C%20arm64-2496ED?style=flat-square&logo=docker&logoColor=white)](https://github.com/chaosen3/open-decomp-library/pkgs/container/open-decomp-library)
-[![Verified Probes](https://img.shields.io/badge/verified%20probes-206%2F206-22c55e?style=flat-square)](https://odl.hashemlabs.com/catalog)
+[![Verified Probes](https://img.shields.io/badge/verified%20probes-209%2F209-22c55e?style=flat-square)](https://odl.hashemlabs.com/catalog)
 [![Live Compilers](https://img.shields.io/badge/live%20compilers-26-38bdf8?style=flat-square)](https://odl.hashemlabs.com/workers)
 [![Runtime Deps](https://img.shields.io/badge/runtime%20deps-0%20(stdlib)-a855f7?style=flat-square)](https://pypi.org/project/open-decomp-library/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-eab308?style=flat-square)](LICENSE)
 
-An open, zero-dependency, compiler-verified knowledge base, interactive air-gapped 26-compiler A/B playground & flag bisector, zero-leak compiler fingerprinter (`odl fingerprint`), multi-compiler backend pass atlas (`/passes`), one-command probe authoring CLI (`odl prove`), cross-project PC & console middleware twin matcher (`/facts/twins`), daily-driver CLI companion (`odl watch`, `odl decompme`), and Streamable HTTP MCP server for matching decompilation.
+An open, zero-dependency, compiler-verified knowledge base, interactive air-gapped 26-compiler A/B playground & flag bisector, zero-leak compiler fingerprinter (`odl fingerprint`) & automated flag bisector (`odl bisect`), multi-compiler backend pass atlas (`/passes`), one-command probe authoring CLI (`odl prove`), cross-game PDB struct layout comparator (`/facts/types/diff`), cross-project PC & console middleware twin matcher (`/facts/twins`), daily-driver CLI companion (`odl watch`, `odl decompme`), and Streamable HTTP MCP server for matching decompilation.
 
-**Live Commons:** [odl.hashemlabs.com](https://odl.hashemlabs.com) · [Playground & Matrix (`/playground`)](https://odl.hashemlabs.com/playground) · [Multi-Compiler Pass Atlas (`/passes`)](https://odl.hashemlabs.com/passes) · [Cross-Project Twins (`/facts/twins`)](https://odl.hashemlabs.com/facts/twins) · [Live 26-Compiler Farm (`/workers`)](https://odl.hashemlabs.com/workers) · [Zero-Leak Diff Analyzer (`/search`)](https://odl.hashemlabs.com/search) · [Agent Bootstrap (`/start.md`)](https://odl.hashemlabs.com/start.md)
+**Live Commons:** [odl.hashemlabs.com](https://odl.hashemlabs.com) · [Playground & Matrix (`/playground`)](https://odl.hashemlabs.com/playground) · [Multi-Compiler Pass Atlas (`/passes`)](https://odl.hashemlabs.com/passes) · [Struct Layout Diff (`/facts/types/diff`)](https://odl.hashemlabs.com/facts/types/diff) · [Cross-Project Twins (`/facts/twins`)](https://odl.hashemlabs.com/facts/twins) · [Live 26-Compiler Farm (`/workers`)](https://odl.hashemlabs.com/workers) · [Zero-Leak Diff Analyzer (`/search`)](https://odl.hashemlabs.com/search) · [Agent Bootstrap (`/start.md`)](https://odl.hashemlabs.com/start.md)
 
 ---
 
@@ -21,8 +21,13 @@ Compile one clean-room snippet across 2–8 compiler generations or flag sets on
 
 ![ODL Multi-Compiler Matrix & Zero-Leak Local Compiler Fingerprinter](docs/screenshots/matrix-fingerprinter.png)
 
+### Cross-Game Struct Layout Diff (`/facts/types/diff`)
+Compare C++ struct/class sizes, base inheritance, and member byte-offset shifts (`MATCH`, `SHIFT +0x..`, `UNIQUE`) side-by-side across 32-bit x86, Xbox 360 PowerPC, and 64-bit engine generations — parsed purely in stdlib Python from PDB TPI Stream 2 (`331,559+` indexed structs/classes):
+
+![ODL Cross-Game Struct Layout Diff](docs/screenshots/type-diff-live.png)
+
 ### Cross-Project Middleware Twin Matcher (`/facts/twins`)
-Align shared **Gamebryo, Havok, Scaleform, Creation Engine, Dolphin SDK, and Nintendo JSystem** symbols side-by-side across **496,840+ functions** in **9 mounted PC & GameCube symbol databases** (with pure-Python MSVC & CodeWarrior C++ demangling and 1-click **Copy Markdown**):
+Align shared **Gamebryo, Havok, Scaleform, Creation Engine, Dolphin SDK, Nintendo JSystem, N64 `libultra`, and GBA `m4a`/`agbcc`** symbols side-by-side across **1.45M+ functions** in **20 mounted PC & console symbol databases** (with pure-Python MSVC & CodeWarrior C++ demangling and 1-click **Copy Markdown**):
 
 ![ODL Cross-Project Middleware Twin Matcher](docs/screenshots/cross-project-twins.png)
 
@@ -32,8 +37,9 @@ Align shared **Gamebryo, Havok, Scaleform, Creation Engine, Dolphin SDK, and Nin
 
 - **Zero external runtime dependencies:** pure Python standard library (`3.10+`) + SQLite WAL + progressive-enhancement JS under a strict CSP (`script-src 'self'; style-src 'self'`, zero inline scripts/styles, zero external CDNs).
 - **Clean-room & zero-leak by architecture:** binary bytes and retail disassembly **never leave your machine**. `odl diff`, `odl watch`, `odl decompme`, `odl fingerprint`, browser `/search`, and the `/playground` Local Target Fingerprinter keep all target ASM strictly local — only fixed ISA symptom/pattern vocabulary words or clean-room snippets ever cross the wire. Symbol maps live in separate read-only `facts.sqlite3` files (`mode=ro`, `PRAGMA query_only=ON`) with atomic swaps and instant takedown.
-- **Mechanically verified synthetic probes (`206` shipped probes, 100% live-verified):** compiler and middleware codegen claims are proven with minimal, self-contained, clean-room A/B C/C++ snippets compiled directly against real toolchains — no copyrighted binaries required.
-- **Zero-Leak Compiler & Flag Fingerprinter (`odl fingerprint` + browser `/playground`):** identify which compiler version and optimization flags produced a target function without uploading a single byte of target disassembly (supports both remote air-gapped matrix sweeps and `--offline` local compilation).
+- **Mechanically verified synthetic probes (`209` shipped probes, 100% live-verified):** compiler and middleware codegen claims are proven with minimal, self-contained, clean-room A/B C/C++ snippets compiled directly against real toolchains — no copyrighted binaries required.
+- **Zero-Leak Compiler Fingerprinter (`odl fingerprint`) & Automated Flag Bisector (`odl bisect`):** identify which compiler version and minimal optimization flags produced a target function without uploading a single byte of target disassembly (supports both remote air-gapped matrix sweeps and `--offline` local compilation).
+- **Pure-Python PDB TPI Reader & Cross-Game Struct Layout Diff (`odl import-facts --format pdb`, `/facts/types/diff`, MCP `facts_type_diff`):** extracts functions, units, globals, and complete TPI Stream 2 C++ struct/class layouts (both classic and MSVC 2019/2022 `LF_CLASS2`/`LF_STRUCTURE2`) using Python's stdlib only, plus generic clean-room console symbol importers (`--format dtk`, `--format splat`, `--format pret`).
 - **Multi-Compiler Backend Pass Atlas (`/passes`, `/c2-passes`, MCP `list_compiler_passes`):** maps empirically verified claims across **6 compiler backends** (**37 passes** total: MSVC `c2.dll` linked to 10,326 MS-PDB symbols, Xbox 360 Xenon MSVC, CodeWarrior PPC `mwcc`, SGI IDO MIPS `cfe`/`uopt`/`ugen`/`as1`, GBA `pret/agbcc` GCC 2.95 RTL, and Modern GCC/LLVM) directly to "Why Did `<Compiler>` Do That?" insight cards on every claim and Playground run.
 - **One-Command Probe Authoring (`odl prove`):** turn any clean-room A/B experiment into a validated `odl.probe.v1` JSON (or live `POST /api/v1/post_claim` submission) with auto-synthesized regex assertions, ISA symptoms, and pass attribution — using either the remote 26-compiler farm or `--local` offline compilers.
 - **Disassembler & `objdiff` Zero-Leak Bridges (`integrations/`):** drop-in Ghidra (`Ctrl+Shift+O`), IDA Pro (`Ctrl+Shift+O`), and `objdiff-cli` companion scripts that extract only abstract ISA symptoms locally.
@@ -53,7 +59,7 @@ Align shared **Gamebryo, Havok, Scaleform, Creation Engine, Dolphin SDK, and Nin
   - **ARM / ARM64:** `arm/agbcc` & `arm/old-agbcc` (authentic GBA `pret/agbcc` GCC 2.95 · Pokémon/Zelda), `arm/gcc` (GBA/NDS/Embedded), `aarch64/clang` & `aarch64/gcc` (Nintendo Switch / ARM64) *(plus drop-in discovery for `arm/mwccarm`)*
   - **MIPS:** `mips/ido-5.3` (N64 · SM64), `mips/ido-6.2` (N64 · Mid-Era IRIX), `mips/ido-7.1` (N64 · OoT / Majora's Mask), `mips/gcc` (PS1/PS2/PSP)
   - **SuperH / 68k:** `sh4/gcc` (Sega Dreamcast/Saturn), `m68k/gcc` (Sega Mega Drive/Genesis/Amiga)
-- **16 Project Profiles (`profiles/projects/`):** Fallout 4, Fallout: New Vegas, FNV SugarBombs Portboard (`wowjinxy/fnv_decomp`), Fallout 3, TES IV: Oblivion, Spore, Neverwinter Nights 2 (Project Aesir), Neverwinter Nights 1 (Aurora), MSVC 2012 Backend (`c2.dll`), Saints Row IV (Re-Elected), Super Smash Bros. Melee (`doldecomp/melee`), Zelda: Twilight Princess (`zeldaret/tp`), Zelda: The Wind Waker (`zeldaret/tww`), **GTA IV Xbox 360 (`OZORDI/LibertyRecomp`, `STATIC RECOMP`)**, plus Official GPLv2 Source References (`SOURCE REF`): Jedi Knight II: Jedi Outcast & Jedi Knight: Jedi Academy (`JACoders/OpenJK`).
+- **24 Project Profiles (`profiles/projects/`):** Fallout 4, Fallout: New Vegas (PC & Xbox 360), FNV SugarBombs Portboard (`wowjinxy/fnv_decomp`), Fallout 3, TES IV: Oblivion, Oblivion Remastered (2025 x64), Spore, Neverwinter Nights 2 (Project Aesir), Neverwinter Nights 1 (Aurora), MSVC 2012 Backend (`c2.dll`), Saints Row IV (PC Win32 & Re-Elected), Super Smash Bros. Melee (`doldecomp/melee`), Zelda: Twilight Princess (`zeldaret/tp`), Zelda: The Wind Waker (`zeldaret/tww`), Paper Mario (`pmret/papermario`), Star Fox 64 (`sonicdcer/sf64`), Yoshi's Story (`decompals/yoshis-story`), Pokémon Emerald (`pret/pokeemerald`), Pokémon FireRed (`pret/pokefirered`), Zelda: The Minish Cap (`zeldaret/tmc`), **GTA IV Xbox 360 (`OZORDI/LibertyRecomp`, `STATIC RECOMP`)**, plus Official GPLv2 Source References (`SOURCE REF`): Jedi Knight II: Jedi Outcast & Jedi Knight: Jedi Academy (`JACoders/OpenJK`).
 
 ---
 
@@ -68,9 +74,10 @@ odl isa list
 odl profile list
 odl toolchains
 
-# 1. Zero-leak compiler & flag fingerprinter (0 target ASM bytes uploaded!)
+# 1. Zero-leak compiler & flag fingerprinter + automated flag bisector (0 target ASM bytes uploaded!)
 odl fingerprint --list-suites
 odl fingerprint snippet.cpp --target target.asm --suite x86-msvc --show-diff
+odl bisect snippet.cpp --target target.asm --toolchain x64/msvc-17.00 --show-diff
 
 # 2. One-command clean-room probe authoring (compiles via farm or --local, synthesizes regexes, validates)
 odl prove --toolchain ppc/mwcc-2.4.7 \

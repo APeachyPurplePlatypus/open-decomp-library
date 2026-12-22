@@ -638,10 +638,12 @@ class LibraryApp:
                     "family": passm.detect_claim_family(c) or "",
                     "passes": passm.match_claim_passes(c, max_passes=5),
                 }
+            pid_q = str(data.get("pass_id") or "")
             return passm.build_pass_atlas(
                 store.list_claims(conn, {"limit": 500}),
                 family=str(data.get("family") or ""),
-                pass_id=str(data.get("pass_id") or ""),
+                pass_id=pid_q,
+                max_claims_per_pass=0 if pid_q else 6,
             )
         raise store.StoreError(404, f"unknown read tool {tool!r}")
 

@@ -658,7 +658,13 @@ def match_claim_passes(claim: dict[str, Any], *, max_passes: int = 3) -> list[di
     ]
 
 
-def build_pass_atlas(claims: list[dict[str, Any]], *, family: str = "", pass_id: str = "") -> dict[str, Any]:
+def build_pass_atlas(
+    claims: list[dict[str, Any]],
+    *,
+    family: str = "",
+    pass_id: str = "",
+    max_claims_per_pass: int = 0,
+) -> dict[str, Any]:
     """Build the multi-compiler backend pass atlas populated with matching live ODL claims."""
     fam_filter = family.strip().lower()
     pid_filter = pass_id.strip().lower()
@@ -711,6 +717,7 @@ def build_pass_atlas(claims: list[dict[str, Any]], *, family: str = "", pass_id:
             continue
         fam = FAMILY_BY_ID[p.family]
         clist = pass_claims[p.id]
+        shown_claims = clist[:max_claims_per_pass] if (max_claims_per_pass > 0 and not pid_filter) else clist
         passes_out.append({
             "id": p.id,
             "family": p.family,
@@ -737,7 +744,7 @@ def build_pass_atlas(claims: list[dict[str, Any]], *, family: str = "", pass_id:
             "symptoms": list(p.symptoms),
             "patterns": list(p.patterns),
             "claim_count": len(clist),
-            "claims": clist,
+            "claims": shown_claims,
             "href": f"/passes#{p.id}",
         })
 

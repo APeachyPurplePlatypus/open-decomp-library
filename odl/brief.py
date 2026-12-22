@@ -108,6 +108,21 @@ def brief_one(
                     "fields": fields if len(fields) <= MAX_FIELDS_INLINE else [],
                     "header": ty.get("header", ""),
                 }
+            elif fn.get("class_name") and facts_path:
+                # Surface sibling-game PDB struct layouts as a non-authoritative cross-game hint
+                try:
+                    td = factsm.diff_type_layouts(facts_path, fn["class_name"])
+                    if td.get("matched_count"):
+                        type_info = {
+                            "name": fn["class_name"],
+                            "sibling_layouts_available": [
+                                {"project": p["project"], "size": p["size"], "size_hex": p["size_hex"], "fields": p["field_count"]}
+                                for p in td["projects"]
+                            ],
+                            "hint": f"No type record in {fres.get('project')}; call facts_type_diff(name={fn['class_name']!r}) to inspect sibling-game PDB layouts.",
+                        }
+                except store.StoreError:
+                    pass
         except store.StoreError as e:
             identity = {"note": e.message}
 

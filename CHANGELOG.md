@@ -2,6 +2,26 @@
 
 All notable changes to **The Open Decompilation Library (`odl`)** are documented in this file.
 
+## [0.4.0] — 2026-12-22
+
+Major PDB type intelligence, automated zero-leak flag bisection, and N64/GBA console symbol expansion release for **The Open Decompilation Library (`odl`)**.
+
+### Pure-Python PDB TPI Stream 2 Struct/Class Layout Reader & Cross-Game Struct Layout Diff (`/facts/types/diff`)
+- Extended **`odl/pdb_reader.py`** (`read_pdb_types`, zero external dependencies) with a fast two-pass **CodeView TPI Stream 2** parser supporting both classic (`LF_CLASS`/`LF_STRUCTURE`/`LF_UNION`) and MSVC 2019/2022 (`LF_CLASS2`/`LF_STRUCTURE2`/`LF_UNION2`) aggregate records, `LF_FIELDLIST`, `LF_INDEX` continuations, `LF_BCLASS`/`LF_VBCLASS` inheritance, `LF_MEMBER`, `LF_POINTER`, `LF_MODIFIER`, `LF_ARRAY`, `LF_BITFIELD`, and `LF_ENUM`.
+- Added **Cross-Game Struct Layout Diff** (`facts.diff_type_layouts`, `GET /facts/types/diff`, `GET /api/v1/facts/type_diff`, MCP `facts_type_diff`) aligning struct sizes, inheritance bases, and per-member byte-offset shifts (`MATCH`, `SHIFT +0x..`, `TYPE DIFF`, `UNIQUE`) side-by-side across mounted PDB databases (`331,559+` C++ struct/class layouts across `fnv-x360`, `spore-2008`, `saints-row-4`, and `oblivion-remastered`) with strict-CSP 1-click **Copy Markdown**.
+
+### Automated Zero-Leak Compiler Flag Bisector (`odl bisect`)
+- Added **`odl/bisect.py`** and the **`odl bisect`** CLI subcommand: runs batched coordinate-descent flag bisection across curated mutually-exclusive switch groups (MSVC x64/x86/Xenon, CodeWarrior PPC, SGI IDO MIPS, GBA `agbcc`, GCC/Clang) via the air-gapped Matrix API or `--offline` locally, scoring target ASM **100% locally (`0 bytes uploaded`)**, stopping immediately on `100% EXACT MATCH`, and pruning redundant flags into the minimal matching flag string.
+
+### N64 (`splat`) & GBA (`pret`) Symbol Atlas & Console Twins
+- Added clean-room **`import_splat_symbols`** (`odl import-facts --format splat`) for N64 `n64splat` `symbol_addrs*.txt` tables and **`import_pret_symbols`** (`odl import-facts --format pret`) supporting both NO$GBA/GNU `nm` `.sym` files and public `pret` `ld_script.ld` unit-symbol metadata (including Allman & K&R C signatures and `thumb_func_start`/`arm_func_start` ASM labels — zero source stored).
+- Added **6 new console project shelves (`18 → 24` profiles)**: `papermario`, `sf64`, `yoshis-story` (N64 MIPS `libultra` twins: `osSendMesg`, `osRecvMesg`, `osCreateThread`) and `pokeemerald`, `pokefirered`, `zeldaret-tmc` (GBA `agbcc` twins: `AgbMain`, `m4aSoundInit`, `m4aSoundMain`, `CreateSprite`).
+
+### MCP Agent UX Improvements (From Live Claude Code Dogfooding)
+- Added graceful token-level fuzzy fallback to `find_fix` when callers pass natural symptom slugs (e.g. `eh-unwind`, `reg-order`) instead of exact ISA pack IDs, strictly ranked below exact symptom/pattern hits.
+- Bounded per-pass claim lists in MCP `list_compiler_passes` (unless `pass_id` is specified) so agent context stays compact without temp-file spilling.
+- Added cross-game `sibling_layouts_available` hints inside `brief()` when a function's class has PDB type layouts in sibling mounted games.
+
 ## [0.3.1] — 2026-12-22
 
 - **Pure-Python Zero-Dependency MSF 7.0 PDB Reader (`odl/pdb_reader.py`, `odl import-facts --format pdb`):** extracts functions, byte sizes, `.obj` translation units, exact PE section RVAs, globals, and MSVC demangled names from Win32, Win64, and Xbox 360 Xenon PDBs using Python's standard library only (plus MSVC demangling in `--format linker-map`).

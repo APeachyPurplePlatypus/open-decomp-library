@@ -1636,13 +1636,33 @@ def find_fix(conn: sqlite3.Connection, data: dict[str, Any]) -> list[dict[str, A
 
         sym_hits = [s for s in ask_syms if s in csyms]
         pat_hits = [p for p in ask_pats if p in cpats]
-        hay = (c["title"] + " " + c["fix"] + " " + r["body"] + " " + " ".join(c["tags"])).lower()
+        hay = (
+            c["title"] + " " + c["fix"] + " " + r["body"] + " "
+            + " ".join(c["tags"]) + " " + " ".join(c["symptoms"]) + " " + " ".join(c["patterns"])
+        ).lower()
         term_hits = [t for t in ask_terms if t in hay]
 
-        if (ask_syms or ask_pats or ask_terms) and not (sym_hits or pat_hits or term_hits):
+        # Graceful token fallback when a caller/agent passes natural symptom slugs (e.g. "eh-unwind")
+        # that aren't exact ISA pack IDs: ranked strictly below exact symptom/pattern matches.
+        fuzzy_hits: list[str] = []
+        if not sym_hits and not pat_hits and not term_hits and (ask_syms or ask_pats):
+            _stop = {"the", "and", "for", "with", "from", "into", "not"}
+            toks = []
+            for raw_slug in (*ask_syms, *ask_pats):
+                for tok in re.split(r"[-_\s]+", raw_slug):
+                    if len(tok) >= 3 and tok not in _stop and tok not in toks:
+                        toks.append(tok)
+            fuzzy_hits = [t for t in toks if re.search(rf"\b{re.escape(t)}", hay)]
+
+        if (ask_syms or ask_pats or ask_terms) and not (sym_hits or pat_hits or term_hits or fuzzy_hits):
             continue
 
-        score = float(len(sym_hits)) + 0.3 * len(pat_hits) + min(0.3, 0.1 * len(term_hits))
+        score = (
+            float(len(sym_hits))
+            + 0.3 * len(pat_hits)
+            + min(0.3, 0.1 * len(term_hits))
+            + min(0.5, 0.2 * len(fuzzy_hits))
+        )
         why = []
         if sym_hits:
             why.append(f"symptoms: {', '.join(sym_hits)}")
@@ -1650,6 +1670,8 @@ def find_fix(conn: sqlite3.Connection, data: dict[str, Any]) -> list[dict[str, A
             why.append(f"patterns: {', '.join(pat_hits)}")
         if term_hits:
             why.append(f"terms: {', '.join(term_hits)}")
+        if fuzzy_hits:
+            why.append(f"fuzzy: {', '.join(fuzzy_hits)}")
 
         # Section affinity boost (exact toolchain > parent toolchain)
         if ask_sec and ask_sec in csecs:
