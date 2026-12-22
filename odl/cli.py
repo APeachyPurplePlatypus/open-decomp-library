@@ -565,7 +565,7 @@ def _cmd_prove(args: argparse.Namespace) -> int:
         print(f"prove error: {e}", file=sys.stderr)
         return 1
     if args.json:
-        print(json.dumps(res, indent=2, ensure_ascii=False))
+        print(json.dumps(res, indent=2, ensure_ascii=False, default=lambda o: getattr(o, "__dict__", str(o))))
     else:
         print(provem.format_prove_report(res))
     return 0

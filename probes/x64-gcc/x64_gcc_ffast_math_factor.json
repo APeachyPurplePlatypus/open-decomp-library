@@ -23,21 +23,21 @@
     "source_a": "float probe_fn(float a, float b, float c) { return (a * b) + (a * c); }\n",
     "expect": {
       "asm_differs": true,
+      "a_contains": [
+        "\\bv?addss\\b",
+        "\\bv?mulss\\b"
+      ],
       "a_max_count": {
-        "\\bmulss\\b": 1
-      },
-      "b_min_count": {
-        "\\bmulss\\b": 2
+        "\\bv?mulss\\b": 1
       },
       "a_order": [
-        "\\baddss\\b",
-        "\\bmulss\\b"
+        "\\bv?addss\\b",
+        "\\bv?mulss\\b"
       ],
-      "b_order": [
-        "\\bmulss\\b",
-        "\\baddss\\b"
+      "b_contains": [
+        "\\bv?mulss\\b"
       ],
-      "summary": "Side A (-ffast-math) factors into addss then single mulss while Side B (-O2) emits two mulss before addss."
+      "summary": "Side A (-ffast-math) factors into (v)addss then a single (v)mulss while Side B (-O2) emits multiply-first (two mulss or vmulss+vfmadd)."
     },
     "lang": "c",
     "flags_b": "-O2"
