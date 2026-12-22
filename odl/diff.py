@@ -382,6 +382,25 @@ def _norm_regs(row: str, pack: isam.IsaPack) -> str:
     return pack.asm.registers.sub("R", row)
 
 
+_COMMUTATIVE = re.compile(
+    r"^(?:lea|imul|test|xchg|(?:add|and|or|xor|mul)[bwlq]?|v?(?:add|mul|and|or|xor)[ps][sd]|v?p(?:add[bwdq]|and|or|xor)"
+    r"|v?u?comis[sd]|addu|multu?|(?:add|mul)\.[sd]|orr|eor|f(?:add|mul)s?|mullw)\b\.?",
+    re.I,
+)
+
+
+def _operand_swap(l: str, r: str) -> bool:
+    """True when two rows hold the same operands in a different order (`mulss a, b` / `mulss b, a`, `[a+b]` / `[b+a]`)."""
+    if l == r or l.split(" ")[0] != r.split(" ")[0]:
+        return False
+    toks = [sorted(re.findall(r"[^\s,+\[\]()]+", x)) for x in (l, r)]
+    if toks[0] != toks[1]:
+        return False
+    outside = [re.sub(r"\[[^\]]*\]", "[]", x) for x in (l, r)]
+    inside = [[sorted(m.split("+")) for m in re.findall(r"\[([^\]]*)\]", x)] for x in (l, r)]
+    return (outside[0] == outside[1] and inside[0] == inside[1]) or bool(_COMMUTATIVE.match(l))
+
+
 def _moved(a: list[str], b: list[str], pack: isam.IsaPack) -> list[str]:
     for key in (lambda r: r, lambda r: _norm_regs(r, pack)):
         sm = difflib.SequenceMatcher(None, [key(r) for r in a], [key(r) for r in b], autojunk=False)
@@ -982,6 +1001,10 @@ def analyse_diff(text: str, pack: isam.IsaPack, symbol: str = "") -> dict[str, A
     )
     if rswaps:
         add_sym("register-swap", "same mnemonics and structure, only the registers differ", 2 * rswaps)
+
+    oswaps = sum(1 for l, r in pairs if _operand_swap(l, r))
+    if oswaps:
+        add_sym("operand-order", "same instruction and operands, but the operands are in a different order", 2 * oswaps + 1)
 
     # 3. Universal store-order & load-order
     mv = _moved(orig, new, pack) if orig and new and len(orig) + len(new) <= 50 else []

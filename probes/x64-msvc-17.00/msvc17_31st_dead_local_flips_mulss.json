@@ -1,0 +1,50 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "msvc17_31st_dead_local_flips_mulss",
+  "title": "On MSVC 2012 x64, one more unrelated initialised local can flip the operands of a later local * global multiply",
+  "isa": "x64-msvc",
+  "sections": [
+    "x64/msvc-17.00",
+    "x64/msvc"
+  ],
+  "symptoms": [
+    "operand-order",
+    "extent"
+  ],
+  "patterns": [
+    "simd-move"
+  ],
+  "tags": [
+    "msvc",
+    "x64",
+    "symbol-numbering",
+    "operand-order",
+    "mulss",
+    "commutative",
+    "threshold",
+    "large-function"
+  ],
+  "fix": "In a function with many locals, when a mulss loads the global into its own register on one side and folds it as a memory operand on the other, add or remove one earlier initialised local (even a dead one) and re-measure.",
+  "body": "With 30 earlier dead `int dN = N;` locals the product is `movss xmm1, gf; mulss xmm1, xmm0; movaps xmm0, xmm1`. With 31 it is `mulss xmm0, gf`, two instructions shorter. The dead locals emit nothing. Numbers are handed out in blocks of 32, and a later block sorts on the other side of the global. In separate runs parameters counted too: one used float parameter moved the threshold to 30 and two moved it to 29. The same test with t + gf, and with int +, * and ^, showed no change. Background on the mechanism: the MIT-licensed c2scope notes (vs2005-cpp contributors); the behaviour stated here is what this probe measures.",
+  "probe": {
+    "toolchain": "x64/msvc-17.00",
+    "symbol": "probe_fn",
+    "flags": "/O2 /GS- /fp:fast",
+    "source_a": "extern \"C\" { extern float gf; float next(); }\nfloat probe_fn() {\n    int d0 = 0;\n    int d1 = 1;\n    int d2 = 2;\n    int d3 = 3;\n    int d4 = 4;\n    int d5 = 5;\n    int d6 = 6;\n    int d7 = 7;\n    int d8 = 8;\n    int d9 = 9;\n    int d10 = 10;\n    int d11 = 11;\n    int d12 = 12;\n    int d13 = 13;\n    int d14 = 14;\n    int d15 = 15;\n    int d16 = 16;\n    int d17 = 17;\n    int d18 = 18;\n    int d19 = 19;\n    int d20 = 20;\n    int d21 = 21;\n    int d22 = 22;\n    int d23 = 23;\n    int d24 = 24;\n    int d25 = 25;\n    int d26 = 26;\n    int d27 = 27;\n    int d28 = 28;\n    int d29 = 29;\n    float t = next();\n    return t * gf;\n}\n",
+    "source_b": "extern \"C\" { extern float gf; float next(); }\nfloat probe_fn() {\n    int d0 = 0;\n    int d1 = 1;\n    int d2 = 2;\n    int d3 = 3;\n    int d4 = 4;\n    int d5 = 5;\n    int d6 = 6;\n    int d7 = 7;\n    int d8 = 8;\n    int d9 = 9;\n    int d10 = 10;\n    int d11 = 11;\n    int d12 = 12;\n    int d13 = 13;\n    int d14 = 14;\n    int d15 = 15;\n    int d16 = 16;\n    int d17 = 17;\n    int d18 = 18;\n    int d19 = 19;\n    int d20 = 20;\n    int d21 = 21;\n    int d22 = 22;\n    int d23 = 23;\n    int d24 = 24;\n    int d25 = 25;\n    int d26 = 26;\n    int d27 = 27;\n    int d28 = 28;\n    int d29 = 29;\n    int d30 = 30;\n    float t = next();\n    return t * gf;\n}\n",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "^movss\\s+xmm1,\\s*dword ptr gf",
+        "^mulss\\s+xmm1,\\s*xmm0"
+      ],
+      "b_contains": [
+        "^mulss\\s+xmm0,\\s*dword ptr gf"
+      ],
+      "b_absent": [
+        "^mulss\\s+xmm1"
+      ]
+    }
+  }
+}

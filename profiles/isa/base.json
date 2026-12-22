@@ -19,6 +19,20 @@
       ]
     },
     {
+      "id": "operand-order",
+      "help": "same instruction and operands, but the two operands of a commutative operation (or lea base and index) are swapped",
+      "title_keywords": [
+        "operand[\\s_.-]*(?:order|swap\\w*)",
+        "(?:swap\\w*|flip\\w*|revers\\w*)[\\s_.-]*(?:the[\\s_.-]*)?operands?",
+        "\\bcommutative\\b",
+        "\\bbase[\\s_.-]*(?:and|/|vs)?[\\s_.-]*index\\b"
+      ],
+      "body_keywords": [
+        "operand[\\s_.-]*order",
+        "\\bcommutative\\b"
+      ]
+    },
+    {
       "id": "store-order",
       "help": "same memory stores emitted in a different order",
       "title_keywords": [

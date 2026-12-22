@@ -1,0 +1,49 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "msvc17_earlier_inline_flips_later_inline",
+  "title": "On MSVC 2012 x64, adding one earlier inlined call can flip operand order inside a later inlined body",
+  "isa": "x64-msvc",
+  "sections": [
+    "x64/msvc-17.00",
+    "x64/msvc"
+  ],
+  "symptoms": [
+    "operand-order",
+    "inlining"
+  ],
+  "patterns": [
+    "simd-move"
+  ],
+  "tags": [
+    "msvc",
+    "x64",
+    "symbol-numbering",
+    "operand-order",
+    "inlining",
+    "mulss",
+    "threshold",
+    "large-function"
+  ],
+  "fix": "When the operand order differs inside an inlined helper, look at the inlined calls before it: add or remove one, or change whether one of them has its own local, and re-measure.",
+  "body": "Each inlined call here adds one local that emits no code. With 30 of them before `scaled()` the multiply is `mulss xmm1, xmm0`; with 31 it is `mulss xmm0, gf`. Placing the extra calls after `scaled()` changed nothing in a separate run. In small functions the effect needs the count to cross a block of 32 numbers, so it shows up mostly in large ones. Background on the mechanism: the MIT-licensed c2scope notes (vs2005-cpp contributors); the behaviour stated here is what this probe measures.",
+  "probe": {
+    "toolchain": "x64/msvc-17.00",
+    "symbol": "probe_fn",
+    "flags": "/O2 /GS- /fp:fast",
+    "source_a": "extern \"C\" { extern float gf; float next(); }\nstatic __forceinline void pad1() { int pad = 1; }\nstatic __forceinline void pad10() { pad1(); pad1(); pad1(); pad1(); pad1(); pad1(); pad1(); pad1(); pad1(); pad1(); }\nstatic __forceinline float scaled() { float t = next(); return t * gf; }\nfloat probe_fn() {\n    pad10(); pad10(); pad10();\n    return scaled();\n}\n",
+    "source_b": "extern \"C\" { extern float gf; float next(); }\nstatic __forceinline void pad1() { int pad = 1; }\nstatic __forceinline void pad10() { pad1(); pad1(); pad1(); pad1(); pad1(); pad1(); pad1(); pad1(); pad1(); pad1(); }\nstatic __forceinline float scaled() { float t = next(); return t * gf; }\nfloat probe_fn() {\n    pad10(); pad10(); pad10(); pad1();\n    return scaled();\n}\n",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "^mulss\\s+xmm1,\\s*xmm0"
+      ],
+      "b_contains": [
+        "^mulss\\s+xmm0,\\s*dword ptr gf"
+      ],
+      "b_absent": [
+        "^mulss\\s+xmm1"
+      ]
+    }
+  }
+}

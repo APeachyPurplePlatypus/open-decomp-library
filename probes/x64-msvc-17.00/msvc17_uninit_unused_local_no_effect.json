@@ -1,0 +1,42 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "msvc17_uninit_unused_local_no_effect",
+  "title": "On MSVC 2012 x64, unused locals without an initialiser do not shift the numbering of later locals",
+  "isa": "x64-msvc",
+  "sections": [
+    "x64/msvc-17.00",
+    "x64/msvc"
+  ],
+  "symptoms": [
+    "operand-order"
+  ],
+  "patterns": [],
+  "tags": [
+    "msvc",
+    "x64",
+    "symbol-numbering",
+    "operand-order",
+    "null-result",
+    "threshold"
+  ],
+  "fix": "To shift numbering with an extra local, give it an initialiser (int pad = 1;). A bare int pad; is ignored.",
+  "body": "Measured null result: 40 unused `int dN;` declarations before `t * gf` leave the code unchanged, although 31 initialised ones flip the multiply (see msvc17_31st_dead_local_flips_mulss). Background on the mechanism: the MIT-licensed c2scope notes (vs2005-cpp contributors); the behaviour stated here is what this probe measures.",
+  "probe": {
+    "toolchain": "x64/msvc-17.00",
+    "symbol": "probe_fn",
+    "flags": "/O2 /GS- /fp:fast",
+    "source_a": "extern \"C\" { extern float gf; float next(); }\nfloat probe_fn() {\n    float t = next();\n    return t * gf;\n}\n",
+    "source_b": "extern \"C\" { extern float gf; float next(); }\nfloat probe_fn() {\n    int d0;\n    int d1;\n    int d2;\n    int d3;\n    int d4;\n    int d5;\n    int d6;\n    int d7;\n    int d8;\n    int d9;\n    int d10;\n    int d11;\n    int d12;\n    int d13;\n    int d14;\n    int d15;\n    int d16;\n    int d17;\n    int d18;\n    int d19;\n    int d20;\n    int d21;\n    int d22;\n    int d23;\n    int d24;\n    int d25;\n    int d26;\n    int d27;\n    int d28;\n    int d29;\n    int d30;\n    int d31;\n    int d32;\n    int d33;\n    int d34;\n    int d35;\n    int d36;\n    int d37;\n    int d38;\n    int d39;\n    float t = next();\n    return t * gf;\n}\n",
+    "expect": {
+      "asm_differs": false,
+      "asm_same": true,
+      "a_contains": [
+        "^mulss\\s+xmm1,\\s*xmm0"
+      ],
+      "b_contains": [
+        "^mulss\\s+xmm1,\\s*xmm0"
+      ]
+    }
+  }
+}

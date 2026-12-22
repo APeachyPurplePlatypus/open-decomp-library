@@ -1,0 +1,45 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "msvc17_source_operand_swap_no_effect",
+  "title": "On MSVC 2012 x64, writing b + a instead of a + b for two register locals does not change the code",
+  "isa": "x64-msvc",
+  "sections": [
+    "x64/msvc-17.00",
+    "x64/msvc"
+  ],
+  "symptoms": [
+    "operand-order"
+  ],
+  "patterns": [
+    "lea-arith"
+  ],
+  "tags": [
+    "msvc",
+    "x64",
+    "symbol-numbering",
+    "operand-order",
+    "lea",
+    "commutative",
+    "null-result"
+  ],
+  "fix": "Do not spend tries on swapping the operands of + in the source when both are plain register locals. Change which local is initialised first instead.",
+  "body": "Measured null result: both spellings compile to the same instructions, `lea ecx, [rbx+rdi]` included, because the compiler re-sorts the operands of a commutative operation. Measured for + on two int locals; operands that are calls, conversions or memory reads can behave differently. Background on the mechanism: the MIT-licensed c2scope notes (vs2005-cpp contributors); the behaviour stated here is what this probe measures.",
+  "probe": {
+    "toolchain": "x64/msvc-17.00",
+    "symbol": "probe_fn",
+    "flags": "/O2 /GS- /fp:fast",
+    "source_a": "extern \"C\" void use(int);\nint probe_fn(int n) {\n    int a = 1, b = n;\n    while (b > 0) { use(a + b); a += 3; --b; }\n    return a;\n}\n",
+    "source_b": "extern \"C\" void use(int);\nint probe_fn(int n) {\n    int a = 1, b = n;\n    while (b > 0) { use(b + a); a += 3; --b; }\n    return a;\n}\n",
+    "expect": {
+      "asm_differs": false,
+      "asm_same": true,
+      "a_contains": [
+        "^lea\\s+ecx,\\s*dword ptr \\[rbx\\+rdi\\]"
+      ],
+      "b_contains": [
+        "^lea\\s+ecx,\\s*dword ptr \\[rbx\\+rdi\\]"
+      ]
+    }
+  }
+}

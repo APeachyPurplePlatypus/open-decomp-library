@@ -227,6 +227,20 @@
     return row.replace(pack.asm.registers, "R");
   }
 
+  // Keep in step with _COMMUTATIVE / _operand_swap in odl/diff.py
+  var RE_COMMUTATIVE = /^(?:lea|imul|test|xchg|(?:add|and|or|xor|mul)[bwlq]?|v?(?:add|mul|and|or|xor)[ps][sd]|v?p(?:add[bwdq]|and|or|xor)|v?u?comis[sd]|addu|multu?|(?:add|mul)\.[sd]|orr|eor|f(?:add|mul)s?|mullw)\b\.?/i;
+
+  function operandSwap(l, r) {
+    if (l === r || l.split(" ")[0] !== r.split(" ")[0]) return false;
+    function toks(x) { return (x.match(/[^\s,+\[\]()]+/g) || []).sort().join("|"); }
+    if (toks(l) !== toks(r)) return false;
+    function outside(x) { return x.replace(/\[[^\]]*\]/g, "[]"); }
+    function inside(x) {
+      return (x.match(/\[[^\]]*\]/g) || []).map(function (m) { return m.slice(1, -1).split("+").sort().join("+"); }).join("|");
+    }
+    return (outside(l) === outside(r) && inside(l) === inside(r)) || RE_COMMUTATIVE.test(l);
+  }
+
   function parseIntAuto(s) {
     var t = String(s || "").trim().toLowerCase();
     if (/^-?0x[0-9a-f]+$/.test(t)) return parseInt(t, 16);
@@ -517,6 +531,9 @@
       return pr[0] !== pr[1] && pr[0].split(" ")[0] === pr[1].split(" ")[0] && normRegs(pr[0], pack) === normRegs(pr[1], pack);
     }).length;
     if (rswaps) addSym("register-swap", "same mnemonics and structure, only registers differ", 2 * rswaps);
+
+    var oswaps = pairs.filter(function (pr) { return operandSwap(pr[0], pr[1]); }).length;
+    if (oswaps) addSym("operand-order", "same instruction and operands, but the operands are in a different order", 2 * oswaps + 1);
 
     // 3. Store & load order
     var mv = (orig.length && new_.length && orig.length + new_.length <= 50) ? movedRows(orig, new_, pack) : [];
