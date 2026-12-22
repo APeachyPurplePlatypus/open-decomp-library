@@ -53,7 +53,7 @@ Align shared **Gamebryo, Havok, Scaleform, Creation Engine, Dolphin SDK, and Nin
   - **ARM / ARM64:** `arm/agbcc` & `arm/old-agbcc` (authentic GBA `pret/agbcc` GCC 2.95 · Pokémon/Zelda), `arm/gcc` (GBA/NDS/Embedded), `aarch64/clang` & `aarch64/gcc` (Nintendo Switch / ARM64) *(plus drop-in discovery for `arm/mwccarm`)*
   - **MIPS:** `mips/ido-5.3` (N64 · SM64), `mips/ido-6.2` (N64 · Mid-Era IRIX), `mips/ido-7.1` (N64 · OoT / Majora's Mask), `mips/gcc` (PS1/PS2/PSP)
   - **SuperH / 68k:** `sh4/gcc` (Sega Dreamcast/Saturn), `m68k/gcc` (Sega Mega Drive/Genesis/Amiga)
-- **15 Project Profiles (`profiles/projects/`):** Fallout 4, Fallout: New Vegas, FNV SugarBombs Portboard (`wowjinxy/fnv_decomp`), Fallout 3, TES IV: Oblivion, Spore, Neverwinter Nights 2 (Project Aesir), Neverwinter Nights 1 (Aurora), MSVC 2012 Backend (`c2.dll`), Saints Row IV (Re-Elected), Super Smash Bros. Melee (`doldecomp/melee`), Zelda: Twilight Princess (`zeldaret/tp`), Zelda: The Wind Waker (`zeldaret/tww`), plus Official GPLv2 Source References (`SOURCE REF`): Jedi Knight II: Jedi Outcast & Jedi Knight: Jedi Academy (`JACoders/OpenJK`).
+- **16 Project Profiles (`profiles/projects/`):** Fallout 4, Fallout: New Vegas, FNV SugarBombs Portboard (`wowjinxy/fnv_decomp`), Fallout 3, TES IV: Oblivion, Spore, Neverwinter Nights 2 (Project Aesir), Neverwinter Nights 1 (Aurora), MSVC 2012 Backend (`c2.dll`), Saints Row IV (Re-Elected), Super Smash Bros. Melee (`doldecomp/melee`), Zelda: Twilight Princess (`zeldaret/tp`), Zelda: The Wind Waker (`zeldaret/tww`), **GTA IV Xbox 360 (`OZORDI/LibertyRecomp`, `STATIC RECOMP`)**, plus Official GPLv2 Source References (`SOURCE REF`): Jedi Knight II: Jedi Outcast & Jedi Knight: Jedi Academy (`JACoders/OpenJK`).
 
 ---
 
@@ -151,6 +151,8 @@ odl import-facts --format c2-csv         --input path/to/data/functions.csv    -
 odl import-facts --format objdiff-report --input path/to/objdiff_report.json   --out project.sqlite3 --profile myproject
 odl import-facts --format units-json     --input path/to/units.json            --out f3decomp.sqlite3 --profile f3decomp
 odl import-facts --format linker-map     --input path/to/game.map              --out project.sqlite3 --profile myproject
+# Pure-Python zero-dependency MSF 7.0 PDB importer (strictly for Layer 2 private/local facts.sqlite3 — never publish non-public PDBs):
+odl import-facts --format pdb            --input path/to/local.pdb             --out local_private.sqlite3 --profile local-pdb --image-base 0x82000000
 ```
 
 ## Testing & Verification

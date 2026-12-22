@@ -48,7 +48,9 @@
     {"slug": "mw/miles", "kind": "middleware", "title": "RAD Miles Sound System (mss32.dll)", "arch": "x86", "compiler": "msvc", "isa_pack": "x86-msvc"},
     {"slug": "mw/bink", "kind": "middleware", "title": "RAD Bink Video (binkw32.dll)", "arch": "x86", "compiler": "msvc", "isa_pack": "x86-msvc"},
     {"slug": "mw/c2-backend", "kind": "middleware", "title": "Visual C++ Backend (c2.dll Passes & Coloring)", "arch": "x86", "compiler": "msvc", "isa_pack": "x86-msvc"},
-    {"slug": "mw/idtech3", "kind": "middleware", "title": "id Tech 3 / Raven Engine (OpenJK · Ghoul2)", "arch": "x86", "compiler": "msvc", "isa_pack": "x86-msvc"}
+    {"slug": "mw/idtech3", "kind": "middleware", "title": "id Tech 3 / Raven Engine (OpenJK · Ghoul2)", "arch": "x86", "compiler": "msvc", "isa_pack": "x86-msvc"},
+    {"slug": "mw/rage", "kind": "middleware", "title": "Rockstar RAGE Engine (GTA IV · Xbox 360 Xenon)", "arch": "ppc", "compiler": "msvc", "isa_pack": "ppc-mwcc"},
+    {"slug": "mw/bullet", "kind": "middleware", "title": "Bullet Physics & Broadphase (AxisSweep3 · VMX128)", "arch": "any", "compiler": "", "isa_pack": "base"}
   ],
   "policy": {
     "forbidden_note": "Never post copyrighted binary bytes, disassembly listings, API keys/tokens, or proprietary third-party code. Synthetic probes must be minimal clean-room C/C++."

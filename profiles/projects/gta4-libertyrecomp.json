@@ -1,0 +1,38 @@
+{
+  "id": "gta4-libertyrecomp",
+  "title": "Grand Theft Auto IV (Xbox 360 · LibertyRecomp) Shelf",
+  "subtitle": "The Open Decompilation Library — Xbox 360 Xenon Static Recompilation Reference (OZORDI/LibertyRecomp)",
+  "mode": "project",
+  "public_read": true,
+  "default_isa": "ppc-mwcc",
+  "isa_packs": ["ppc-mwcc"],
+  "inherits_sections": ["ppc/msvc-x360", "ppc/msvc-x360-14.00", "mw/rage", "mw/bullet", "mw/bink"],
+  "oracles": ["asm-contrast", "difftest"],
+  "upstream_repo": "OZORDI/LibertyRecomp",
+  "source_status": "Static Recompilation (GPL-3.0 ReXGlue / MarathonRecomp PPC -> C++)",
+  "sections": [
+    {"slug": "ppc/msvc-x360", "kind": "toolchain", "title": "Xbox 360 Xenon MSVC 16.00", "arch": "ppc", "compiler": "msvc", "version": "16.00", "isa_pack": "ppc-mwcc"},
+    {"slug": "ppc/msvc-x360-14.00", "kind": "toolchain", "title": "Xbox 360 Xenon MSVC 14.00", "arch": "ppc", "compiler": "msvc", "version": "14.00", "isa_pack": "ppc-mwcc"},
+    {"slug": "mw/rage", "kind": "middleware", "title": "Rockstar RAGE Engine", "arch": "ppc", "compiler": "msvc", "isa_pack": "ppc-mwcc"},
+    {"slug": "mw/bullet", "kind": "middleware", "title": "Bullet Physics (AxisSweep3 / VMX128)", "arch": "ppc", "compiler": "msvc", "isa_pack": "ppc-mwcc"},
+    {"slug": "proj/gta4-libertyrecomp", "kind": "project", "title": "GTA IV Xbox 360 (LibertyRecomp)", "arch": "ppc", "compiler": "msvc", "version": "16.00", "isa_pack": "ppc-mwcc", "parent_slug": "ppc/msvc-x360"}
+  ],
+  "flag_variants": {
+    "default": "/O2 /Oi /Ot /Oy /GS- /fp:fast /QVMX128",
+    "accepted": [
+      "/O2 /Oi /Ot /Oy /GS- /fp:fast /QVMX128",
+      "/O2 /Oi /Ot /Oy /GS- /fp:precise /QVMX128"
+    ]
+  },
+  "policy": {
+    "forbidden_note": "Never upload retail Xbox 360 XEX binaries, game assets, keys, disassembly, or unreleased linker .map/PDB files to public ODL. Clean-room Xenon MSVC / VMX128 probes and public OZORDI/LibertyRecomp documentation only."
+  },
+  "rubric": {
+    "version": "gta4-libertyrecomp-v1",
+    "summary": "Clean-room verification rubric for Xbox 360 Xenon / RAGE static recompilation and compiler research.",
+    "checks": [
+      {"id": "X360-1", "severity": "blocker", "title": "Xenon ABI & VMX128 accuracy", "rule": "Verify register-aliasing semantics (e.g. vpkuwus vD==vA/vB), out-of-line __savegprlr/__restgprlr helpers, and bctr jump tables against real Xenon MSVC codegen."},
+      {"id": "X360-2", "severity": "blocker", "title": "Clean-room commons boundary", "rule": "Zero retail XEX bytes, assets, or private .map/PDB dumps in public claims; keep local symbol maps strictly in private local facts.sqlite3."}
+    ]
+  }
+}

@@ -444,6 +444,15 @@ def _cmd_import_facts(args: argparse.Namespace) -> int:
             toolchain=args.toolchain or "ppc/mwcc-2.4.7",
             credit=args.credit or "",
         )
+    elif args.format == "pdb":
+        ibase = int(args.image_base, 0) if (args.image_base or "").strip() else None
+        res = impm.import_pdb(
+            args.input, args.out,
+            project_name=args.profile or "local-pdb",
+            toolchain=args.toolchain or "",
+            image_base=ibase,
+            credit=args.credit or "",
+        )
     else:
         print(f"unsupported facts format {args.format!r}", file=sys.stderr)
         return 2
@@ -725,13 +734,14 @@ def main(argv: list[str] | None = None) -> int:
     p_kc.add_argument("--checker", action="store_true")
 
     p_imp = sub.add_parser("import-facts", help="Build a read-only facts.sqlite3 from project symbols")
-    p_imp.add_argument("--format", required=True, choices=["spore-names", "spore-repo", "objdiff-report", "units-json", "linker-map", "f4-index", "c2-csv", "portboard", "dtk"])
+    p_imp.add_argument("--format", required=True, choices=["spore-names", "spore-repo", "objdiff-report", "units-json", "linker-map", "f4-index", "c2-csv", "portboard", "dtk", "pdb"])
     p_imp.add_argument("--input", required=True)
     p_imp.add_argument("--out", required=True)
     p_imp.add_argument("--profile", default="spore")
     p_imp.add_argument("--objdiff", default="")
     p_imp.add_argument("--splits", default="", help="Optional decomp-toolkit splits.txt for --format dtk")
-    p_imp.add_argument("--credit", default="", help="Optional provenance credit string for --format dtk")
+    p_imp.add_argument("--credit", default="", help="Optional provenance credit string for --format dtk|pdb|linker-map")
+    p_imp.add_argument("--image-base", default="", help="Optional hex image base override for --format pdb (e.g. 0x00400000, 0x82000000, 0x140000000)")
     p_imp.add_argument("--symbols", default="", help="Optional f4decomp_symbols.json for --format f4-index")
     p_imp.add_argument("--unit-sets", default="", help="Optional pdb_unit_sets.json for --format f4-index")
     p_imp.add_argument("--toolchain", default="")

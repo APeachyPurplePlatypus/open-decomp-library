@@ -14,7 +14,7 @@ import sqlite3
 import urllib.request
 from typing import Any
 
-from . import facts as factsm, probe as probem, profiles as profm, store
+from . import facts as factsm, pdb_reader as pdbm, probe as probem, profiles as profm, store
 
 # Flexible parser for symbols/names.txt formats:
 #   0x00401230 cCreature::Update // Spore ModAPI
@@ -696,15 +696,19 @@ def import_linker_map(
         if tref in seen_addr:
             continue
         seen_addr.add(tref)
+        clean_name, cls = _msvc_clean_name(sym) if sym.startswith("?") else (sym, "")
+        if not clean_name:
+            clean_name = sym
         fns.append({
             "target_ref": tref,
             "address": tref,
             "size": sz,
-            "name": sym,
+            "name": clean_name,
             "decorated": sym if sym.startswith("?") else "",
             "unit": unit,
             "module": unit.split(":")[0] if ":" in unit else unit.split("/")[0],
             "toolchain": toolchain,
+            "class_name": cls,
             "tier": "high",
             "source": p.name,
             "cite": f"// src: {project_name} {tref}",
@@ -1460,5 +1464,101 @@ def import_dtk_symbols(
         units=units_out,
         globals_=globals_,
     )
+
+
+def import_pdb(
+    pdb_path: str | pathlib.Path,
+    dest_facts_db: str | pathlib.Path,
+    *,
+    project_name: str = "local-pdb",
+    toolchain: str = "",
+    image_base: int | None = None,
+    credit: str = "",
+    include_module_procs: bool = True,
+) -> dict[str, Any]:
+    """Import a Microsoft MSF 7.0 PDB file into a strictly local/private read-only `facts.sqlite3`.
+
+    Uses ODL's pure-Python zero-dependency MSF 7.0 reader (`odl.pdb_reader`) — supports Win32,
+    Win64, and Xbox 360 Xenon PDBs with zero external binaries. Intended strictly for Layer 2
+    local/private symbol lookup (never upload non-public PDB databases to public commons).
+    """
+    p = pathlib.Path(pdb_path)
+    parsed = pdbm.read_pdb_symbols(p, image_base=image_base, include_module_procs=include_module_procs)
+    tc = (toolchain or "").strip() or parsed["default_toolchain"]
+    pad_w = 16 if parsed["image_base"] > 0xFFFFFFFF else 8
+
+    fns_out: list[dict[str, Any]] = []
+    for fn in parsed["functions"]:
+        va_hex = f"0x{fn['va']:0{pad_w}x}"
+        raw_nm = fn["raw_name"]
+        dec_hint = fn.get("decorated_hint") or (raw_nm if raw_nm.startswith("?") else "")
+        if raw_nm.startswith("?"):
+            clean_name, cls = _msvc_clean_name(raw_nm)
+            if not clean_name:
+                clean_name = raw_nm
+        else:
+            clean_name = raw_nm
+            cls = raw_nm.rsplit("::", 1)[0] if "::" in raw_nm else ""
+        fns_out.append({
+            "target_ref": va_hex,
+            "address": va_hex,
+            "size": fn["size"] or None,
+            "name": clean_name,
+            "decorated": dec_hint,
+            "unit": fn["unit"],
+            "module": fn["section"] or p.stem,
+            "toolchain": tc,
+            "class_name": cls,
+            "tier": "high",
+            "source": f"local-pdb:{p.name}",
+            "cite": f"// @ {va_hex} (local private PDB: {project_name})",
+        })
+
+    globs_out: list[dict[str, Any]] = []
+    for g in parsed["globals"]:
+        va_hex = f"0x{g['va']:0{pad_w}x}"
+        raw_nm = g["raw_name"]
+        clean_name, _cls = _msvc_clean_name(raw_nm) if raw_nm.startswith("?") else (raw_nm, "")
+        globs_out.append({
+            "target_ref": va_hex,
+            "name": clean_name or raw_nm,
+            "type": "data",
+            "section": g["section"],
+            "unit": g["unit"],
+            "tier": "high",
+            "source": f"local-pdb:{p.name}",
+        })
+
+    units_out = [
+        {
+            "unit": u["unit"],
+            "module": u["module"],
+            "source_file": u["source_file"],
+            "toolchain": tc,
+            "flags": [],
+            "defines": [],
+            "function_count": u["function_count"],
+        }
+        for u in parsed["units"]
+    ]
+
+    res = factsm.build_facts_db(
+        dest_facts_db,
+        meta={
+            "source": f"local-pdb:{p.name}",
+            "credit": credit or f"Local private PDB index ({project_name}, arch={parsed['arch']}, base=0x{parsed['image_base']:x}) — keep private/local",
+            "profile": project_name,
+            "visibility": "local-private",
+        },
+        functions=fns_out,
+        units=units_out,
+        globals_=globs_out,
+    )
+    res["arch"] = parsed["arch"]
+    res["machine"] = f"0x{parsed['machine']:04x}"
+    res["image_base"] = f"0x{parsed['image_base']:x}"
+    res["toolchain"] = tc
+    return res
+
 
 

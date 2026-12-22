@@ -106,6 +106,7 @@ _PROJECT_TITLES = {
     "melee": "Super Smash Bros. Melee",
     "zeldaret-tp": "Zelda: Twilight Princess",
     "zeldaret-tww": "Zelda: The Wind Waker",
+    "gta4-libertyrecomp": "GTA IV (LibertyRecomp X360)",
 }
 
 

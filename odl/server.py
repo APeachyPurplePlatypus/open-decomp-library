@@ -1040,7 +1040,10 @@ class LibraryApp:
             inh = len(_project_applicable_claims(pr, claims))
             tc_list = [s["slug"] for s in pr.sections if s.get("kind") == "toolchain" and s.get("version")]
             tc_label = " + ".join(tc_list[:2]) or pr.default_isa
-            access = "SOURCE REF" if pr.source_status else ("PRIVATE" if not pr.public_read else "OPEN")
+            access = (
+                "STATIC RECOMP" if "recomp" in (pr.source_status or "").lower()
+                else ("SOURCE REF" if pr.source_status else ("PRIVATE" if not pr.public_read else "OPEN"))
+            )
             oracles = ", ".join(pr.oracles)
             pct = min(100, int(round(100 * inh / max(1, len(claims)))))
             flt_txt = f"{name} {ver} {tc_label} {stack_summary} {pr.id} {pr.default_isa} {pr.source_status}"
@@ -1068,7 +1071,7 @@ class LibraryApp:
             "tc": "multi-compiler", "isa": "x64-msvc", "mw": "—", "oracles": "—",
             "claims": len(claims), "pct": 100, "href": "/catalog",
         }
-        fp_acc_cls = "accent" if fp["access"] == "SOURCE REF" else ("ok" if fp["access"] == "OPEN" else "warn")
+        fp_acc_cls = "accent" if fp["access"] in ("SOURCE REF", "STATIC RECOMP") else ("ok" if fp["access"] == "OPEN" else "warn")
         pip_archives_html = (
             '<div class="term-section-bar">'
             f'<h2>&gt; DECOMPILATION PROJECTS [{len(proj_rows):02d}]</h2>'

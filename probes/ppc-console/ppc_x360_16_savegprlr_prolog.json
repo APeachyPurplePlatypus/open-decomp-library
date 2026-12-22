@@ -1,0 +1,26 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "ppc-x360-16-savegprlr-out-of-line-prolog",
+  "title": "On Xbox 360 Xenon MSVC 16.00, high callee-saved register pressure emits out-of-line bl __savegprlr_N / b __restgprlr_N prologues instead of inline std/ld",
+  "sections": ["ppc/msvc-x360", "mw/rage"],
+  "isa": "ppc-mwcc",
+  "symptoms": ["frame-size", "stack-layout"],
+  "patterns": ["save-order", "epilogue-restore"],
+  "fix": "Recognize bl __savegprlr_N / b __restgprlr_N millicode helpers when a Xenon function preserves >= 4 callee-saved GPRs across calls.",
+  "notes": "Clean-room Xbox 360 Xenon MSVC 16.00 out-of-line register save/restore millicode probe (matching LibertyRecomp savegprlr_14/restgprlr_14 ABI entries).",
+  "probe": {
+    "toolchain": "ppc/msvc-x360",
+    "flags": "/O2",
+    "symbol": "prolog_x360",
+    "source_a": "extern int ext(int);\nint prolog_x360(int a, int b, int c, int d) {\n    int r1 = ext(a); int r2 = ext(b); int r3 = ext(c); int r4 = ext(d);\n    return r1 + r2 + r3 + r4 + a + b + c + d;\n}\n",
+    "source_b": "extern int ext(int);\nint prolog_x360(int a) {\n    return ext(a) + a;\n}\n",
+    "oracle": "asm-contrast",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": ["__savegprlr_"],
+      "b_absent": ["__savegprlr_"],
+      "summary": "Saving multiple live values across calls emits bl __savegprlr_N; a single callee-save uses inline std/ld."
+    }
+  }
+}
