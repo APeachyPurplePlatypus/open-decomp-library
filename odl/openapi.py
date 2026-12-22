@@ -180,6 +180,16 @@ def build_openapi_spec(base_url: str = "https://odl.hashemlabs.com") -> dict[str
                 "responses": {"200": {"description": "Generated C++ header JSON (or text/plain when raw=1)"}},
             }
         },
+        "/api/v1/telemetry": {
+            "get": {
+                "summary": "Anonymised MCP & API agent query telemetry (tool usage, hit rate, and top 0-hit probe/layout gaps)",
+                "tags": ["Farm & Passes"],
+                "parameters": [
+                    {"name": "days", "in": "query", "schema": {"type": "integer", "default": 14}},
+                ],
+                "responses": {"200": {"description": "Anonymised query telemetry summary JSON"}},
+            }
+        },
         "/mcp": {
             "post": {
                 "summary": "Stateless Streamable HTTP MCP (JSON-RPC 2.0) server for AI coding agents",

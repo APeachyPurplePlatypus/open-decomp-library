@@ -1,0 +1,44 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "msvc17_const_local_scalar_no_effect",
+  "title": "On MSVC 2012 x64, adding or removing const on local scalar variables does not change register allocation or instructions",
+  "isa": "x64-msvc",
+  "sections": [
+    "x64/msvc-17.00",
+    "x64/msvc"
+  ],
+  "symptoms": [
+    "register-swap"
+  ],
+  "patterns": [],
+  "tags": [
+    "msvc",
+    "x64",
+    "const",
+    "ncolor",
+    "null-result"
+  ],
+  "fix": "Do not spend tries adding or removing const on local scalar values (int/float/pointer locals) to influence register choice or spills; change live ranges or initialisation order instead.",
+  "body": "Measured null result: qualifying local scalar variables with `const` (`const int a = x + 1; const int b = y + 2;`) produces byte-identical assembly to non-const locals on MSVC 2012 x64 under `/O2`. (Note: `const` on globals/statics or `const T&` vs by-value parameters is a separate case.)",
+  "probe": {
+    "toolchain": "x64/msvc-17.00",
+    "symbol": "probe_fn",
+    "flags": "/O2 /GS- /fp:fast",
+    "source_a": "extern \"C\" int f(int);\nint probe_fn(int x, int y) {\n    const int a = x + 1;\n    const int b = y + 2;\n    return f(a) + b;\n}\n",
+    "source_b": "extern \"C\" int f(int);\nint probe_fn(int x, int y) {\n    int a = x + 1;\n    int b = y + 2;\n    return f(a) + b;\n}\n",
+    "expect": {
+      "asm_differs": false,
+      "asm_same": true,
+      "a_contains": [
+        "^push\\s+rbx$",
+        "^call\\s+f$"
+      ],
+      "b_contains": [
+        "^push\\s+rbx$",
+        "^call\\s+f$"
+      ],
+      "summary": "Measured null result: const vs non-const on local scalar variables compiles to identical instructions on MSVC 2012 x64."
+    }
+  }
+}

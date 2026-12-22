@@ -2,6 +2,24 @@
 
 All notable changes to **The Open Decompilation Library (`odl`)** are documented in this file.
 
+## [0.5.3] — 2026-12-22
+
+Agent/MCP query telemetry, compact `facts_*` MCP replies, and 7 new VC++ 2012 x64 stack-slot & register-allocation probes (`258 → 265`).
+
+### Anonymised Agent & MCP Query Telemetry
+- Added a bounded 5,000-row SQLite ring buffer (`query_telemetry`) recording tool name, toolchain/project scope, sanitised query signature (redacted via `guard.check_words_only` if anything resembles secrets, hex dumps, or assembly), hit count, and latency — zero IP addresses, PII, code, or disassembly.
+- Added public read-only **`GET /api/v1/telemetry`** (documented in `/openapi.json`) and a live **Agent & MCP Query Telemetry** panel on `/workers#mcp-telemetry` showing per-tool hit rates and a ranked **Top 0-Hit Queries** backlog of missing probes and struct layouts. Internal worker polling (`pending_checks` / `worker_heartbeat`) is excluded.
+
+### Compact `facts_*` MCP Replies
+- Extended `odl/mcp_compact.py` to shrink **`facts_type_diff`** (40 fields max, prioritising `SHIFTED`/`TYPE_DIFF`/`ONLY_IN` rows first), **`facts_unit`** (30 functions max), **`facts_function`** (omits bulky parent-class `fields` list), and **`facts_type`** (50 one-line field summaries max) by default over `/mcp`, with `detail="full"` for the complete object.
+
+### VC++ 2012 x64 Stack-Slot, Home-Slot & Register Probes (`258 → 265`)
+- Added 7 empirically verified `x64/msvc-17.00` probes: `{ }` lexical scope slot reuse (`sub rsp, 64` vs `96`), address-taken parameter Win64 `[rsp+8]` home-slot spill, 1 vs 2+ callee-saved GPR home-slot spills, float live-across-call `xmm6` save vs `rbx` reload, first address-evaluation order assigning lower offsets to same-size structs, and two `asm_same` null-result probes (swapping declaration order of same-size structs; adding/removing `const` on local scalars).
+
+### Fixes
+- `store.search_report` now skips `retired` and `superseded` claims in the `"all words"` branch as well as the `"main words"` fallback.
+- `matching.parse_toolchain` now recognises `3ds` under the `arm` architecture.
+
 ## [0.5.2] — 2026-12-22
 
 Fixes from the first real use of the library through MCP on a hard matching job.

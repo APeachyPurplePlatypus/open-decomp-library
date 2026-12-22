@@ -1,0 +1,49 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "msvc17_block_scope_reuses_stack_slot",
+  "title": "On MSVC 2012 x64, separate { } lexical scopes let stackpack reuse a 32-byte struct slot while flat scope allocates both",
+  "isa": "x64-msvc",
+  "sections": [
+    "x64/msvc-17.00",
+    "x64/msvc"
+  ],
+  "symptoms": [
+    "stack-layout",
+    "frame-size"
+  ],
+  "patterns": [],
+  "tags": [
+    "msvc",
+    "x64",
+    "stackpack",
+    "stack-slot",
+    "lexical-scope",
+    "frame-size"
+  ],
+  "fix": "If your frame size is too large by one local struct's size across sequential calls, wrap non-overlapping address-taken locals in separate { ... } blocks so stackpack overlays their slots (or flatten scopes if your frame is too small).",
+  "body": "Two sequential 32-byte address-taken structs passed to an external sink occupy 64 bytes of stack frame (`sub rsp, 64`) when each sits in its own `{ ... }` block, because MSVC 2012 x64 stackpack overlays their disjoint lexical lifetimes into the same 32-byte slot. Declaring both in the same flat function scope grows the frame by 32 bytes (`sub rsp, 96`) so both slots coexist.",
+  "probe": {
+    "toolchain": "x64/msvc-17.00",
+    "symbol": "probe_fn",
+    "flags": "/O2 /GS- /fp:fast",
+    "source_a": "struct S { int v[8]; };\nextern \"C\" void sink(S*);\nvoid probe_fn(int x) {\n    { S a; a.v[0] = x; sink(&a); }\n    { S b; b.v[0] = x + 1; sink(&b); }\n}\n",
+    "source_b": "struct S { int v[8]; };\nextern \"C\" void sink(S*);\nvoid probe_fn(int x) {\n    S a; a.v[0] = x; sink(&a);\n    S b; b.v[0] = x + 1; sink(&b);\n}\n",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "^sub\\s+rsp,\\s*64$"
+      ],
+      "a_absent": [
+        "^sub\\s+rsp,\\s*96$"
+      ],
+      "b_contains": [
+        "^sub\\s+rsp,\\s*96$"
+      ],
+      "b_absent": [
+        "^sub\\s+rsp,\\s*64$"
+      ],
+      "summary": "Separate lexical blocks reuse one 32-byte stack slot (sub rsp, 64) whereas flat scope allocates both slots (sub rsp, 96)."
+    }
+  }
+}

@@ -660,6 +660,107 @@ class LibraryApp:
             )
         raise store.StoreError(404, f"unknown read tool {tool!r}")
 
+    def log_query_telemetry(
+        self,
+        channel: str,
+        tool: str,
+        args: dict[str, Any],
+        status: int,
+        obj: dict[str, Any],
+        elapsed_ms: int,
+    ) -> None:
+        """Best-effort anonymised logging of MCP/API lookup queries (never fails the request)."""
+        if channel != "mcp" and tool not in store.TELEMETRY_LOOKUP_TOOLS:
+            return
+        d = args if isinstance(args, dict) else {}
+        o = obj if isinstance(obj, dict) else {}
+        tc = str(d.get("toolchain") or d.get("section") or d.get("isa") or d.get("project") or d.get("family") or "").strip()
+        qsig = ""
+        hits = 0
+        ok = (200 <= int(status) < 300) and bool(o.get("ok", True))
+        if tool == "find_fix":
+            parts = []
+            for k in ("symptoms", "patterns", "terms"):
+                v = d.get(k)
+                if isinstance(v, str) and v.strip():
+                    parts.append(v.strip())
+                elif isinstance(v, list):
+                    parts.extend(str(x).strip() for x in v if str(x).strip())
+            qsig = ", ".join(parts)
+            hits = len(o.get("results") or []) if ok else 0
+        elif tool == "search_library":
+            qsig = str(d.get("q") or "").strip()
+            hits = len(o.get("hits") or []) if ok else 0
+        elif tool == "facts_type_diff":
+            qsig = str(d.get("name") or d.get("q") or "").strip()
+            hits = int(o.get("matched_count") or 0) if ok else 0
+        elif tool in ("facts_type", "facts_header"):
+            qsig = str(d.get("name") or d.get("q") or "").strip()
+            hits = 1 if ok else 0
+        elif tool == "facts_twins":
+            qsig = str(d.get("query") or d.get("q") or "").strip()
+            hits = int(o.get("twin_count") or 0) if ok else 0
+        elif tool == "facts_unit":
+            qsig = str(d.get("unit") or "").strip()
+            hits = len(o.get("functions") or []) if ok else 0
+        elif tool == "facts_search":
+            qsig = str(d.get("text") or "").strip()
+            hits = len(o.get("hits") or []) if ok else 0
+        elif tool in ("facts_function", "brief", "tried_list"):
+            qsig = str(d.get("target") or d.get("address") or "").strip()
+            if tool == "tried_list":
+                hits = len(o.get("tried") or []) if ok else 0
+            else:
+                hits = 1 if ok else 0
+        elif tool == "brief_many":
+            tgts = d.get("targets") or d.get("addresses") or []
+            qsig = f"{len(tgts)} targets" if isinstance(tgts, list) else ""
+            hits = len(o.get("briefs") or []) if ok else 0
+        elif tool == "get_claim":
+            qsig = str(d.get("id") or "").strip()
+            hits = 1 if ok else 0
+        elif tool == "list_claims":
+            qsig = str(d.get("symptom") or d.get("tag") or d.get("status") or "").strip()
+            hits = len(o.get("claims") or []) if ok else 0
+        elif tool in ("list_c2_passes", "list_compiler_passes"):
+            qsig = str(d.get("pass_id") or d.get("claim_id") or "").strip()
+            hits = len(o.get("passes") or []) if ok else 0
+        elif tool == "list_sections":
+            qsig = str(d.get("kind") or "").strip()
+            hits = len(o.get("sections") or []) if ok else 0
+        elif tool == "list_roadmaps":
+            hits = len(o.get("roadmaps") or []) if ok else 0
+        elif tool == "get_roadmap":
+            qsig = str(d.get("id") or "").strip()
+            hits = 1 if ok else 0
+        else:
+            hits = 1 if ok else 0
+        try:
+            with self.write_lock:
+                conn = self._conn()
+                try:
+                    conn.execute("BEGIN IMMEDIATE")
+                    store.record_query_telemetry(
+                        conn,
+                        channel=channel,
+                        tool=tool,
+                        toolchain=tc,
+                        query_sig=qsig,
+                        hit_count=hits,
+                        ok=ok,
+                        latency_ms=elapsed_ms,
+                    )
+                    conn.execute("COMMIT")
+                except Exception:
+                    try:
+                        conn.execute("ROLLBACK")
+                    except Exception:
+                        pass
+                finally:
+                    conn.close()
+        except Exception:
+            pass
+
     def _dispatch_write(self, conn, actor: store.Actor, tool: str, data: dict[str, Any]) -> dict[str, Any]:
         if tool == "post_claim":
             return {"claim": store.post_claim(conn, self.profile, actor, data)}
@@ -2040,6 +2141,7 @@ class LibraryApp:
         conn = self._conn()
         try:
             info = store.list_workers(conn)
+            tel = store.query_telemetry_summary(conn, days=14, recent_limit=15, miss_limit=15)
             mc_cnt = conn.execute(
                 "SELECT COUNT(DISTINCT cf.claim_id) FROM confirmations cf "
                 "WHERE cf.is_machine = 1 AND cf.agrees = 1 "
@@ -2135,15 +2237,85 @@ class LibraryApp:
             f'<tbody>{"".join(rc_rows) or "<tr><td colspan=6 class=muted>No machine verifications recorded yet.</td></tr>"}</tbody></table></div>'
         )
 
+        # Anonymised MCP & API Query Telemetry + Top 0-Hit Probe/Layout Backlog
+        bt_rows = []
+        for bt in tel["by_tool"]:
+            hr_cls = "ok" if bt["hit_rate_pct"] >= 60 else ("warn" if bt["hit_rate_pct"] > 0 else "bad")
+            bt_rows.append(
+                f'<tr><td class="mono"><strong>{ui.esc(bt["tool"])}</strong></td>'
+                f'<td class="r num">{bt["calls"]}</td>'
+                f'<td class="r num">{bt["hits"]}</td>'
+                f'<td class="r num">{bt["misses"]}</td>'
+                f'<td class="r"><span class="pill {hr_cls}">{bt["hit_rate_pct"]}%</span></td>'
+                f'<td class="r mono small muted">{bt["avg_ms"]} ms</td></tr>'
+            )
+        bt_table = (
+            '<div class="tablewrap"><table class="grid"><thead><tr><th>Tool (14d)</th><th class="r">Calls</th><th class="r">Hits</th><th class="r">0-Hit</th><th class="r">Hit Rate</th><th class="r">Avg</th></tr></thead>'
+            f'<tbody>{"".join(bt_rows) or "<tr><td colspan=6 class=muted>No MCP or API agent queries recorded yet.</td></tr>"}</tbody></table></div>'
+        )
+        miss_rows = []
+        for ms in tel["top_misses"]:
+            t_nm = ms["tool"]
+            q_val = ms["query_sig"]
+            if t_nm in ("facts_type", "facts_type_diff", "facts_header"):
+                act = f'<a class="btn sm" href="/facts/types/diff?name={ui.esc(urllib.parse.quote(q_val))}">Diff</a>'
+            elif t_nm == "facts_twins":
+                act = f'<a class="btn sm" href="/facts/twins?q={ui.esc(urllib.parse.quote(q_val))}">Twins</a>'
+            else:
+                tpl_q = f"?tpl={urllib.parse.quote(ms['toolchain'])}" if ms["toolchain"] else ""
+                act = f'<a class="btn sm" href="/new{ui.esc(tpl_q)}">+ Probe</a>'
+            miss_rows.append(
+                f'<tr><td class="mono small">{ui.esc(t_nm)}</td>'
+                f'<td class="mono small muted">{ui.esc(ms["toolchain"] or "—")}</td>'
+                f'<td class="mono">{ui.esc(q_val)}</td>'
+                f'<td class="r num">{ms["count"]}</td>'
+                f'<td class="r small muted">{ui.uk_date(ms["last_ts"])}</td>'
+                f'<td class="r">{act}</td></tr>'
+            )
+        miss_table = (
+            '<div class="tablewrap"><table class="grid"><thead><tr><th>Tool</th><th>Toolchain / Project</th><th>0-Hit Query (Backlog)</th><th class="r">Count</th><th class="r">Last Seen</th><th class="r">Action</th></tr></thead>'
+            f'<tbody>{"".join(miss_rows) or "<tr><td colspan=6 class=muted>No 0-hit lookup queries in the last 14 days.</td></tr>"}</tbody></table></div>'
+        )
+        rec_rows = []
+        for rq in tel["recent"]:
+            hc = int(rq["hit_count"] or 0)
+            hpill = f'<span class="pill ok">{hc}</span>' if hc > 0 else '<span class="pill warn">0</span>'
+            rec_rows.append(
+                f'<tr><td class="mono small muted">{ui.esc((rq["ts"] or "")[:19].replace("T", " "))}</td>'
+                f'<td class="mono small">{ui.esc(rq["channel"])}</td>'
+                f'<td class="mono small"><strong>{ui.esc(rq["tool"])}</strong></td>'
+                f'<td class="mono small muted">{ui.esc(rq["toolchain"] or "—")}</td>'
+                f'<td class="mono small">{ui.esc(rq["query_sig"] or "—")}</td>'
+                f'<td class="r">{hpill}</td>'
+                f'<td class="r mono small muted">{rq["latency_ms"]} ms</td></tr>'
+            )
+        tel_card = (
+            '<div class="card" id="mcp-telemetry"><header><h2>Agent &amp; MCP Query Telemetry</h2>'
+            '<div class="pg-res-actions">'
+            f'<span class="pill">{tel["total_calls"]:,} calls ({tel["calls_24h"]} / 24h)</span>'
+            f'<span class="pill {"ok" if tel["hit_rate_pct"] >= 60 else ("warn" if tel["lookup_calls"] else "")}">{tel["hit_rate_pct"]}% lookup hit rate</span>'
+            f'<span class="pill sec">MCP {tel["mcp_calls"]} · API {tel["api_calls"]}</span>'
+            '<a class="btn sm" href="/api/v1/telemetry">JSON</a>'
+            '</div></header><div class="body"><div class="stack">'
+            '<div class="small muted">Anonymised 14-day ring buffer (max 5,000 rows; zero IP addresses, secrets, code, or disassembly). 0-hit lookup queries surface missing compiler probes and struct layouts.</div>'
+            f'{bt_table}'
+            f'{miss_table}'
+            '<details class="fold"><summary>Latest 15 agent calls</summary><div class="tablewrap">'
+            '<table class="grid"><thead><tr><th>UTC Time</th><th>Via</th><th>Tool</th><th>Scope</th><th>Query</th><th class="r">Hits</th><th class="r">Time</th></tr></thead>'
+            f'<tbody>{"".join(rec_rows) or "<tr><td colspan=7 class=muted>No calls recorded yet.</td></tr>"}</tbody></table></div></details>'
+            '</div></div></div>'
+        )
+
         body = (
             '<div class="head"><div><h1>Live Compiler Verification Farm</h1>'
             '<div class="sub">Air-gapped offline compiler sandboxes (zero network, zero secrets, read-only toolchains) polled via an internal spool relay every 30s.</div></div>'
-            f'<div><a class="btn primary sm" href="/playground">Open Playground</a> <a class="btn sm" href="/new">+ Submit probe</a> <a class="btn sm" href="/api/v1/workers">JSON</a></div></div>'
+            f'<div><a class="btn primary sm" href="/playground">Open Playground</a> <a class="btn sm" href="/new">+ Submit probe</a> <a class="btn sm" href="#mcp-telemetry">MCP Telemetry</a> <a class="btn sm" href="/api/v1/workers">JSON</a></div></div>'
             f'{stats}'
             '<div class="stack">'
             f'{p_html}'
             f'<div class="card"><header><h2>Live Compilers</h2><span class="pill ok">{info["online_compilers"]} online</span></header><div class="body">{c_table}</div></div>'
             f'<div class="card"><header><h2>Worker Nodes</h2><span class="pill sec">Zero-Trust Spool</span></header><div class="body">{w_table}</div></div>'
+            f'{tel_card}'
             f'<div class="card"><header><h2>Recent Compiler Verifications</h2><span class="small muted">Latest 15 runs</span></header><div class="body">{rc_table}</div></div>'
             '</div>'
         )
@@ -3349,7 +3521,8 @@ class LibraryApp:
                 f"<td class='small muted'>{ui.esc(a['detail'] or '')}</td></tr>"
             )
         body = (
-            '<div class="head"><div><h1>Admin Audit Log</h1><div class="sub">Append-only record of logins, API writes, retirements, and challenges (latest 200).</div></div></div>'
+            '<div class="head"><div><h1>Admin Audit Log</h1><div class="sub">Append-only record of logins, API writes, retirements, and challenges (latest 200).</div></div>'
+            '<div class="side"><a class="btn sm" href="/workers#mcp-telemetry">MCP Query Telemetry &rarr;</a></div></div>'
             '<div class="card"><div class="body"><div class="tablewrap">'
             '<table class="grid"><thead><tr><th>UTC Time</th><th>Actor / Key</th><th>Action</th><th>Target</th><th>Status</th><th>Detail</th></tr></thead>'
             f'<tbody>{"".join(rows) or "<tr><td colspan=6 class=muted>No audit records yet.</td></tr>"}</tbody></table>'
@@ -3526,7 +3699,7 @@ def make_handler(app: LibraryApp):
 
             if (
                 path.startswith("/api/v1/")
-                and path not in ("/api/v1/workers", "/api/v1/c2_passes", "/api/v1/passes", "/api/v1/playground_presets", "/api/v1/facts/twins", "/api/v1/facts/type_diff", "/api/v1/facts/header")
+                and path not in ("/api/v1/workers", "/api/v1/telemetry", "/api/v1/c2_passes", "/api/v1/passes", "/api/v1/playground_presets", "/api/v1/facts/twins", "/api/v1/facts/type_diff", "/api/v1/facts/header")
                 and not path.startswith(("/api/v1/claim_status/", "/api/v1/playground_job/", "/api/v1/playground_matrix/"))
             ) or path == "/mcp":
                 return self._send_json(405, {"ok": False, "error": "use POST with a JSON body"}, [("Allow", "POST")])
@@ -3776,6 +3949,17 @@ def make_handler(app: LibraryApp):
                 finally:
                     conn.close()
 
+            if path == "/api/v1/telemetry":
+                try:
+                    days_q = int((query.get("days") or ["14"])[0])
+                except ValueError:
+                    days_q = 14
+                conn = app._conn()
+                try:
+                    return self._send_json(200, {"ok": True, **store.query_telemetry_summary(conn, days=days_q)}, [("Cache-Control", "no-store")])
+                finally:
+                    conn.close()
+
             if path.startswith("/api/v1/claim_status/"):
                 cid = path[len("/api/v1/claim_status/"):].strip("/")
                 conn = app._conn()
@@ -3910,7 +4094,11 @@ def make_handler(app: LibraryApp):
                     payload = json.loads(raw.decode("utf-8"))
                 except (UnicodeDecodeError, ValueError):
                     return self._send_json(400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}})
-                exec_fn = lambda tname, targs: app.execute_tool(tname, targs, key, client_ip=peer_ip)
+                def exec_fn(tname: str, targs: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+                    t0 = time.perf_counter()
+                    st_m, obj_m = app.execute_tool(tname, targs, key, client_ip=peer_ip)
+                    app.log_query_telemetry("mcp", tname, targs, st_m, obj_m, int((time.perf_counter() - t0) * 1000))
+                    return st_m, obj_m
                 note = (app.profile.policy or {}).get("forbidden_note", "")
                 if isinstance(payload, list):
                     outs = [
@@ -4069,7 +4257,9 @@ def make_handler(app: LibraryApp):
                     return self._send_json(400, {"ok": False, "error": f"invalid JSON: {e}"})
                 if not isinstance(data, dict):
                     return self._send_json(400, {"ok": False, "error": "body must be a JSON object"})
+                t0_api = time.perf_counter()
                 st, obj = app.execute_tool(tool, data, key, client_ip=peer_ip)
+                app.log_query_telemetry("api", tool, data, st, obj, int((time.perf_counter() - t0_api) * 1000))
                 return self._send_json(st, obj)
 
             # 2. Browser HTML form POST routes (session cookie + CSRF)

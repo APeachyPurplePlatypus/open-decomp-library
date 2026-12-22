@@ -1,0 +1,58 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "msvc17_float_live_across_call_saves_xmm6",
+  "title": "On MSVC 2012 x64, hoisting *p into a float local across a call saves non-volatile xmm6 while reloading *p after the call saves p in rbx",
+  "isa": "x64-msvc",
+  "sections": [
+    "x64/msvc-17.00",
+    "x64/msvc"
+  ],
+  "symptoms": [
+    "frame-size",
+    "stack-layout",
+    "load-order",
+    "register-swap"
+  ],
+  "patterns": [
+    "save-order",
+    "simd-move"
+  ],
+  "tags": [
+    "msvc",
+    "x64",
+    "xmm6",
+    "callee-saved",
+    "float",
+    "reload",
+    "frame-size"
+  ],
+  "fix": "If the target saves xmm6 with movaps [rsp+..], xmm6 and has a +24-byte larger frame, cache the float load in a local before the call; if the target pushes a GPR and adds from [rbx] after the call, read *p directly after the call.",
+  "body": "In the Win64 ABI, `xmm0`..`xmm5` are volatile across calls while `xmm6`..`xmm15` are callee-saved. Loading `float v = *p;` before calling `f(x)` forces MSVC 2012 x64 to grow the stack frame (`sub rsp, 56`) and spill/restore `xmm6` via `movaps xmmword ptr [rsp+32], xmm6`. Reading `*p` after `f(x)` avoids touching `xmm6`, keeping `p` in `rbx` (`push rbx; sub rsp, 32`) and folding the load into `addss xmm0, dword ptr [rbx]`.",
+  "probe": {
+    "toolchain": "x64/msvc-17.00",
+    "symbol": "probe_fn",
+    "flags": "/O2 /GS- /fp:fast",
+    "source_a": "extern \"C\" float f(float);\nfloat probe_fn(const float* p, float x) {\n    float v = *p;\n    float r = f(x);\n    return r + v;\n}\n",
+    "source_b": "extern \"C\" float f(float);\nfloat probe_fn(const float* p, float x) {\n    float r = f(x);\n    return r + *p;\n}\n",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "^sub\\s+rsp,\\s*56$",
+        "movaps\\s+xmmword ptr \\[rsp\\+32\\],\\s*xmm6"
+      ],
+      "a_absent": [
+        "^push\\s+rbx$"
+      ],
+      "b_contains": [
+        "^push\\s+rbx$",
+        "^sub\\s+rsp,\\s*32$",
+        "addss\\s+xmm0,\\s*dword ptr \\[rbx\\]"
+      ],
+      "b_absent": [
+        "\\bxmm6\\b"
+      ],
+      "summary": "Caching *p before the call saves xmm6 (sub rsp, 56); reading *p after the call uses push rbx (sub rsp, 32) and memory-operand addss."
+    }
+  }
+}

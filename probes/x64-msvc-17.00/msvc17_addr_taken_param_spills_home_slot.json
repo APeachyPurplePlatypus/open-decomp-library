@@ -1,0 +1,53 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "msvc17_addr_taken_param_spills_home_slot",
+  "title": "On MSVC 2012 x64, taking &param spills to the Win64 caller home slot before push/sub while copying to a local spills inside the frame",
+  "isa": "x64-msvc",
+  "sections": [
+    "x64/msvc-17.00",
+    "x64/msvc"
+  ],
+  "symptoms": [
+    "home-slot",
+    "stack-layout"
+  ],
+  "patterns": [
+    "save-order"
+  ],
+  "tags": [
+    "msvc",
+    "x64",
+    "home-slot",
+    "stackpack",
+    "prologue"
+  ],
+  "fix": "If the target writes an incoming register parameter to [rsp+8] before push/sub rsp, pass &param directly instead of copying it into a local; if it writes after sub rsp with no [rsp+8] home spill, copy into a local first.",
+  "body": "When the address of an incoming register parameter `a` is taken (`sink(&a)`), MSVC 2012 x64 stores `ecx` into the caller-allocated Win64 shadow/home slot (`mov dword ptr [rsp+8], ecx`) before `push rbx; sub rsp, 32`. Copying `a` into a local variable `int t = a; sink(&t);` keeps the prologue clean and stores `ecx` inside the frame after `sub rsp, 32`.",
+  "probe": {
+    "toolchain": "x64/msvc-17.00",
+    "symbol": "probe_fn",
+    "flags": "/O2 /GS- /fp:fast",
+    "source_a": "extern \"C\" void sink(int*);\nint probe_fn(int a, int b) {\n    sink(&a);\n    return a + b;\n}\n",
+    "source_b": "extern \"C\" void sink(int*);\nint probe_fn(int a, int b) {\n    int t = a;\n    sink(&t);\n    return t + b;\n}\n",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "^mov\\s+dword ptr \\[rsp\\+8\\],\\s*ecx$"
+      ],
+      "a_order": [
+        "mov\\s+dword ptr \\[rsp\\+8\\],\\s*ecx",
+        "push\\s+rbx",
+        "sub\\s+rsp,\\s*32"
+      ],
+      "b_contains": [
+        "^push\\s+rbx$",
+        "^sub\\s+rsp,\\s*32$"
+      ],
+      "b_absent": [
+        "\\[rsp\\+8\\]"
+      ],
+      "summary": "Taking &param emits pre-prologue mov dword ptr [rsp+8], ecx into the Win64 home slot; copying to a local omits the [rsp+8] home spill."
+    }
+  }
+}

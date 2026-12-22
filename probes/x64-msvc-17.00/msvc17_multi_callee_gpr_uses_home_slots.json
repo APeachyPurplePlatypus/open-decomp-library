@@ -1,0 +1,54 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "msvc17_multi_callee_gpr_uses_home_slots",
+  "title": "On MSVC 2012 x64, saving one callee-saved GPR emits push rbx while saving 2+ spills extras into Win64 [rsp+8]/[rsp+16] home slots",
+  "isa": "x64-msvc",
+  "sections": [
+    "x64/msvc-17.00",
+    "x64/msvc"
+  ],
+  "symptoms": [
+    "home-slot",
+    "frame-size",
+    "register-swap"
+  ],
+  "patterns": [
+    "save-order"
+  ],
+  "tags": [
+    "msvc",
+    "x64",
+    "home-slot",
+    "callee-saved",
+    "prologue",
+    "ncolor"
+  ],
+  "fix": "Unexpected mov qword ptr [rsp+8], rbx / [rsp+16], rsi saves in the prologue mean more than one GPR stays live across calls; reduce live-across-call GPR count to one to collapse back to a single push rbx.",
+  "body": "Under Win64 x64, MSVC 2012 reserves one `push` (`push rbx` or `push rdi`) to maintain 16-byte stack alignment alongside `sub rsp, 32`, and spills additional callee-saved GPRs (`rbx`, `rsi`, `rbp`) into the caller's 32-byte home space (`[rsp+8]`, `[rsp+16]`, `[rsp+24]`) instead of emitting extra push instructions.",
+  "probe": {
+    "toolchain": "x64/msvc-17.00",
+    "symbol": "probe_fn",
+    "flags": "/O2 /GS- /fp:fast",
+    "source_a": "extern \"C\" int f(int);\nint probe_fn(int a, int b) {\n    int r = f(a);\n    return r + b;\n}\n",
+    "source_b": "extern \"C\" int f(int);\nint probe_fn(int a, int b, int c) {\n    int r = f(a);\n    return r + f(b) + c;\n}\n",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "^push\\s+rbx$"
+      ],
+      "a_absent": [
+        "\\[rsp\\+8\\]"
+      ],
+      "b_contains": [
+        "mov\\s+qword ptr \\[rsp\\+8\\],\\s*rbx",
+        "mov\\s+qword ptr \\[rsp\\+16\\],\\s*rsi",
+        "^push\\s+rdi$"
+      ],
+      "b_absent": [
+        "^push\\s+rbx$"
+      ],
+      "summary": "One live callee-saved GPR uses push rbx; three live callee-saved GPRs spill rbx/rsi to [rsp+8]/[rsp+16] home slots and push rdi."
+    }
+  }
+}

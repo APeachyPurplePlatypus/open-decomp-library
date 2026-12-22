@@ -13,6 +13,9 @@ from . import matching as matchm
 DEFAULT_LIMITS = {"find_fix": 5, "search_library": 8, "list_claims": 20, "pending_checks": 20, "facts_twins": 15}
 TERMS_SHOWN = 200
 PASS_CLAIMS_SHOWN = 15
+TYPE_DIFF_ROWS_SHOWN = 40
+UNIT_FNS_SHOWN = 30
+TYPE_FIELDS_SHOWN = 50
 
 
 def _toolchains(sections: list[str]) -> list[str]:
@@ -119,6 +122,130 @@ def _twins(o: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _type_diff(o: dict[str, Any]) -> dict[str, Any]:
+    proj_keep = ("project", "name", "kind", "size_hex", "size", "bases", "field_count")
+    projs = [{k: p[k] for k in proj_keep if p.get(k) is not None and p.get(k) != []} for p in o.get("projects") or []]
+    rows = o.get("field_rows") or []
+    total_rows = len(rows)
+    if total_rows > TYPE_DIFF_ROWS_SHOWN:
+        diff_first = [r for r in rows if r.get("status") not in ("MATCH", "SINGLE")]
+        rest = [r for r in rows if r.get("status") in ("MATCH", "SINGLE")]
+        picked = (diff_first + rest)[:TYPE_DIFF_ROWS_SHOWN]
+    else:
+        picked = rows
+    resolved = str(o.get("resolved_name") or "").lower()
+    crows = []
+    for r in picked:
+        cells = {}
+        for pid, c in (r.get("projects") or {}).items():
+            off = c.get("offset", "")
+            tp = c.get("type", "")
+            d_hex = c.get("delta_hex", "0")
+            s = f"{off} {tp}".strip() if tp and tp != "enumerator" else str(off)
+            if d_hex and d_hex != "0":
+                s = f"{s} ({d_hex})"
+            cells[pid] = s
+        row: dict[str, Any] = {"field": r.get("field", ""), "status": r.get("status", ""), "projects": cells}
+        owner = str(r.get("owner") or "")
+        if owner and owner.lower() != resolved:
+            row["owner"] = owner
+        crows.append(row)
+    out: dict[str, Any] = {
+        "query": o.get("query", ""),
+        "resolved_name": o.get("resolved_name", ""),
+        "flatten": bool(o.get("flatten")),
+        "matched_count": o.get("matched_count", 0),
+        "projects": projs,
+        "status_counts": {k: v for k, v in (o.get("status_counts") or {}).items() if v},
+        "field_rows": crows,
+    }
+    if o.get("size_delta"):
+        out["size_delta"] = o["size_delta"]
+    if o.get("did_you_mean"):
+        out["did_you_mean"] = o["did_you_mean"]
+    if not projs and o.get("available_type_projects"):
+        out["available_type_projects"] = [p["project"] for p in o["available_type_projects"]]
+    if total_rows > len(crows):
+        out["total_fields"] = total_rows
+        out["note"] = f"Showing {len(crows)} of {total_rows} fields (differing fields first); pass detail='full' for all fields."
+    return out
+
+
+def _facts_unit(o: dict[str, Any]) -> dict[str, Any]:
+    u = o.get("unit") or {}
+    fns = o.get("functions") or []
+    shown = fns[:UNIT_FNS_SHOWN]
+    out: dict[str, Any] = {
+        "project": o.get("project", ""),
+        "unit": {k: u[k] for k in ("unit", "toolchain", "flags", "function_count") if u.get(k) not in (None, "", [])},
+        "total_functions": len(fns),
+        "functions": [
+            {k: f[k] for k in ("target_ref", "name", "size") if f.get(k) is not None}
+            for f in shown
+        ],
+    }
+    if len(fns) > len(shown):
+        out["note"] = f"Showing {len(shown)} of {len(fns)} functions; pass detail='full' for all."
+    return out
+
+
+def _facts_function(o: dict[str, Any]) -> dict[str, Any]:
+    fn = o.get("function") or {}
+    u = o.get("unit") or {}
+    tp = o.get("type") or {}
+    prov = o.get("provenance") or {}
+    fn_out = {k: fn[k] for k in ("name", "address", "size", "unit", "class_name", "toolchain", "decorated", "params") if fn.get(k) not in (None, "", [])}
+    locs = fn.get("locals") or []
+    if locs:
+        fn_out["locals_count"] = len(locs)
+    inl = fn.get("inlined") or []
+    if inl:
+        fn_out["inlined"] = inl[:10]
+        if len(inl) > 10:
+            fn_out["inlined_total"] = len(inl)
+    out: dict[str, Any] = {
+        "target": o.get("target", ""),
+        "project": o.get("project", ""),
+        "cite": o.get("cite", ""),
+        "provenance": {k: prov[k] for k in ("source", "tier") if prov.get(k)},
+        "function": fn_out,
+    }
+    if u:
+        out["unit"] = {k: u[k] for k in ("unit", "toolchain", "flags") if u.get(k) not in (None, "", [])}
+    if tp:
+        out["type"] = {
+            **{k: tp[k] for k in ("name", "kind", "size", "bases") if tp.get(k) not in (None, "", [])},
+            "field_count": len(tp.get("fields") or []),
+        }
+        out["note"] = "Parent class fields omitted; call facts_type / facts_header or pass detail='full'."
+    return out
+
+
+def _facts_type(o: dict[str, Any]) -> dict[str, Any]:
+    tp = o.get("type") or {}
+    raw_fields = tp.get("fields") or []
+    is_enum = (tp.get("kind") or "") == "enum"
+    shown = raw_fields[:TYPE_FIELDS_SHOWN]
+    fmt_fields = []
+    for f in shown:
+        if isinstance(f, dict):
+            off = f.get("offset", "")
+            nm = f.get("name", "")
+            ft = f.get("type", "")
+            fmt_fields.append(f"{nm} = {off}" if is_enum else f"{off} {ft} {nm}".strip())
+        else:
+            fmt_fields.append(str(f))
+    t_out: dict[str, Any] = {
+        **{k: tp[k] for k in ("name", "kind", "size", "bases", "resolved_from") if tp.get(k) not in (None, "", [])},
+        "field_count": len(raw_fields),
+        "fields": fmt_fields,
+    }
+    out: dict[str, Any] = {"project": o.get("project", ""), "type": t_out}
+    if len(raw_fields) > len(shown):
+        out["note"] = f"Showing {len(shown)} of {len(raw_fields)} fields; pass detail='full' or use facts_header."
+    return out
+
+
 def with_default_limit(tool: str, args: dict[str, Any]) -> dict[str, Any]:
     if tool in DEFAULT_LIMITS and not args.get("limit"):
         return {**args, "limit": DEFAULT_LIMITS[tool]}
@@ -152,6 +279,14 @@ def compact(tool: str, args: dict[str, Any], obj: dict[str, Any]) -> dict[str, A
         return {"terms": [t["term"] for t in obj["terms"][:TERMS_SHOWN]], "total": len(obj["terms"])}
     if tool == "facts_twins":
         return _twins(obj)
+    if tool == "facts_type_diff":
+        return _type_diff(obj)
+    if tool == "facts_unit":
+        return _facts_unit(obj)
+    if tool == "facts_function":
+        return _facts_function(obj)
+    if tool == "facts_type":
+        return _facts_type(obj)
     if tool == "list_workers":
         return _workers(obj)
     if tool == "whoami":
@@ -162,4 +297,5 @@ def compact(tool: str, args: dict[str, Any], obj: dict[str, Any]) -> dict[str, A
 COMPACT_TOOLS = frozenset({
     "find_fix", "search_library", "get_claim", "list_claims", "list_c2_passes", "list_compiler_passes", "list_sections",
     "pending_checks", "search_terms", "list_workers", "whoami", "facts_twins",
+    "facts_type_diff", "facts_unit", "facts_function", "facts_type",
 })

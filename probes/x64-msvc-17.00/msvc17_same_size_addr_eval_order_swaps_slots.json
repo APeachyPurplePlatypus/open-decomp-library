@@ -1,0 +1,42 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "msvc17_same_size_addr_eval_order_swaps_slots",
+  "title": "On MSVC 2012 x64, first address-evaluation order (not declaration order) assigns lower stack offsets to same-size structs",
+  "isa": "x64-msvc",
+  "sections": [
+    "x64/msvc-17.00",
+    "x64/msvc"
+  ],
+  "symptoms": [
+    "stack-layout"
+  ],
+  "patterns": [],
+  "tags": [
+    "msvc",
+    "x64",
+    "stackpack",
+    "stack-slot"
+  ],
+  "fix": "When two same-size, same-alignment address-taken locals have swapped stack offsets, change which local's address is evaluated first (including right-to-left call argument order); reordering declarations alone has no effect.",
+  "body": "Two 16-byte structs `a` and `b` declared in the same order receive `a$ = 32, b$ = 48` when `sink1(&a)` runs before `sink1(&b)`, and swap to `b$ = 32, a$ = 48` when `sink1(&b)` runs before `sink1(&a)`. Because MSVC evaluates multi-argument calls right-to-left, `sink(&a, &b)` likewise places `b` at the lower offset (`b$ = 32, a$ = 48`).",
+  "probe": {
+    "toolchain": "x64/msvc-17.00",
+    "symbol": "probe_fn",
+    "flags": "/O2 /GS- /fp:fast",
+    "source_a": "struct V { float x, y, z, w; };\nextern \"C\" void sink1(V*);\nvoid probe_fn(float k) {\n    V a;\n    V b;\n    a.x = k;\n    b.x = k;\n    sink1(&a);\n    sink1(&b);\n}\n",
+    "source_b": "struct V { float x, y, z, w; };\nextern \"C\" void sink1(V*);\nvoid probe_fn(float k) {\n    V a;\n    V b;\n    a.x = k;\n    b.x = k;\n    sink1(&b);\n    sink1(&a);\n}\n",
+    "expect": {
+      "asm_differs": true,
+      "a_file_contains": [
+        "^a\\$\\s*=\\s*32$",
+        "^b\\$\\s*=\\s*48$"
+      ],
+      "b_file_contains": [
+        "^b\\$\\s*=\\s*32$",
+        "^a\\$\\s*=\\s*48$"
+      ],
+      "summary": "Swapping which same-size struct has its address evaluated first swaps their stack offsets (a$=32, b$=48 vs b$=32, a$=48)."
+    }
+  }
+}

@@ -138,7 +138,7 @@ _ARCH = (
     ("mips", r"mips|n64|psx|ps1|ps2"),
     ("sh4", r"sh4|sh-4|dreamcast"),
     ("m68k", r"m68k|68k|68000"),
-    ("arm", r"arm|gba|nds|thumb"),
+    ("arm", r"arm|gba|nds|3ds|thumb"),
 )
 _FAMILY = (
     ("xenon", r"x360|xbox ?360|xenon"),

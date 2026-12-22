@@ -261,6 +261,19 @@ CREATE TABLE IF NOT EXISTS playground_matrices(
     created_at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_pg_mx_created ON playground_matrices(created_at);
 
+CREATE TABLE IF NOT EXISTS query_telemetry(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts TEXT NOT NULL,
+    channel TEXT NOT NULL DEFAULT 'mcp',
+    tool TEXT NOT NULL,
+    toolchain TEXT NOT NULL DEFAULT '',
+    query_sig TEXT NOT NULL DEFAULT '',
+    hit_count INTEGER NOT NULL DEFAULT 0,
+    ok INTEGER NOT NULL DEFAULT 1,
+    latency_ms INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS idx_qt_ts ON query_telemetry(ts);
+CREATE INDEX IF NOT EXISTS idx_qt_tool_hits ON query_telemetry(tool, hit_count);
+
 CREATE TABLE IF NOT EXISTS tried_notes(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     target_ref TEXT NOT NULL,
@@ -1825,7 +1838,13 @@ def search_report(conn: sqlite3.Connection, q: str, limit: int = 20, toolchain: 
             secs.setdefault(r["claim_id"], []).append(r["section_slug"])
 
     def visible(r: sqlite3.Row) -> bool:
-        return not tcid or r["kind"] != "claim" or matchm.toolchain_tier(tcid, secs.get(r["ref_id"], ())) > 0
+        if r["kind"] == "claim":
+            c = claims.get(r["ref_id"])
+            if c is not None and c["status"] in ("retired", "superseded"):
+                return False
+            if tcid and matchm.toolchain_tier(tcid, secs.get(r["ref_id"], ())) <= 0:
+                return False
+        return True
 
     def hit(r: sqlite3.Row, score: float, matched: tuple[str, ...] = ()) -> dict[str, Any]:
         h = {"kind": r["kind"], "ref_id": r["ref_id"], "title": r["title"], "snippet": r["snippet"], "score": score}
@@ -2508,4 +2527,161 @@ def get_playground_matrix(conn: sqlite3.Connection, matrix_id: str) -> dict[str,
         "status": agg,
         "cells": cells,
         "created_at": row["created_at"],
+    }
+
+
+# ---------------------------------------------------------------------------- Anonymised MCP / API Query Telemetry
+
+TELEMETRY_LOOKUP_TOOLS = frozenset({
+    "find_fix", "search_library", "brief", "brief_many", "get_claim",
+    "facts_function", "facts_type", "facts_type_diff", "facts_header",
+    "facts_unit", "facts_search", "facts_twins",
+})
+
+
+def _clean_telemetry_text(raw: str, max_len: int = 96) -> str:
+    txt = re.sub(r"\s+", " ", (raw or "").strip())
+    if not txt:
+        return ""
+    if len(txt) > max_len:
+        txt = txt[: max_len - 1].rstrip() + "…"
+    # Guard strictly: never persist anything resembling secrets, raw hex dumps, or disassembly
+    try:
+        guard.check_words_only(txt, "query")
+    except guard.GuardRefusal:
+        return "[redacted]"
+    return txt
+
+
+def record_query_telemetry(
+    conn: sqlite3.Connection,
+    *,
+    channel: str,
+    tool: str,
+    toolchain: str = "",
+    query_sig: str = "",
+    hit_count: int = 0,
+    ok: bool = True,
+    latency_ms: int = 0,
+    max_rows: int = 5000,
+) -> None:
+    """Append one anonymised query telemetry row (zero IP/PII/code) and keep a bounded ring buffer."""
+    ch = "mcp" if str(channel or "").lower() == "mcp" else "api"
+    tl = re.sub(r"[^a-z0-9_/-]", "", str(tool or "").lower())[:48]
+    if not tl:
+        return
+    tc = _clean_telemetry_text(toolchain, max_len=48)
+    qs = _clean_telemetry_text(query_sig, max_len=96)
+    cur = conn.execute(
+        "INSERT INTO query_telemetry(ts, channel, tool, toolchain, query_sig, hit_count, ok, latency_ms) "
+        "VALUES(?,?,?,?,?,?,?,?)",
+        (utc_now(), ch, tl, tc, qs, max(0, int(hit_count)), 1 if ok else 0, max(0, int(latency_ms))),
+    )
+    rid = cur.lastrowid or 0
+    if max_rows > 0 and rid > max_rows and (rid % 100 == 0):
+        conn.execute(
+            "DELETE FROM query_telemetry WHERE id <= ?",
+            (rid - max_rows,),
+        )
+
+
+def query_telemetry_summary(
+    conn: sqlite3.Connection,
+    *,
+    days: int = 14,
+    recent_limit: int = 25,
+    miss_limit: int = 20,
+) -> dict[str, Any]:
+    """Aggregate anonymised MCP/API usage stats and top 0-hit queries (probe & layout backlog)."""
+    now = datetime.datetime.now(datetime.timezone.utc)
+    cut_24h = (now - datetime.timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    cut_7d = (now - datetime.timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    cut_win = (now - datetime.timedelta(days=max(1, int(days)))).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    tot_row = conn.execute(
+        "SELECT COUNT(*) AS total, "
+        "SUM(CASE WHEN ts >= ? THEN 1 ELSE 0 END) AS c24h, "
+        "SUM(CASE WHEN ts >= ? THEN 1 ELSE 0 END) AS c7d, "
+        "SUM(CASE WHEN channel = 'mcp' THEN 1 ELSE 0 END) AS mcp_c, "
+        "SUM(CASE WHEN channel != 'mcp' THEN 1 ELSE 0 END) AS api_c "
+        "FROM query_telemetry",
+        (cut_24h, cut_7d),
+    ).fetchone()
+    total_calls = int((tot_row["total"] if tot_row else 0) or 0)
+    calls_24h = int((tot_row["c24h"] if tot_row else 0) or 0)
+    calls_7d = int((tot_row["c7d"] if tot_row else 0) or 0)
+    mcp_calls = int((tot_row["mcp_c"] if tot_row else 0) or 0)
+    api_calls = int((tot_row["api_c"] if tot_row else 0) or 0)
+
+    by_tool_rows = conn.execute(
+        "SELECT tool, COUNT(*) AS calls, "
+        "SUM(CASE WHEN hit_count > 0 THEN 1 ELSE 0 END) AS hits, "
+        "SUM(CASE WHEN hit_count = 0 THEN 1 ELSE 0 END) AS misses, "
+        "ROUND(AVG(latency_ms), 1) AS avg_ms "
+        "FROM query_telemetry WHERE ts >= ? GROUP BY tool ORDER BY calls DESC, tool ASC",
+        (cut_win,),
+    ).fetchall()
+    by_tool = []
+    lookup_calls = 0
+    lookup_hits = 0
+    lookup_misses = 0
+    for r in by_tool_rows:
+        c = int(r["calls"] or 0)
+        h = int(r["hits"] or 0)
+        m = int(r["misses"] or 0)
+        if r["tool"] in TELEMETRY_LOOKUP_TOOLS:
+            lookup_calls += c
+            lookup_hits += h
+            lookup_misses += m
+        by_tool.append({
+            "tool": r["tool"],
+            "calls": c,
+            "hits": h,
+            "misses": m,
+            "hit_rate_pct": round(100.0 * h / c, 1) if c else 0.0,
+            "avg_ms": float(r["avg_ms"] or 0.0),
+        })
+
+    ph = ",".join("?" for _ in TELEMETRY_LOOKUP_TOOLS)
+    miss_rows = conn.execute(
+        f"SELECT tool, toolchain, query_sig, COUNT(*) AS cnt, MAX(ts) AS last_ts "
+        f"FROM query_telemetry "
+        f"WHERE ts >= ? AND hit_count = 0 AND query_sig != '' AND query_sig != '[redacted]' "
+        f"AND tool IN ({ph}) "
+        f"GROUP BY tool, toolchain, LOWER(query_sig) "
+        f"ORDER BY cnt DESC, last_ts DESC LIMIT ?",
+        (cut_win, *sorted(TELEMETRY_LOOKUP_TOOLS), max(1, min(100, int(miss_limit)))),
+    ).fetchall()
+    top_misses = [
+        {
+            "tool": r["tool"],
+            "toolchain": r["toolchain"],
+            "query_sig": r["query_sig"],
+            "count": int(r["cnt"] or 0),
+            "last_ts": r["last_ts"],
+        }
+        for r in miss_rows
+    ]
+
+    recent_rows = conn.execute(
+        "SELECT ts, channel, tool, toolchain, query_sig, hit_count, ok, latency_ms "
+        "FROM query_telemetry ORDER BY id DESC LIMIT ?",
+        (max(1, min(100, int(recent_limit))),),
+    ).fetchall()
+    recent = [dict(r) for r in recent_rows]
+
+    return {
+        "window_days": max(1, int(days)),
+        "total_calls": total_calls,
+        "calls_24h": calls_24h,
+        "calls_7d": calls_7d,
+        "mcp_calls": mcp_calls,
+        "api_calls": api_calls,
+        "lookup_calls": lookup_calls,
+        "lookup_hits": lookup_hits,
+        "lookup_misses": lookup_misses,
+        "hit_rate_pct": round(100.0 * lookup_hits / lookup_calls, 1) if lookup_calls else 0.0,
+        "by_tool": by_tool,
+        "top_misses": top_misses,
+        "recent": recent,
     }
