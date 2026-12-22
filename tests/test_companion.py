@@ -159,6 +159,35 @@ class CompanionCliTests(unittest.TestCase):
         self.assertEqual(parsed["isa"], "ppc-mwcc")
         self.assertIn("epilogue-restore", parsed["patterns"])
 
+        # Zero-leak decomp.me --bisect feeds target ASM locally without ever uploading it
+        snap_bi = pathlib.Path(self.td.name) / "scratch_bi.json"
+        snap_bi.write_text(json.dumps({
+            "slug": "bi99",
+            "name": "probe_fn",
+            "platform": "x86_64",
+            "compiler": "gcc",
+            "source_code": "float probe_fn(float a, float b, float c) { return (a * b) + (a * c); }",
+            "diff_output": {
+                "rows": [
+                    {"base": {"text": "addss xmm1, xmm2"}},
+                    {"base": {"text": "mulss xmm0, xmm1"}},
+                    {"base": {"text": "ret"}},
+                ],
+            },
+        }), encoding="utf-8")
+        from unittest import mock as _mock
+        def fake_off(source, symbol, lang, cells, **kw):
+            out_c = []
+            for c in cells:
+                ins = ["addss xmm1, xmm2", "mulss xmm0, xmm1", "ret"] if "-ffast-math" in c["flags"] else ["mulss xmm0, xmm1", "mulss xmm0, xmm2", "addss xmm0, xmm1", "ret"]
+                out_c.append({"label": c["label"], "toolchain": c["toolchain"], "flags": c["flags"], "status": "done", "result": {"a_instructions": ins}})
+            return out_c
+        with _mock.patch("odl.fingerprint._compile_cells_offline", side_effect=fake_off):
+            res_bi = companion.analyze_decompme(file_path=str(snap_bi), query=False, run_bisect=True, base_flags="-O1", offline=True)
+        self.assertIn("bisect", res_bi)
+        self.assertEqual(res_bi["bisect"]["best"]["score"], 100.0)
+        self.assertIn("-ffast-math", res_bi["bisect"]["best"]["flags"])
+
     def test_watch_cmd_delta_cache_and_diff_file_mode(self):
         # Mode A: --cmd with changing diff output, tracking delta + resolved symptoms + ODL query cache
         cand = pathlib.Path(self.td.name) / "cand.cpp"

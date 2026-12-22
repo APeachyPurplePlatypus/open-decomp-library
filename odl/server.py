@@ -21,7 +21,7 @@ import urllib.error
 import urllib.parse
 from typing import Any
 
-from . import backup as backupm, brief as briefm, c2_passes as c2pm, facts as factsm, isa as isam, mcp as mcpm, passes as passm, playground as pgm, probe as probem, profiles as profm, store, ui, web_auth as authm
+from . import backup as backupm, bisect as bisectm, brief as briefm, c2_passes as c2pm, facts as factsm, isa as isam, mcp as mcpm, passes as passm, playground as pgm, probe as probem, profiles as profm, store, ui, web_auth as authm
 
 READ_TOOLS = {
     "whoami", "list_sections", "list_claims", "get_claim", "find_fix",
@@ -985,6 +985,7 @@ class LibraryApp:
             conn.close()
         items = [
             {"kind": "page", "title": "Interactive Clean-Room A/B Compiler Playground", "sub": "/playground · compile live on air-gapped compilers", "href": "/playground"},
+            {"kind": "page", "title": "Zero-Leak Browser Flag Bisector", "sub": "/playground?mode=bisect · find matching flags in browser (0 target ASM bytes uploaded)", "href": "/playground?mode=bisect"},
             {"kind": "page", "title": "Live Compiler Verification Farm (Workers)", "sub": "/workers · air-gapped compiler nodes", "href": "/workers"},
             {"kind": "page", "title": "Multi-Compiler Pass Atlas (6 Backends, 37 Passes)", "sub": "/passes · MSVC, Xenon, CodeWarrior, IDO, agbcc, GCC/LLVM", "href": "/passes"},
             {"kind": "page", "title": "Cross-Game Struct Layout Diff (PDB TPI)", "sub": "/facts/types/diff · compare NiNode / TESForm / Havok field offsets across games", "href": "/facts/types/diff"},
@@ -2376,7 +2377,8 @@ class LibraryApp:
             '</div>'
             '<div class="pg-mode-tabs" role="tablist" aria-label="Playground mode">'
             '<button type="button" id="pg-tab-ab" class="pg-tab" role="tab" aria-selected="true" data-pg-mode="ab">A vs B Diff</button>'
-            '<button type="button" id="pg-tab-matrix" class="pg-tab" role="tab" aria-selected="false" data-pg-mode="matrix">Multi-Compiler Matrix &amp; Flag Bisector</button>'
+            '<button type="button" id="pg-tab-matrix" class="pg-tab" role="tab" aria-selected="false" data-pg-mode="matrix">Multi-Compiler Matrix</button>'
+            '<button type="button" id="pg-tab-bisect" class="pg-tab" role="tab" aria-selected="false" data-pg-mode="bisect">Zero-Leak Flag Bisector</button>'
             '</div>'
             '<div id="pg-ab-panel" class="card"><header><h2>Quick-Start Compiler Presets</h2><span class="small muted">26 verified clean-room A/B templates</span></header><div class="body">'
             '<div id="pg-presets" class="pg-presets"><span class="small muted">Loading presets...</span></div>'
@@ -2423,6 +2425,32 @@ class LibraryApp:
             '<textarea id="pg-mx-target" class="pg-code-in pg-fp-in" spellcheck="false" autocomplete="off" placeholder="Optional: paste target assembly lines here to score every Matrix cell strictly locally (0 bytes uploaded)..."></textarea>'
             '</details>'
             '<div class="small muted mono" id="pg-mx-status">Pick a compiler timeline or flag-bisector preset above and press Run Matrix / Bisect.</div>'
+            '</div></div>'
+            '<div id="pg-bisect-panel" class="card" hidden><header><h2>Automated Zero-Leak Flag Bisector</h2>'
+            '<span class="pill ok">100% BROWSER-LOCAL SCORING · 0 TARGET ASM BYTES UPLOADED</span></header><div class="body">'
+            '<div class="pg-toolbar">'
+            '<label class="fld pg-tc-fld">Toolchain<select id="pg-bi-toolchain"></select></label>'
+            '<label class="fld pg-sym-fld">Exported Symbol<input type="text" id="pg-bi-symbol" value="probe_fn" maxlength="128"></label>'
+            '<label class="fld">Lang<select id="pg-bi-lang"><option value="">Auto</option><option value="cpp">C++</option><option value="c">C</option></select></label>'
+            '<label class="fld">Rounds<select id="pg-bi-rounds"><option value="2">2</option><option value="3" selected>3</option><option value="4">4</option><option value="5">5</option></select></label>'
+            '<button type="button" id="pg-bi-run" class="btn primary">&#9654; Bisect Flags</button>'
+            '<button type="button" id="pg-bi-stop" class="btn" hidden>Stop</button>'
+            '</div>'
+            '<div class="pg-toolbar">'
+            '<label class="fld pg-tc-fld">Starting Flags<input type="text" id="pg-bi-base-flags" placeholder="/O2 /GS- /GR /fp:precise" maxlength="256"></label>'
+            '<label class="fld pg-sym-fld">Extra Toggles (optional)<input type="text" id="pg-bi-extra" placeholder="e.g. -ffast-math, /Ob1|/Ob2" maxlength="256"></label>'
+            '</div>'
+            '<div class="pg-mx-split">'
+            '<div class="pg-side">'
+            '<div class="pg-side-head"><strong class="mono small">CLEAN-ROOM SOURCE (SENT TO FARM)</strong><span class="small muted mono">Ctrl+Enter to bisect</span></div>'
+            '<textarea id="pg-bi-src" class="pg-code-in" spellcheck="false" autocomplete="off" placeholder="Enter clean-room C/C++ function to compile across candidate flag vectors...">extern "C" float probe_fn(float a, float b, float c) {\n    return (a * b) + (a * c);\n}\n</textarea>'
+            '</div>'
+            '<div class="pg-side">'
+            '<div class="pg-side-head"><strong class="mono small">LOCAL TARGET ASM (NEVER UPLOADED)</strong><span class="pill sec">LOCAL ONLY</span></div>'
+            '<textarea id="pg-bi-target" class="pg-code-in" spellcheck="false" autocomplete="off" placeholder="Paste target assembly lines here. Scored 100% inside your browser tab — zero bytes ever leave your machine."></textarea>'
+            '</div>'
+            '</div>'
+            '<div class="small muted mono" id="pg-bi-status">Paste clean-room source + local target ASM, pick a toolchain, and press Bisect Flags (or run via CLI: odl bisect).</div>'
             '</div></div>'
             '<div id="pg-output" class="pg-output">'
             '<div class="card"><div class="body small muted">Pick any compiler preset above (MSVC 2003–2012, MWCC PPC, Xbox 360, SGI IDO 5.3, ARM, AArch64, MIPS, SH-4, M68k, MinGW, GCC/Clang) or switch to <strong>Multi-Compiler Matrix &amp; Flag Bisector</strong> to pinpoint exact compiler/flag divergence boundaries live.</div></div>'
@@ -3578,6 +3606,7 @@ def make_handler(app: LibraryApp):
                     "online_compilers": sorted(online_set),
                     "presets": list(pgm.PLAYGROUND_PRESETS),
                     "matrix_presets": list(pgm.MATRIX_PRESETS),
+                    "bisect_profiles": bisectm.BISECT_PROFILES,
                 }, [("Cache-Control", "no-store")])
 
             if path.startswith("/api/v1/playground_matrix/"):

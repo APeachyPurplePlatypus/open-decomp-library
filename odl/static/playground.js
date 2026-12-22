@@ -21,8 +21,10 @@
   // Matrix & Flag Bisector DOM refs
   var tabAb = doc.getElementById("pg-tab-ab");
   var tabMx = doc.getElementById("pg-tab-matrix");
+  var tabBi = doc.getElementById("pg-tab-bisect");
   var abPanel = doc.getElementById("pg-ab-panel");
   var mxPanel = doc.getElementById("pg-matrix-panel");
+  var biPanel = doc.getElementById("pg-bisect-panel");
   var mxPresetsBar = doc.getElementById("pg-mx-presets");
   var mxTitleIn = doc.getElementById("pg-mx-title");
   var mxSymIn = doc.getElementById("pg-mx-symbol");
@@ -34,11 +36,26 @@
   var mxStatusEl = doc.getElementById("pg-mx-status");
   var mxTargetIn = doc.getElementById("pg-mx-target");
 
+  // Browser Zero-Leak Flag Bisector DOM refs
+  var biTcSel = doc.getElementById("pg-bi-toolchain");
+  var biSymIn = doc.getElementById("pg-bi-symbol");
+  var biLangSel = doc.getElementById("pg-bi-lang");
+  var biRoundsSel = doc.getElementById("pg-bi-rounds");
+  var biBaseFlagsIn = doc.getElementById("pg-bi-base-flags");
+  var biExtraIn = doc.getElementById("pg-bi-extra");
+  var biSrcIn = doc.getElementById("pg-bi-src");
+  var biTargetIn = doc.getElementById("pg-bi-target");
+  var biRunBtn = doc.getElementById("pg-bi-run");
+  var biStopBtn = doc.getElementById("pg-bi-stop");
+  var biStatusEl = doc.getElementById("pg-bi-status");
+
   var presetsByTc = {};
   var orderedPresets = [];
   var onlineMap = {};
   var anyLiveWorkers = false;
   var mxPresetsById = {};
+  var bisectProfiles = {};
+  var bisectAbort = false;
   var currentMode = "ab";
   var currentJob = null;
   var currentMatrix = null;
@@ -59,15 +76,24 @@
     mxStatusEl.className = "mono small " + (tone || "muted");
   }
 
+  function setBiStatus(txt, tone) {
+    if (!biStatusEl) return;
+    biStatusEl.textContent = txt;
+    biStatusEl.className = "mono small " + (tone || "muted");
+  }
+
   function setMode(mode) {
-    currentMode = mode === "matrix" ? "matrix" : "ab";
+    currentMode = (mode === "matrix" || mode === "bisect") ? mode : "ab";
     if (tabAb) tabAb.setAttribute("aria-selected", String(currentMode === "ab"));
     if (tabMx) tabMx.setAttribute("aria-selected", String(currentMode === "matrix"));
+    if (tabBi) tabBi.setAttribute("aria-selected", String(currentMode === "bisect"));
     if (abPanel) abPanel.hidden = currentMode !== "ab";
     if (mxPanel) mxPanel.hidden = currentMode !== "matrix";
+    if (biPanel) biPanel.hidden = currentMode !== "bisect";
   }
   if (tabAb) tabAb.addEventListener("click", function () { setMode("ab"); });
   if (tabMx) tabMx.addEventListener("click", function () { setMode("matrix"); });
+  if (tabBi) tabBi.addEventListener("click", function () { setMode("bisect"); });
 
   function syncSameSource() {
     if (!sameChk || !srcB) return;
@@ -1108,12 +1134,343 @@
   if (mxRunBtn) mxRunBtn.addEventListener("click", triggerMatrixRun);
   if (mxTargetIn) mxTargetIn.addEventListener("input", function () { if (currentMatrix) renderMatrix(currentMatrix); });
 
+  // ------------------------------------------------------------------
+  // Browser-Local Zero-Leak Flag Bisector (v0.5.0 — 0 target ASM uploaded)
+  // ------------------------------------------------------------------
+  function resolveBisectProfile(tc) {
+    var t = String(tc || "").trim().toLowerCase();
+    var p = null;
+    if (t.indexOf("x64/msvc") === 0) p = bisectProfiles["x64-msvc"];
+    else if (t === "x86/msvc-2003") p = bisectProfiles["x86-msvc-2003"];
+    else if (t.indexOf("x86/msvc") === 0) p = bisectProfiles["x86-msvc"];
+    else if (t.indexOf("ppc/msvc") === 0) p = bisectProfiles["ppc-msvc-x360"];
+    else if (t.indexOf("ppc/mwcc") === 0) p = bisectProfiles["ppc-mwcc"];
+    else if (t.indexOf("mips/ido") === 0) p = bisectProfiles["mips-ido"];
+    else if (t.indexOf("arm/agbcc") === 0 || t.indexOf("arm/old-agbcc") === 0) p = bisectProfiles["arm-agbcc"];
+    else p = bisectProfiles["gcc-clang"];
+    return p || { base_flags: "-O2", groups: [["opt", ["-O2", "-O1", "-O3", "-Os", "-O0"]], ["fp", ["", "-ffast-math"]]] };
+  }
+
+  function normFlags(s) {
+    return String(s || "").trim().replace(/\s+/g, " ");
+  }
+
+  function applyToggleBrowser(curFlags, opts, chosen) {
+    var cur = normFlags(curFlags);
+    var nonEmpty = (opts || []).filter(function (o) { return String(o || "").trim().length > 0; })
+      .sort(function (a, b) { return b.length - a.length; });
+    nonEmpty.forEach(function (o) {
+      var esc = o.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      cur = cur.replace(new RegExp("(^|\\s)" + esc + "(?=\\s|$)", "g"), " ");
+    });
+    cur = normFlags(cur);
+    if (chosen && String(chosen).trim()) cur = normFlags(cur + " " + String(chosen).trim());
+    return cur;
+  }
+
+  function runMatrixBatchPromise(title, symbol, lang, source, cells) {
+    return fetch("/api/v1/playground_matrix", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title: title, symbol: symbol, lang: lang, source: source, cells: cells })
+    }).then(function (r) { return r.json(); }).then(function (d) {
+      if (!d || !d.ok || !d.matrix) throw new Error((d && d.error) || "Matrix submission rejected");
+      var mx = d.matrix;
+      if (mx.status === "done" || mx.status === "error") return mx;
+      return new Promise(function (resolve, reject) {
+        var tries = 0;
+        function poll() {
+          if (bisectAbort) { reject(new Error("Bisection stopped by user.")); return; }
+          tries += 1;
+          fetch("/api/v1/playground_matrix/" + encodeURIComponent(mx.id), { credentials: "same-origin" })
+            .then(function (r2) { return r2.json(); })
+            .then(function (d2) {
+              if (!d2 || !d2.ok || !d2.matrix) { reject(new Error("Failed polling matrix")); return; }
+              if (d2.matrix.status === "done" || d2.matrix.status === "error") { resolve(d2.matrix); return; }
+              if (tries >= 90) { reject(new Error("Timed out waiting for compiler farm")); return; }
+              setTimeout(poll, 700);
+            }).catch(reject);
+        }
+        setTimeout(poll, 450);
+      });
+    });
+  }
+
+  function renderBisectProgress(tc, targetLines, trace, best, totalCompiles) {
+    if (!outBox) return;
+    outBox.textContent = "";
+    var bar = mk("div", "pg-res-bar");
+    var left = mk("div", "pg-res-meta");
+    left.appendChild(mk("span", "pill sec", tc));
+    left.appendChild(mk("span", "pill ok", "0 TARGET ASM BYTES UPLOADED"));
+    left.appendChild(mk("span", "pill " + (best.pct >= 100 ? "ok" : (best.pct >= 85 ? "cert" : "warn")),
+      "BEST " + best.pct + "% · " + best.diffRows + " DIFF ROWS"));
+    left.appendChild(mk("span", "pill sec", totalCompiles + " COMPILES"));
+    bar.appendChild(left);
+
+    var right = mk("div", "pg-res-actions");
+    var openAb = mk("button", "btn sm", "Open in A vs B →");
+    openAb.type = "button";
+    openAb.addEventListener("click", function () {
+      setMode("ab");
+      if (tcSel) tcSel.value = tc;
+      if (symIn && biSymIn) symIn.value = biSymIn.value;
+      if (flagsA && trace.length) flagsA.value = trace[0].flags;
+      if (flagsB) flagsB.value = best.flags;
+      if (srcA && biSrcIn) srcA.value = biSrcIn.value;
+      if (sameChk) { sameChk.checked = true; syncSameSource(); }
+    });
+    right.appendChild(openAb);
+    bar.appendChild(right);
+    outBox.appendChild(bar);
+
+    // Winning flags banner
+    var winCard = mk("div", "card");
+    var wh = mk("header");
+    wh.appendChild(mk("h3", "", "Best Discovered Flags (" + best.pct + "%)"));
+    wh.appendChild(mk("span", "pill " + (best.pct >= 100 ? "ok" : "cert"), best.pct >= 100 ? "EXACT MATCH" : "BEST CANDIDATE"));
+    winCard.appendChild(wh);
+    var wb = mk("div", "body");
+    wb.appendChild(mk("pre", "code mono", best.flags));
+    winCard.appendChild(wb);
+    outBox.appendChild(winCard);
+
+    // Bisection trace table
+    var trCard = mk("div", "card");
+    var th = mk("header");
+    th.appendChild(mk("h3", "", "Bisection Trace (" + trace.length + " step" + (trace.length === 1 ? "" : "s") + ")"));
+    trCard.appendChild(th);
+    var tb = mk("div", "body");
+    var tw = mk("div", "tablewrap");
+    var tbl = mk("table", "grid");
+    var thead = doc.createElement("thead");
+    var hr = doc.createElement("tr");
+    ["Round", "Action", "Toggle", "Score", "Diff", "Flags"].forEach(function (h) { hr.appendChild(mk("th", "", h)); });
+    thead.appendChild(hr);
+    tbl.appendChild(thead);
+    var tbody = doc.createElement("tbody");
+    trace.forEach(function (st) {
+      var tr = doc.createElement("tr");
+      tr.appendChild(mk("td", "mono", "R" + st.round));
+      tr.appendChild(mk("td", "", st.action));
+      tr.appendChild(mk("td", "mono small", st.toggle || "—"));
+      var scTd = doc.createElement("td");
+      scTd.appendChild(mk("span", "pill " + (st.pct >= 100 ? "ok" : (st.delta > 0 ? "cert" : "sec")),
+        st.pct + "%" + (st.delta > 0 ? (" (+" + st.delta.toFixed(1) + "%)") : "")));
+      tr.appendChild(scTd);
+      tr.appendChild(mk("td", "mono", String(st.diffRows)));
+      tr.appendChild(mk("td", "mono small", st.flags));
+      tbody.appendChild(tr);
+    });
+    tbl.appendChild(tbody);
+    tw.appendChild(tbl);
+    tb.appendChild(tw);
+    trCard.appendChild(tb);
+    outBox.appendChild(trCard);
+
+    // Local side-by-side aligned diff (Target vs Best Candidate)
+    if (best.insns && best.insns.length) {
+      var diffCard = mk("div", "card");
+      var dh = mk("header");
+      dh.appendChild(mk("h3", "", "Local Aligned Diff (Target ASM vs Best Flags)"));
+      dh.appendChild(mk("span", "pill ok", "COMPUTED IN BROWSER"));
+      diffCard.appendChild(dh);
+      var db = mk("div", "body");
+      var al = simpleAlignDiff(targetLines, best.insns.map(function (x) { return String(x || "").trim().toLowerCase().replace(/\s+/g, " "); }));
+      var lines = al.rows.slice(0, 60).map(function (r) {
+        var mark = r.kind === "same" ? " " : (r.kind === "changed" ? "~" : (r.kind === "only_a" ? "-" : "+"));
+        var aPad = (r.a || "");
+        while (aPad.length < 34) aPad += " ";
+        return mark + " " + aPad + " | " + (r.b || "");
+      });
+      db.appendChild(mk("pre", "code mono small", lines.join("\n")));
+      diffCard.appendChild(db);
+      outBox.appendChild(diffCard);
+    }
+  }
+
+  function triggerBisectRun() {
+    if (!biTcSel || !biSrcIn || !biTargetIn) return;
+    stopPolling();
+    var tc = biTcSel.value;
+    var sym = (biSymIn && biSymIn.value.trim()) || "probe_fn";
+    var lang = (biLangSel && biLangSel.value) || "";
+    var src = biSrcIn.value || "";
+    var targetLines = cleanTargetAsmLines(biTargetIn.value);
+    if (!src.trim()) { setBiStatus("Enter a clean-room C/C++ source snippet first.", "bad"); return; }
+    if (!targetLines.length) { setBiStatus("Paste local target assembly lines on the right first (never uploaded).", "bad"); return; }
+
+    var prof = resolveBisectProfile(tc);
+    var groups = (prof.groups || []).slice();
+    var extraRaw = (biExtraIn && biExtraIn.value.trim()) || "";
+    if (extraRaw) {
+      extraRaw.split(",").forEach(function (part, idx) {
+        var s = part.trim();
+        if (!s) return;
+        if (s.indexOf("|") >= 0) groups.unshift(["custom" + (idx + 1), s.split("|").map(function (x) { return x.trim(); })]);
+        else groups.unshift(["custom" + (idx + 1), ["", s]]);
+      });
+    }
+
+    var startFlags = normFlags((biBaseFlagsIn && biBaseFlagsIn.value) || prof.base_flags || "");
+    var maxRounds = parseInt((biRoundsSel && biRoundsSel.value) || "3", 10) || 3;
+    bisectAbort = false;
+    if (biRunBtn) biRunBtn.disabled = true;
+    if (biStopBtn) biStopBtn.hidden = false;
+
+    var cache = {};
+    var trace = [];
+    var totalCompiles = 0;
+
+    function evalCandidates(cands) {
+      var toRun = [];
+      var seenBatch = {};
+      cands.forEach(function (c) {
+        var fl = normFlags(c.flags);
+        if (!fl || seenBatch[fl] || cache[fl]) return;
+        seenBatch[fl] = true;
+        toRun.push({ label: (c.group + ":" + (c.toggle || "off")).slice(0, 48), toolchain: tc, flags: fl });
+      });
+      if (!toRun.length) return Promise.resolve();
+      // Matrix requires >=2 cells; if 1 cell, pair with startFlags or duplicate harmlessly
+      var batches = [];
+      for (var i = 0; i < toRun.length; i += 8) {
+        var ch = toRun.slice(i, i + 8);
+        if (ch.length === 1) ch.push({ label: ch[0].label + " (dup)", toolchain: tc, flags: ch[0].flags });
+        batches.push(ch);
+      }
+      var chain = Promise.resolve();
+      batches.forEach(function (batch, bIdx) {
+        chain = chain.then(function () {
+          if (bisectAbort) throw new Error("Bisection stopped by user.");
+          totalCompiles += batch.length;
+          setBiStatus("Compiling batch " + (bIdx + 1) + "/" + batches.length + " (" + batch.length + " flag variants on air-gapped farm; 0 target ASM sent)...", "warn");
+          return runMatrixBatchPromise("Bisect " + tc, sym, lang, src, batch).then(function (mx) {
+            (mx.cells || []).forEach(function (cell) {
+              var fl = normFlags(cell.flags);
+              var insns = (cell.result && cell.result.a_instructions) || [];
+              if (cell.status === "done" && insns.length) {
+                var sc = scoreTargetLocally(targetLines, insns);
+                var al = simpleAlignDiff(targetLines, insns.map(function (x) { return String(x || "").trim().toLowerCase().replace(/\s+/g, " "); }));
+                cache[fl] = { flags: fl, ok: true, pct: sc ? sc.pct : 0, diffRows: al.diff_rows, insns: insns };
+              } else {
+                cache[fl] = { flags: fl, ok: false, pct: 0, diffRows: targetLines.length, insns: [] };
+              }
+            });
+          });
+        });
+      });
+      return chain;
+    }
+
+    // Round 0: evaluate baseline + opt-level sweep together in one fast batch
+    var r0Cands = [{ group: "baseline", toggle: startFlags, flags: startFlags }];
+    if (groups.length) {
+      groups[0][1].forEach(function (opt) {
+        var fl = applyToggleBrowser(startFlags, groups[0][1], opt);
+        if (fl !== startFlags) r0Cands.push({ group: groups[0][0], toggle: opt || "(none)", flags: fl });
+      });
+    }
+
+    var best = { flags: startFlags, pct: 0, diffRows: targetLines.length, insns: [] };
+
+    evalCandidates(r0Cands).then(function () {
+      var baseRec = cache[startFlags] || best;
+      best = baseRec;
+      trace.push({ round: 0, action: "baseline", toggle: startFlags, flags: startFlags, pct: baseRec.pct, diffRows: baseRec.diffRows, delta: 0 });
+      // Pick best from initial opt sweep too
+      r0Cands.forEach(function (c) {
+        var rec = cache[normFlags(c.flags)];
+        if (rec && rec.ok && (rec.pct > best.pct || (rec.pct === best.pct && rec.diffRows < best.diffRows))) {
+          var dlt = rec.pct - best.pct;
+          best = rec;
+          trace.push({ round: 0, action: "adopt", toggle: c.group + ":" + c.toggle, flags: rec.flags, pct: rec.pct, diffRows: rec.diffRows, delta: dlt });
+        }
+      });
+      renderBisectProgress(tc, targetLines, trace, best, totalCompiles);
+
+      var roundNum = 1;
+      function nextRound() {
+        if (bisectAbort || best.pct >= 100 || roundNum > maxRounds) {
+          setBiStatus(best.pct >= 100 ? ("EXACT MATCH (100%) — " + best.flags) : ("Converged at " + best.pct + "% — " + best.flags), best.pct >= 100 ? "ok" : "cert");
+          if (biRunBtn) biRunBtn.disabled = false;
+          if (biStopBtn) biStopBtn.hidden = true;
+          return;
+        }
+        var neighbors = [];
+        groups.forEach(function (g) {
+          g[1].forEach(function (opt) {
+            var fl = applyToggleBrowser(best.flags, g[1], opt);
+            if (fl && fl !== best.flags && !cache[fl]) {
+              neighbors.push({ group: g[0], toggle: opt || "(none)", flags: fl });
+            }
+          });
+        });
+        // Limit each round to 8 cells for crisp interactive turnaround
+        neighbors = neighbors.slice(0, 8);
+        if (!neighbors.length) {
+          setBiStatus("Converged at " + best.pct + "% — " + best.flags, "ok");
+          if (biRunBtn) biRunBtn.disabled = false;
+          if (biStopBtn) biStopBtn.hidden = true;
+          return;
+        }
+        var curR = roundNum;
+        roundNum += 1;
+        evalCandidates(neighbors).then(function () {
+          var improved = null;
+          neighbors.forEach(function (c) {
+            var rec = cache[normFlags(c.flags)];
+            if (!rec || !rec.ok) return;
+            var ref = improved ? improved.rec : best;
+            if (rec.pct > ref.pct || (rec.pct === ref.pct && rec.diffRows < ref.diffRows)) {
+              improved = { cand: c, rec: rec };
+            }
+          });
+          if (improved) {
+            var dlt = improved.rec.pct - best.pct;
+            best = improved.rec;
+            trace.push({ round: curR, action: "adopt", toggle: improved.cand.group + ":" + improved.cand.toggle, flags: best.flags, pct: best.pct, diffRows: best.diffRows, delta: dlt });
+            renderBisectProgress(tc, targetLines, trace, best, totalCompiles);
+            nextRound();
+          } else {
+            trace.push({ round: curR, action: "converged", toggle: "—", flags: best.flags, pct: best.pct, diffRows: best.diffRows, delta: 0 });
+            renderBisectProgress(tc, targetLines, trace, best, totalCompiles);
+            setBiStatus("Converged at " + best.pct + "% (" + best.diffRows + " diff rows) — " + best.flags, best.pct >= 85 ? "ok" : "warn");
+            if (biRunBtn) biRunBtn.disabled = false;
+            if (biStopBtn) biStopBtn.hidden = true;
+          }
+        }).catch(function (err) {
+          setBiStatus("Bisector stopped: " + err.message, "bad");
+          if (biRunBtn) biRunBtn.disabled = false;
+          if (biStopBtn) biStopBtn.hidden = true;
+        });
+      }
+      nextRound();
+    }).catch(function (err) {
+      setBiStatus("Bisector error: " + err.message, "bad");
+      if (biRunBtn) biRunBtn.disabled = false;
+      if (biStopBtn) biStopBtn.hidden = true;
+    });
+  }
+
+  if (biRunBtn) biRunBtn.addEventListener("click", triggerBisectRun);
+  if (biStopBtn) biStopBtn.addEventListener("click", function () { bisectAbort = true; });
+  if (biTcSel) {
+    biTcSel.addEventListener("change", function () {
+      var prof = resolveBisectProfile(biTcSel.value);
+      if (biBaseFlagsIn) biBaseFlagsIn.value = prof.base_flags || "";
+    });
+  }
+  enableTabKey(biSrcIn, triggerBisectRun);
+
   // Boot: load presets + live worker availability, then honor ?matrix=, ?job=, ?claim=, or ?tpl=
   fetch("/api/v1/playground_presets", { credentials: "same-origin" })
     .then(function (r) { return r.json(); })
     .then(function (d) {
       var presets = (d && d.presets) || [];
       var mxPresets = (d && d.matrix_presets) || [];
+      bisectProfiles = (d && d.bisect_profiles) || {};
       orderedPresets = presets;
       var onlineSet = {};
       ((d && d.online_compilers) || []).forEach(function (id) { onlineSet[id.toLowerCase()] = true; });
@@ -1122,6 +1479,7 @@
       anyLiveWorkers = anyWorkers;
 
       if (tcSel) tcSel.textContent = "";
+      if (biTcSel) biTcSel.textContent = "";
       if (presetBar) presetBar.textContent = "";
       if (mxPresetsBar) mxPresetsBar.textContent = "";
 
@@ -1133,6 +1491,13 @@
           var isOn = !anyWorkers || Boolean(onlineSet[p.toolchain.toLowerCase()]);
           opt.textContent = p.toolchain + " — " + p.label + (anyWorkers ? (isOn ? " [ONLINE]" : " [OFFLINE]") : "");
           tcSel.appendChild(opt);
+        }
+        if (biTcSel) {
+          var optB = doc.createElement("option");
+          optB.value = p.toolchain;
+          var isOnB = !anyWorkers || Boolean(onlineSet[p.toolchain.toLowerCase()]);
+          optB.textContent = p.toolchain + " — " + p.label + (anyWorkers ? (isOnB ? " [ONLINE]" : " [OFFLINE]") : "");
+          biTcSel.appendChild(optB);
         }
         if (presetBar) {
           var b = mk("button", "btn sm", p.label.split(" (")[0]);
@@ -1156,6 +1521,11 @@
         }
       });
       if (mxPresets.length) applyMatrixPreset(mxPresets[0].id, false);
+      if (biTcSel && presets.length) {
+        biTcSel.value = presets[0].toolchain;
+        var bprof = resolveBisectProfile(biTcSel.value);
+        if (biBaseFlagsIn) biBaseFlagsIn.value = bprof.base_flags || "";
+      }
 
       var params = new URLSearchParams(window.location.search);
       var matrixQ = params.get("matrix");
@@ -1228,6 +1598,9 @@
         applyPreset(tplQ, true);
       } else if (modeQ === "matrix") {
         setMode("matrix");
+        if (presets.length) applyPreset(presets[0].toolchain, false);
+      } else if (modeQ === "bisect") {
+        setMode("bisect");
         if (presets.length) applyPreset(presets[0].toolchain, false);
       } else if (presets.length) {
         applyPreset(presets[0].toolchain, false);

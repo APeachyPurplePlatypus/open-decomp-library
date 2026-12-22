@@ -23,7 +23,7 @@ import urllib.error
 import urllib.request
 from typing import Any
 
-from . import __version__, diff as diffm, isa as isam
+from . import __version__, bisect as bisectm, diff as diffm, fingerprint as fpm, isa as isam
 
 DEFAULT_ODL_URL = "https://odl.hashemlabs.com"
 DEFAULT_DECOMPME_API = "https://decomp.me/api"
@@ -140,6 +140,30 @@ def fetch_decompme_scratch(
     return scratch
 
 
+def extract_decompme_target_asm(raw_doc: dict[str, Any]) -> str:
+    """Extract target ('base') assembly lines locally from a decomp.me scratch JSON (NEVER uploaded)."""
+    diff_out = raw_doc.get("diff_output")
+    if not isinstance(diff_out, dict):
+        return ""
+    lines: list[str] = []
+    for row in diff_out.get("rows") or []:
+        if not isinstance(row, dict):
+            continue
+        base = row.get("base")
+        if not isinstance(base, dict):
+            continue
+        txt = base.get("text")
+        if isinstance(txt, list):
+            s = "".join(str(seg.get("text") or "") for seg in txt if isinstance(seg, dict)).strip()
+        elif isinstance(txt, str):
+            s = txt.strip()
+        else:
+            s = ""
+        if s:
+            lines.append(s)
+    return "\n".join(lines)
+
+
 def analyze_decompme(
     ref: str = "",
     *,
@@ -151,6 +175,12 @@ def analyze_decompme(
     query: bool = True,
     limit: int = 6,
     api_base: str = DEFAULT_DECOMPME_API,
+    run_bisect: bool = False,
+    run_fingerprint: bool = False,
+    source_override: str = "",
+    base_flags: str = "",
+    offline: bool = False,
+    toolchains_path: str | None = None,
     opener=None,
     odl_opener=None,
 ) -> dict[str, Any]:
@@ -207,7 +237,48 @@ def analyze_decompme(
         else:
             query_err = str(res.get("error") or "query failed")
 
-    return {
+    bisect_res: dict[str, Any] | None = None
+    fp_res: dict[str, Any] | None = None
+    if run_bisect or run_fingerprint:
+        tgt_asm = extract_decompme_target_asm(raw_doc)
+        src_code = source_override or str(raw_doc.get("source_code") or "")
+        if not tgt_asm:
+            raise ValueError("decomp.me scratch has no target assembly rows in diff_output")
+        if not src_code.strip():
+            raise ValueError("decomp.me --bisect / --fingerprint requires scratch source_code or --source <clean_room.c>")
+        sym_name = str(raw_doc.get("diff_label") or raw_doc.get("name") or "probe_fn").strip()
+        if run_bisect:
+            if not eff_tc:
+                raise ValueError("cannot bisect without a mapped toolchain (pass --toolchain)")
+            bisect_res = bisectm.run_bisect(
+                src_code,
+                tgt_asm,
+                toolchain=eff_tc,
+                symbol=sym_name,
+                isa_id=pack.id,
+                base_flags=base_flags or str(raw_doc.get("compiler_flags") or ""),
+                url=odl_url,
+                api_key=odl_key,
+                offline=offline,
+                toolchains_path=toolchains_path,
+                opener=odl_opener,
+            )
+        if run_fingerprint:
+            suite_id = pack.id if pack.id in fpm.FINGERPRINT_SUITES else "x86-msvc"
+            fp_res = fpm.run_fingerprint(
+                src_code,
+                tgt_asm,
+                symbol=sym_name,
+                suite_id=suite_id,
+                isa_id=pack.id,
+                url=odl_url,
+                api_key=odl_key,
+                offline=offline,
+                toolchains_path=toolchains_path,
+                opener=odl_opener,
+            )
+
+    out_doc: dict[str, Any] = {
         "ok": True,
         "slug": slug,
         "scratch_url": f"https://decomp.me/scratch/{slug}" if not file_path else str(file_path),
@@ -231,6 +302,11 @@ def analyze_decompme(
         "matches": matches,
         "query_error": query_err,
     }
+    if bisect_res is not None:
+        out_doc["bisect"] = bisect_res
+    if fp_res is not None:
+        out_doc["fingerprint"] = fp_res
+    return out_doc
 
 
 def format_decompme_report(res: dict[str, Any], *, explain: bool = False) -> str:
@@ -275,6 +351,12 @@ def format_decompme_report(res: dict[str, Any], *, explain: bool = False) -> str
             lines.append(f"    url: {base}/claim/{cid}")
     elif syms or pats:
         lines.append("odl matches: none (or --no-query enabled)")
+    if res.get("bisect"):
+        lines.append("")
+        lines.append(bisectm.format_bisect_report(res["bisect"], show_diff=explain))
+    if res.get("fingerprint"):
+        lines.append("")
+        lines.append(fpm.format_fingerprint_report(res["fingerprint"], top=5, show_diff=explain))
     return "\n".join(lines)
 
 

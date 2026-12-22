@@ -164,6 +164,10 @@ def _cmd_diff(args: argparse.Namespace) -> int:
 
 
 def _cmd_decompme(args: argparse.Namespace) -> int:
+    src_ov = ""
+    if getattr(args, "source", ""):
+        sp = pathlib.Path(args.source)
+        src_ov = sp.read_text(encoding="utf-8", errors="replace") if sp.is_file() else args.source
     try:
         res = compm.analyze_decompme(
             args.scratch or "",
@@ -174,6 +178,12 @@ def _cmd_decompme(args: argparse.Namespace) -> int:
             query=not args.no_query,
             limit=args.limit,
             api_base=args.api_base or compm.DEFAULT_DECOMPME_API,
+            run_bisect=bool(getattr(args, "bisect", False)),
+            run_fingerprint=bool(getattr(args, "fingerprint", False)),
+            source_override=src_ov,
+            base_flags=getattr(args, "base_flags", "") or "",
+            offline=bool(getattr(args, "offline", False)),
+            toolchains_path=getattr(args, "toolchains", None),
         )
     except (ValueError, RuntimeError, FileNotFoundError) as e:
         print(f"error: {e}", file=sys.stderr)
@@ -728,6 +738,12 @@ def main(argv: list[str] | None = None) -> int:
     p_dm.add_argument("--url", default="", help="ODL server URL (default: ODL_URL or https://odl.hashemlabs.com)")
     p_dm.add_argument("--api-base", default="", help="Custom decomp.me API base URL (default: https://decomp.me/api)")
     p_dm.add_argument("--no-query", action="store_true", help="Run local diff extraction only without querying ODL")
+    p_dm.add_argument("--bisect", action="store_true", help="Feed scratch target ASM locally into zero-leak flag bisector (0 ASM bytes uploaded)")
+    p_dm.add_argument("--fingerprint", action="store_true", help="Feed scratch target ASM locally into compiler/flag fingerprinter")
+    p_dm.add_argument("--source", default="", help="Optional clean-room C/C++ file/snippet override for --bisect / --fingerprint")
+    p_dm.add_argument("--base-flags", default="", help="Optional starting compiler flags for --bisect")
+    p_dm.add_argument("--offline", action="store_true", help="Compile strictly offline using local toolchains for --bisect / --fingerprint")
+    p_dm.add_argument("--toolchains", default=None, help="Optional toolchains.json for --offline mode")
     p_dm.add_argument("--limit", type=int, default=6, help="Max ODL claims to display (default: 6)")
     p_dm.add_argument("--explain", action="store_true", help="Print per-symptom matching reasons")
     p_dm.add_argument("--json", action="store_true", help="Print machine-readable JSON")
