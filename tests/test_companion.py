@@ -251,7 +251,8 @@ class CompanionCliTests(unittest.TestCase):
 
         # 3. Verify latest profiles (saints-row-4 x64, nwn1 Diamond 1.69, Jedi Academy/Outcast official GPLv2 refs)
         sr4 = profiles.load_profile("saints-row-4")
-        self.assertEqual(sr4.default_isa, "x64-msvc")
+        self.assertEqual(sr4.default_isa, "x86-msvc")
+        self.assertIn("x64-msvc", sr4.isa_packs)
         nwn1 = profiles.load_profile("nwn1")
         self.assertIn("Diamond 1.69", nwn1.title)
         jka = profiles.load_profile("jedi-academy")
