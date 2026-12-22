@@ -2,7 +2,7 @@
 
 All notable changes to **The Open Decompilation Library (`odl`)** are documented in this file.
 
-## [Unreleased]
+## [0.5.2] — 2026-12-22
 
 Fixes from the first real use of the library through MCP on a hard matching job.
 
@@ -24,6 +24,7 @@ Fixes from the first real use of the library through MCP on a hard matching job.
 ### Fixes
 - Seeding now imports each probe's `body` and `tags`. Before, 26 shipped claims showed their title in place of the explanation. Existing databases keep the old text until those claims are amended.
 - Probe validation also checks `body` and `tags` for clean-room content.
+- The PR probe preview workflow runs again: pinned to Ubuntu 24.04 and updated to the current probe API.
 - Rewrote `SKILL.md`: half the length, no stale counts, and a table of which tool to call.
 
 ## [0.5.1] — 2026-12-22
