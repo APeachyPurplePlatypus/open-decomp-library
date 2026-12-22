@@ -1,0 +1,34 @@
+{
+  "id": "sotn-ps1",
+  "title": "Castlevania: Symphony of the Night (PS1) Shelf",
+  "subtitle": "The Open Decompilation Library — PlayStation 1 MIPS Profile (GCC 2.7 / PSY-Q)",
+  "mode": "project",
+  "public_read": true,
+  "default_isa": "mips-gcc",
+  "isa_packs": ["mips-gcc", "mips-ido"],
+  "inherits_sections": ["mips/gcc"],
+  "oracles": ["byte-match", "asm-contrast"],
+  "upstream_repo": "Xeeynamo/sotn-decomp",
+  "sections": [
+    {"slug": "mips/gcc", "kind": "toolchain", "title": "MIPS GCC (N64 / PS1 / PS2)", "arch": "mips", "compiler": "gcc", "isa_pack": "mips-gcc"},
+    {"slug": "proj/sotn-ps1", "kind": "project", "title": "Castlevania: SOTN (PS1)", "arch": "mips", "compiler": "gcc", "isa_pack": "mips-gcc", "parent_slug": "mips/gcc"}
+  ],
+  "flag_variants": {
+    "default": "-O2 -G0 -mips1 -mabi=32 -fno-PIC",
+    "accepted": [
+      "-O2 -G0 -mips1 -mabi=32 -fno-PIC",
+      "-O1 -G0 -mips1 -mabi=32 -fno-PIC"
+    ]
+  },
+  "policy": {
+    "forbidden_note": "Never post PS1 executable bytes, retail assets, or disassembly listings. Clean-room C idioms and public Xeeynamo/sotn-decomp splat symbol metadata only."
+  },
+  "rubric": {
+    "version": "sotn-v1",
+    "summary": "Clean-room verification rubric for Castlevania: SOTN (PS1 MIPS GCC / PSY-Q).",
+    "checks": [
+      {"id": "SOTN-1", "severity": "blocker", "title": "PS1 MIPS-I codegen parity", "rule": "Matches PS1 R3000A load delay slots, register order, and branch layout."},
+      {"id": "SOTN-2", "severity": "blocker", "title": "Clean-room provenance", "rule": "Zero retail disc bytes or disassembly; public Xeeynamo/sotn-decomp symbol names only."}
+    ]
+  }
+}

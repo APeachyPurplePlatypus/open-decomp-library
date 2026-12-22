@@ -1,0 +1,34 @@
+{
+  "id": "zeldaret-botw",
+  "title": "Zelda: Breath of the Wild (Switch) Shelf",
+  "subtitle": "The Open Decompilation Library — Nintendo Switch AArch64 Profile (Clang / sead / Havok)",
+  "mode": "project",
+  "public_read": true,
+  "default_isa": "aarch64-gcc",
+  "isa_packs": ["aarch64-gcc"],
+  "inherits_sections": ["aarch64/clang", "aarch64/gcc", "mw/havok"],
+  "oracles": ["byte-match", "asm-contrast"],
+  "upstream_repo": "zeldaret/botw",
+  "sections": [
+    {"slug": "aarch64/clang", "kind": "toolchain", "title": "AArch64 Clang/LLVM (Switch / ARM64)", "arch": "aarch64", "compiler": "clang", "isa_pack": "aarch64-gcc"},
+    {"slug": "proj/zeldaret-botw", "kind": "project", "title": "Zelda: Breath of the Wild (Switch)", "arch": "aarch64", "compiler": "clang", "isa_pack": "aarch64-gcc", "parent_slug": "aarch64/clang"}
+  ],
+  "flag_variants": {
+    "default": "-O3 -fno-strict-aliasing -fno-exceptions -fno-rtti",
+    "accepted": [
+      "-O3 -fno-strict-aliasing -fno-exceptions -fno-rtti",
+      "-O2 -fno-strict-aliasing -fno-exceptions -fno-rtti"
+    ]
+  },
+  "policy": {
+    "forbidden_note": "Never post Switch NSO binary bytes, retail assets, or disassembly listings. Clean-room C++ idioms and public zeldaret/botw uking_functions.csv metadata only."
+  },
+  "rubric": {
+    "version": "botw-v1",
+    "summary": "Clean-room verification rubric for Breath of the Wild (Switch AArch64 Clang).",
+    "checks": [
+      {"id": "BOTW-1", "severity": "blocker", "title": "AArch64 Clang codegen parity", "rule": "Matches AArch64 Clang instruction selection, NEON/FMADD lowering, and register allocation."},
+      {"id": "BOTW-2", "severity": "blocker", "title": "Clean-room provenance", "rule": "Zero retail NSO bytes or disassembly; public zeldaret/botw symbol names only."}
+    ]
+  }
+}

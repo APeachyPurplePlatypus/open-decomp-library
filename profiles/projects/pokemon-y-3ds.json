@@ -1,0 +1,31 @@
+{
+  "id": "pokemon-y-3ds",
+  "title": "Pokemon Y (3DS CRO0) Shelf",
+  "subtitle": "The Open Decompilation Library — Nintendo 3DS ARM11 Profile (ARMCC / CRO0 Exports)",
+  "mode": "project",
+  "public_read": true,
+  "default_isa": "arm-gcc",
+  "isa_packs": ["arm-gcc"],
+  "inherits_sections": ["arm/gcc"],
+  "oracles": ["byte-match", "asm-contrast"],
+  "sections": [
+    {"slug": "arm/gcc", "kind": "toolchain", "title": "ARM32 GCC (GBA / NDS / Embedded)", "arch": "arm", "compiler": "gcc", "isa_pack": "arm-gcc"},
+    {"slug": "proj/pokemon-y-3ds", "kind": "project", "title": "Pokemon Y (3DS CRO0)", "arch": "arm", "compiler": "armcc", "isa_pack": "arm-gcc", "parent_slug": "arm/gcc"}
+  ],
+  "flag_variants": {
+    "default": "-O2 -mcpu=mpcore -mfloat-abi=hard",
+    "accepted": [
+      "-O2 -mcpu=mpcore -mfloat-abi=hard"
+    ]
+  },
+  "policy": {
+    "forbidden_note": "Never post Nintendo 3DS code.bin/.cro binary bytes or disassembly listings. Clean-room ARM idioms and exported CRO0 symbol names only."
+  },
+  "rubric": {
+    "version": "3ds-v1",
+    "summary": "Clean-room reference shelf for Nintendo 3DS ARM11 CRO0 symbol provenance.",
+    "checks": [
+      {"id": "3DS-1", "severity": "blocker", "title": "Clean-room provenance", "rule": "Zero binary bytes or disassembly; exported symbol metadata only."}
+    ]
+  }
+}

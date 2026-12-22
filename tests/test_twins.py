@@ -278,6 +278,63 @@ class CrossProjectTwinMatcherTests(unittest.TestCase):
         for pid in ("pokeemerald", "pokefirered", "zeldaret-tmc"):
             self.assertEqual(profiles.load_profile(pid).default_isa, "arm-gcc")
 
+    def test_itanium_demangler_switch_csv_yml_and_3ds_cro_importers(self):
+        import struct as _struct
+
+        # Itanium C++ ABI demangling for Switch (sead/nn/Havok) & 3DS CRO0
+        self.assertEqual(facts.decode_itanium_mangled("_ZN4sead14SafeStringBaseIcED2Ev"), ("sead::SafeStringBase::~SafeStringBase", "sead::SafeStringBase"))
+        self.assertEqual(facts.decode_itanium_mangled("_ZN18hkReferencedObject12addReferenceEv"), ("hkReferencedObject::addReference", "hkReferencedObject"))
+        self.assertEqual(facts.decode_itanium_mangled("_ZTV18hkReferencedObject"), ("", ""))
+        self.assertEqual(facts.normalize_twin_key("_ZN18hkReferencedObject12addReferenceEv"), ("hkreferencedobject::addreference", "hkReferencedObject::addReference"))
+
+        sw_dir = self.root / "sw_facts"
+        sw_dir.mkdir()
+        # BotW CSV format
+        botw_csv = self.root / "uking_functions.csv"
+        botw_csv.write_text(
+            "Address,Quality,Size,Name\n"
+            "0x000000710000274c,O,000064,_ZN4sead14SafeStringBaseIcED2Ev\n"
+            "0x0000007100100000,O,000032,_ZN18hkReferencedObject12addReferenceEv\n",
+            encoding="utf-8",
+        )
+        # OdysseyDecomp file_list.yml format
+        od_yml = self.root / "file_list.yml"
+        od_yml.write_text(
+            "lib/sead/SafeString.cpp:\n"
+            "  '.text':\n"
+            "  - offset: 0x00004000\n"
+            "    size: 64\n"
+            "    label: _ZN4sead14SafeStringBaseIcED2Ev\n"
+            "    status: Matching\n",
+            encoding="utf-8",
+        )
+        r_bw = importers.import_switch_symbols(botw_csv, sw_dir / "zeldaret-botw.sqlite3", project_name="zeldaret-botw")
+        r_od = importers.import_switch_symbols(od_yml, sw_dir / "odyssey.sqlite3", project_name="odyssey")
+        self.assertEqual(r_bw["functions"], 2)
+        self.assertEqual(r_od["functions"], 1)
+
+        tw_sw = facts.find_twins(sw_dir, "sead::SafeStringBase", min_projects=2)
+        self.assertEqual(tw_sw["twin_count"], 1)
+        self.assertEqual(set(tw_sw["twins"][0]["projects"].keys()), {"zeldaret-botw", "odyssey"})
+
+        # Synthetic minimal 3DS CRO0 binary with 1 exported Itanium symbol
+        cro_p = self.root / "sample.cro"
+        buf = bytearray(0x200)
+        buf[0x80:0x84] = b"CRO0"
+        sym_off = 0x160
+        sym_bytes = b"_ZN9xy_system2bg6System13SetIsCallDrawEb\x00"
+        buf[sym_off:sym_off + len(sym_bytes)] = sym_bytes
+        exp_off = 0x140
+        _struct.pack_into("<II", buf, 0xD0, exp_off, 1)
+        _struct.pack_into("<II", buf, exp_off, sym_off, 0x1234)
+        cro_p.write_bytes(bytes(buf))
+        r_cro = importers.import_cro_symbols(cro_p, sw_dir / "pokemon-y-3ds.sqlite3", project_name="pokemon-y-3ds")
+        self.assertEqual(r_cro["functions"], 1)
+
+        # All 5 new profiles load cleanly
+        for pid in ("zeldaret-botw", "odyssey", "sotn-ps1", "pokeheartgold", "pokemon-y-3ds"):
+            self.assertIsNotNone(profiles.load_profile(pid))
+
 
 if __name__ == "__main__":
     unittest.main()

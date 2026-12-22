@@ -552,6 +552,21 @@ def _cmd_import_facts(args: argparse.Namespace) -> int:
             toolchain=args.toolchain or "arm/agbcc",
             credit=args.credit or "",
         )
+    elif args.format == "switch-csv":
+        res = impm.import_switch_symbols(
+            args.input, args.out,
+            data_symbols_path=args.symbols or "",
+            project_name=args.profile or "switch-nx",
+            toolchain=args.toolchain or "aarch64/clang",
+            credit=args.credit or "",
+        )
+    elif args.format == "cro":
+        res = impm.import_cro_symbols(
+            args.input, args.out,
+            project_name=args.profile or "3ds-cro",
+            toolchain=args.toolchain or "arm/gcc",
+            credit=args.credit or "",
+        )
     else:
         print(f"unsupported facts format {args.format!r}", file=sys.stderr)
         return 2
@@ -865,7 +880,7 @@ def main(argv: list[str] | None = None) -> int:
     p_kc.add_argument("--checker", action="store_true")
 
     p_imp = sub.add_parser("import-facts", help="Build a read-only facts.sqlite3 from project symbols")
-    p_imp.add_argument("--format", required=True, choices=["spore-names", "spore-repo", "objdiff-report", "units-json", "linker-map", "f4-index", "c2-csv", "portboard", "dtk", "pdb", "splat", "pret"])
+    p_imp.add_argument("--format", required=True, choices=["spore-names", "spore-repo", "objdiff-report", "units-json", "linker-map", "f4-index", "c2-csv", "portboard", "dtk", "pdb", "splat", "pret", "switch-csv", "cro"])
     p_imp.add_argument("--input", required=True)
     p_imp.add_argument("--out", required=True)
     p_imp.add_argument("--profile", default="spore")

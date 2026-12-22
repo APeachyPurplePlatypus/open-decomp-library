@@ -116,6 +116,11 @@ _PROJECT_TITLES = {
     "pokeemerald": "Pokemon Emerald (GBA)",
     "pokefirered": "Pokemon FireRed (GBA)",
     "zeldaret-tmc": "Zelda: The Minish Cap (GBA)",
+    "zeldaret-botw": "Zelda: Breath of the Wild (Switch)",
+    "odyssey": "Super Mario Odyssey (Switch)",
+    "sotn-ps1": "Castlevania: SOTN (PS1)",
+    "pokeheartgold": "Pokemon HeartGold (NDS)",
+    "pokemon-y-3ds": "Pokemon Y (3DS CRO0)",
 }
 
 
@@ -601,6 +606,9 @@ TWIN_PRESETS: tuple[dict[str, str], ...] = (
     {"label": "N64 libultra osCreateThread", "query": "osCreateThread", "family": "N64 libultra"},
     {"label": "GBA m4aSound", "query": "m4aSound", "family": "GBA Audio / pret"},
     {"label": "GBA AgbMain", "query": "AgbMain", "family": "GBA / pret"},
+    {"label": "Switch sead::SafeString", "query": "sead::SafeStringBase", "family": "Nintendo Switch sead"},
+    {"label": "Switch sead::Heap", "query": "sead::Heap", "family": "Nintendo Switch sead"},
+    {"label": "Switch nn::os", "query": "nn::os", "family": "Nintendo Switch SDK"},
 )
 
 _CALL_CONV_RE = re.compile(
@@ -784,8 +792,126 @@ def decode_mwcc_mangled(s: str) -> tuple[str, str]:
     return f"{cls}::{leaf}", cls
 
 
+def decode_itanium_mangled(s: str) -> tuple[str, str]:
+    """Decode common Itanium C++ ABI mangled names (`_ZN4sead14SafeStringBaseIcED2Ev`) -> `(clean_name, class_name)`.
+
+    Pure-Python stdlib decoder focused on extracting clean qualified class/method names for
+    cross-game twin matching (Switch AArch64, 3DS ARM11, PS2/PS3/Linux GCC & Clang).
+    """
+    raw = (s or "").strip()
+    if not raw.startswith("_Z"):
+        return raw, ""
+    # Skip vtables, RTTI typeinfo/name, thunks, guard variables
+    if raw.startswith(("_ZTV", "_ZTI", "_ZTS", "_ZTT", "_ZGV")):
+        return "", ""
+    pos = 2
+    n = len(raw)
+    # Skip virtual thunk prefix `_ZThn..._` / `_ZTv..._`
+    if raw.startswith(("_ZTh", "_ZTv")):
+        us = raw.find("_", 4)
+        if us < 0:
+            return "", ""
+        pos = us + 1
+
+    # Nested name: `_ZN...E` or `_ZNK...E`
+    if pos < n and raw[pos] == "N":
+        pos += 1
+        while pos < n and raw[pos] in ("K", "V", "r", "R", "O"):
+            pos += 1
+        parts: list[str] = []
+        while pos < n and raw[pos] != "E":
+            ch = raw[pos]
+            if ch == "S":
+                # Standard abbreviations (`St` -> `std`, `Ss` -> `std::string`, `S_` / `S0_` backrefs)
+                if pos + 1 < n and raw[pos + 1] == "t":
+                    parts.append("std")
+                    pos += 2
+                    continue
+                if pos + 1 < n and raw[pos + 1] == "s":
+                    parts.extend(["std", "string"])
+                    pos += 2
+                    continue
+                end_s = raw.find("_", pos + 1)
+                if end_s < 0:
+                    break
+                pos = end_s + 1
+                continue
+            if ch == "I":
+                # Skip balanced template arguments `I...E`
+                depth = 1
+                pos += 1
+                while pos < n and depth > 0:
+                    if raw[pos] == "I":
+                        depth += 1
+                        pos += 1
+                    elif raw[pos] == "E":
+                        depth -= 1
+                        pos += 1
+                    elif raw[pos].isdigit():
+                        m = re.match(r"(\d+)", raw[pos:])
+                        if m:
+                            ln = int(m.group(1))
+                            pos += len(m.group(1)) + ln
+                        else:
+                            pos += 1
+                    else:
+                        pos += 1
+                continue
+            if ch == "L":
+                pos += 1
+                continue
+            if ch.isdigit():
+                m = re.match(r"(\d+)", raw[pos:])
+                if not m:
+                    break
+                ln = int(m.group(1))
+                pos += len(m.group(1))
+                ident = raw[pos:pos + ln]
+                if len(ident) != ln:
+                    break
+                parts.append(ident)
+                pos += ln
+                continue
+            if ch == "C" and pos + 1 < n and raw[pos + 1] in ("1", "2", "3"):
+                if parts:
+                    parts.append(parts[-1])
+                pos += 2
+                continue
+            if ch == "D" and pos + 1 < n and raw[pos + 1] in ("0", "1", "2"):
+                if parts:
+                    parts.append("~" + parts[-1])
+                pos += 2
+                continue
+            # Operator codes (`aS`, `eq`, `ne`, `ix`, `cl`, `nw`, `dl`, etc.)
+            _IT_OPS = {
+                "nw": "operator new", "na": "operator new[]", "dl": "operator delete", "da": "operator delete[]",
+                "aS": "operator=", "eq": "operator==", "ne": "operator!=", "ix": "operator[]", "cl": "operator()",
+                "pl": "operator+", "mi": "operator-", "ml": "operator*", "dv": "operator/",
+            }
+            if pos + 2 <= n and raw[pos:pos + 2] in _IT_OPS:
+                parts.append(_IT_OPS[raw[pos:pos + 2]])
+                pos += 2
+                continue
+            break
+        if not parts:
+            return raw, ""
+        cls = "::".join(parts[:-1]) if len(parts) >= 2 else ""
+        return "::".join(parts), cls
+
+    # Unscoped top-level function: `_Z<len><name>...`
+    if pos < n and raw[pos] == "L":
+        pos += 1
+    m = re.match(r"(\d+)", raw[pos:])
+    if m:
+        ln = int(m.group(1))
+        ident = raw[pos + len(m.group(1)):pos + len(m.group(1)) + ln]
+        if len(ident) == ln:
+            return ident, ""
+    return raw, ""
+
+
 def normalize_twin_key(name: str) -> tuple[str, str]:
-    """Normalize a demangled, MSVC-mangled, or MWCC-mangled C++/C symbol into (canonical_lower, clean_display)."""
+    """Normalize a demangled, MSVC-mangled, MWCC-mangled, or Itanium-mangled C++/C symbol into (canonical_lower, clean_display)."""
     s = (name or "").strip()
     if not s:
         return "", ""
@@ -793,6 +919,11 @@ def normalize_twin_key(name: str) -> tuple[str, str]:
         s = _decode_msvc_mangled(s)
         if not s:
             return "", ""
+    elif s.startswith("_Z"):
+        it_clean, _ = decode_itanium_mangled(s)
+        if not it_clean:
+            return "", ""
+        s = it_clean
     elif "__" in s and "::" not in s and "(" not in s:
         mw_clean, _ = decode_mwcc_mangled(s)
         if not mw_clean:

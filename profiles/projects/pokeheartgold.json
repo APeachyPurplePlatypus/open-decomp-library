@@ -1,0 +1,34 @@
+{
+  "id": "pokeheartgold",
+  "title": "Pokemon HeartGold (NDS) Shelf",
+  "subtitle": "The Open Decompilation Library — Nintendo DS ARM9 Profile (mwccarm / Nitro SDK)",
+  "mode": "project",
+  "public_read": true,
+  "default_isa": "arm-gcc",
+  "isa_packs": ["arm-gcc"],
+  "inherits_sections": ["arm/gcc", "arm/agbcc"],
+  "oracles": ["byte-match", "asm-contrast"],
+  "upstream_repo": "pret/pokeheartgold",
+  "sections": [
+    {"slug": "arm/gcc", "kind": "toolchain", "title": "ARM32 GCC (GBA / NDS / Embedded)", "arch": "arm", "compiler": "gcc", "isa_pack": "arm-gcc"},
+    {"slug": "proj/pokeheartgold", "kind": "project", "title": "Pokemon HeartGold (NDS)", "arch": "arm", "compiler": "mwccarm", "isa_pack": "arm-gcc", "parent_slug": "arm/gcc"}
+  ],
+  "flag_variants": {
+    "default": "-O4,p -proc arm946e -thumb -interworking",
+    "accepted": [
+      "-O4,p -proc arm946e -thumb -interworking",
+      "-O2 -mcpu=arm946e-s -mthumb"
+    ]
+  },
+  "policy": {
+    "forbidden_note": "Never post Nintendo DS ROM bytes, retail assets, or disassembly listings. Clean-room C idioms and public pret/pokeheartgold symbol metadata only."
+  },
+  "rubric": {
+    "version": "hgss-v1",
+    "summary": "Clean-room verification rubric for Pokemon HeartGold (NDS ARM9).",
+    "checks": [
+      {"id": "HGSS-1", "severity": "blocker", "title": "ARM9 Thumb codegen parity", "rule": "Matches mwccarm Thumb register allocation and literal pool placement."},
+      {"id": "HGSS-2", "severity": "blocker", "title": "Clean-room provenance", "rule": "Zero retail ROM bytes or disassembly; public pret/pokeheartgold symbol names only."}
+    ]
+  }
+}

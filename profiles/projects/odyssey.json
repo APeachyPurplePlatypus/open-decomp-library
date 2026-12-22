@@ -1,0 +1,34 @@
+{
+  "id": "odyssey",
+  "title": "Super Mario Odyssey (Switch) Shelf",
+  "subtitle": "The Open Decompilation Library — Nintendo Switch AArch64 Profile (Clang / sead / al)",
+  "mode": "project",
+  "public_read": true,
+  "default_isa": "aarch64-gcc",
+  "isa_packs": ["aarch64-gcc"],
+  "inherits_sections": ["aarch64/clang", "aarch64/gcc"],
+  "oracles": ["byte-match", "asm-contrast"],
+  "upstream_repo": "MonsterDruide1/OdysseyDecomp",
+  "sections": [
+    {"slug": "aarch64/clang", "kind": "toolchain", "title": "AArch64 Clang/LLVM (Switch / ARM64)", "arch": "aarch64", "compiler": "clang", "isa_pack": "aarch64-gcc"},
+    {"slug": "proj/odyssey", "kind": "project", "title": "Super Mario Odyssey (Switch)", "arch": "aarch64", "compiler": "clang", "isa_pack": "aarch64-gcc", "parent_slug": "aarch64/clang"}
+  ],
+  "flag_variants": {
+    "default": "-O3 -fno-strict-aliasing -fno-exceptions -fno-rtti",
+    "accepted": [
+      "-O3 -fno-strict-aliasing -fno-exceptions -fno-rtti",
+      "-O2 -fno-strict-aliasing -fno-exceptions -fno-rtti"
+    ]
+  },
+  "policy": {
+    "forbidden_note": "Never post Switch NSO binary bytes, retail assets, or disassembly listings. Clean-room C++ idioms and public MonsterDruide1/OdysseyDecomp file_list.yml metadata only."
+  },
+  "rubric": {
+    "version": "odyssey-v1",
+    "summary": "Clean-room verification rubric for Super Mario Odyssey (Switch AArch64 Clang).",
+    "checks": [
+      {"id": "SMO-1", "severity": "blocker", "title": "AArch64 Clang codegen parity", "rule": "Matches Nintendo Switch Clang AArch64 instruction order and sead:: inline behavior."},
+      {"id": "SMO-2", "severity": "blocker", "title": "Clean-room provenance", "rule": "Zero retail NSO bytes or disassembly; public OdysseyDecomp symbol names only."}
+    ]
+  }
+}

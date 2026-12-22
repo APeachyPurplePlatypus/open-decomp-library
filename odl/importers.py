@@ -1919,4 +1919,271 @@ def import_pret_symbols(
     )
 
 
+# ---------------------------------------------------------------------------- Switch (CSV / file_list.yml) & 3DS CRO0 Importers (v0.5.0)
+
+def import_switch_symbols(
+    input_path: str | pathlib.Path,
+    dest_facts_db: str | pathlib.Path,
+    *,
+    data_symbols_path: str | pathlib.Path = "",
+    project_name: str = "switch-nx",
+    toolchain: str = "aarch64/clang",
+    credit: str = "",
+) -> dict[str, Any]:
+    """Import Nintendo Switch AArch64 symbol tables (`uking_functions.csv` OR `file_list.yml`) into read-only `facts.sqlite3`.
+
+    Pure-Python stdlib parser (zero PyYAML dependency). Automatically decodes Itanium C++ mangled
+    names (`_ZN...`) so `sead::`, `nn::`, `agl::`, and Havok symbols align in `/facts/twins`.
+    """
+    import csv as _csv
+
+    p = pathlib.Path(input_path)
+    functions: list[dict[str, Any]] = []
+    globals_: list[dict[str, Any]] = []
+    unit_counts: dict[str, int] = {}
+    seen_fn: set[str] = set()
+    src_label = f"{project_name}/{p.name}"
+
+    if p.suffix.lower() == ".csv":
+        with p.open("r", encoding="utf-8", errors="replace", newline="") as fh:
+            reader = _csv.DictReader(fh)
+            for row in reader:
+                addr_raw = (row.get("Address") or row.get("address") or "").strip()
+                raw_nm = (row.get("Name") or row.get("name") or "").strip()
+                if not addr_raw or not raw_nm:
+                    continue
+                try:
+                    addr_int = int(addr_raw, 0)
+                except ValueError:
+                    continue
+                addr_str = f"0x{addr_int:010x}" if addr_int > 0xFFFFFFFF else f"0x{addr_int:08x}"
+                if addr_str in seen_fn:
+                    continue
+                seen_fn.add(addr_str)
+                sz_raw = (row.get("Size") or row.get("size") or "").strip()
+                try:
+                    sz = int(sz_raw, 10) if sz_raw.isdigit() else (int(sz_raw, 0) if sz_raw else None)
+                except ValueError:
+                    sz = None
+                clean_nm, cls = factsm.decode_itanium_mangled(raw_nm) if raw_nm.startswith("_Z") else (raw_nm, "")
+                if not clean_nm:
+                    continue
+                unit = (cls.split("::")[0] if "::" in cls else (cls or "main"))
+                qual = (row.get("Quality") or "").strip().upper()
+                tier = "high" if qual in ("O", "M", "W", "H", "") else "medium"
+                functions.append({
+                    "target_ref": addr_str,
+                    "address": addr_str,
+                    "size": sz,
+                    "name": clean_nm,
+                    "decorated": raw_nm if raw_nm != clean_nm else "",
+                    "unit": unit,
+                    "module": project_name,
+                    "toolchain": toolchain,
+                    "class_name": cls,
+                    "tier": tier,
+                    "source": src_label,
+                    "cite": f"// @ {addr_str} ({project_name} csv)",
+                })
+                unit_counts[unit] = unit_counts.get(unit, 0) + 1
+    else:
+        # OdysseyDecomp `file_list.yml` stdlib streaming parser
+        cur_unit = "UNKNOWN"
+        cur_sec = ".text"
+        cur_item: dict[str, str] = {}
+
+        def _flush_item() -> None:
+            if not cur_item or cur_sec != ".text":
+                return
+            lbl = cur_item.get("label", "").strip()
+            off_s = cur_item.get("offset", "").strip()
+            if not lbl or not off_s:
+                return
+            try:
+                addr_int = int(off_s, 0)
+            except ValueError:
+                return
+            # Normalize Switch NSO base (0x7100000000 + offset) when offset < 0x100000000
+            if addr_int < 0x100000000:
+                addr_int += 0x7100000000
+            addr_str = f"0x{addr_int:010x}"
+            if addr_str in seen_fn:
+                return
+            seen_fn.add(addr_str)
+            sz_s = cur_item.get("size", "").strip()
+            try:
+                sz = int(sz_s, 0) if sz_s else None
+            except ValueError:
+                sz = None
+            clean_nm, cls = factsm.decode_itanium_mangled(lbl) if lbl.startswith("_Z") else (lbl, "")
+            if not clean_nm:
+                return
+            u_clean = cur_unit if cur_unit and cur_unit != "UNKNOWN" else (cls.split("::")[0] if "::" in cls else (cls or "main"))
+            tier = "medium" if cur_item.get("guess") == "true" else "high"
+            functions.append({
+                "target_ref": addr_str,
+                "address": addr_str,
+                "size": sz,
+                "name": clean_nm,
+                "decorated": lbl if lbl != clean_nm else "",
+                "unit": u_clean,
+                "module": project_name,
+                "toolchain": toolchain,
+                "class_name": cls,
+                "tier": tier,
+                "source": src_label,
+                "cite": f"// @ {addr_str} ({project_name} file_list.yml)",
+            })
+            unit_counts[u_clean] = unit_counts.get(u_clean, 0) + 1
+
+        for raw in p.read_text(encoding="utf-8", errors="replace").splitlines():
+            if not raw.strip() or raw.lstrip().startswith("#"):
+                continue
+            indent = len(raw) - len(raw.lstrip(" "))
+            s = raw.strip()
+            if indent == 0 and s.endswith(":"):
+                _flush_item()
+                cur_item = {}
+                cur_unit = s[:-1].strip().strip("'\"")
+            elif indent == 2 and s.endswith(":"):
+                _flush_item()
+                cur_item = {}
+                cur_sec = s[:-1].strip().strip("'\"")
+            elif s.startswith("- "):
+                _flush_item()
+                cur_item = {}
+                kv = s[2:].split(":", 1)
+                if len(kv) == 2:
+                    cur_item[kv[0].strip()] = kv[1].strip().strip("'\"")
+            elif indent >= 4 and ":" in s:
+                kv = s.split(":", 1)
+                cur_item[kv[0].strip()] = kv[1].strip().strip("'\"")
+        _flush_item()
+
+    if data_symbols_path and pathlib.Path(data_symbols_path).is_file():
+        dp = pathlib.Path(data_symbols_path)
+        for raw in dp.read_text(encoding="utf-8", errors="replace").splitlines():
+            parts = [x.strip() for x in raw.split(",")]
+            if len(parts) < 2 or not parts[0].lower().startswith("0x"):
+                continue
+            sym = parts[-1]
+            if not sym:
+                continue
+            clean_g, _ = factsm.decode_itanium_mangled(sym) if sym.startswith("_Z") else (sym, "")
+            if not clean_g:
+                continue
+            globals_.append({
+                "target_ref": parts[0].lower(),
+                "name": clean_g,
+                "type": "data",
+                "section": ".data",
+                "unit": "data_symbols",
+                "tier": "high",
+                "source": f"{project_name}/{dp.name}",
+            })
+
+    units_out = [
+        {
+            "unit": u,
+            "module": project_name,
+            "source_file": u if u.endswith((".cpp", ".c", ".cc")) else "",
+            "toolchain": toolchain,
+            "flags": [],
+            "defines": [],
+            "function_count": cnt,
+        }
+        for u, cnt in sorted(unit_counts.items())
+        if cnt > 0
+    ]
+
+    return factsm.build_facts_db(
+        dest_facts_db,
+        meta={
+            "source": src_label,
+            "credit": credit or f"Public Nintendo Switch symbol index ({project_name})",
+            "profile": project_name,
+        },
+        functions=functions,
+        units=units_out,
+        globals_=globals_,
+    )
+
+
+def import_cro_symbols(
+    input_path: str | pathlib.Path,
+    dest_facts_db: str | pathlib.Path,
+    *,
+    project_name: str = "3ds-cro",
+    toolchain: str = "arm/gcc",
+    credit: str = "",
+) -> dict[str, Any]:
+    """Import clean-room exported symbol tables from Nintendo 3DS `CRO0` (`.cro` / `.crs`) modules.
+
+    Reads ONLY the `CRO0` ExportNamedSymbolTable (`0xD0`) and ExportStrings — never stores binary code bytes.
+    """
+    import struct as _struct
+
+    p = pathlib.Path(input_path)
+    files = sorted(fp for fp in p.rglob("*") if fp.is_file() and fp.suffix.lower() in (".cro", ".crs")) if p.is_dir() else [p]
+    functions: list[dict[str, Any]] = []
+    unit_counts: dict[str, int] = {}
+    seen_refs: set[str] = set()
+
+    for fp in files:
+        raw = fp.read_bytes()
+        if len(raw) < 0x138 or raw[0x80:0x84] != b"CRO0":
+            continue
+        exp_off, exp_num = _struct.unpack_from("<II", raw, 0xD0)
+        if not exp_num or exp_off + exp_num * 8 > len(raw):
+            continue
+        uname = fp.name
+        for i in range(exp_num):
+            nm_off, seg_off = _struct.unpack_from("<II", raw, exp_off + i * 8)
+            if nm_off <= 0 or nm_off >= len(raw):
+                continue
+            nul = raw.find(b"\x00", nm_off)
+            if nul < 0:
+                continue
+            raw_sym = raw[nm_off:nul].decode("utf-8", errors="replace").strip()
+            if not raw_sym:
+                continue
+            clean_nm, cls = factsm.decode_itanium_mangled(raw_sym) if raw_sym.startswith("_Z") else (raw_sym, "")
+            if not clean_nm:
+                continue
+            tref = f"unit:{uname}::{clean_nm}"
+            if tref in seen_refs:
+                continue
+            seen_refs.add(tref)
+            functions.append({
+                "target_ref": tref,
+                "address": f"0x{seg_off:08x}",
+                "size": None,
+                "name": clean_nm,
+                "decorated": raw_sym if raw_sym != clean_nm else "",
+                "unit": uname,
+                "module": project_name,
+                "toolchain": toolchain,
+                "class_name": cls,
+                "tier": "high",
+                "source": f"cro0:{uname}",
+                "cite": f"// @ {uname}+0x{seg_off:x} ({project_name} CRO0 export)",
+            })
+            unit_counts[uname] = unit_counts.get(uname, 0) + 1
+
+    units_out = [
+        {"unit": u, "module": project_name, "source_file": "", "toolchain": toolchain, "flags": [], "defines": [], "function_count": cnt}
+        for u, cnt in sorted(unit_counts.items()) if cnt > 0
+    ]
+    return factsm.build_facts_db(
+        dest_facts_db,
+        meta={
+            "source": f"cro0:{project_name}",
+            "credit": credit or f"Nintendo 3DS CRO0 exported symbol table index ({project_name})",
+            "profile": project_name,
+        },
+        functions=functions,
+        units=units_out,
+    )
+
+
 
