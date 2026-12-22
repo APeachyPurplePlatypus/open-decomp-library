@@ -6,7 +6,7 @@
   "public_read": true,
   "default_isa": "ppc-mwcc",
   "isa_packs": ["ppc-mwcc"],
-  "inherits_sections": ["ppc/msvc-x360", "ppc/msvc-x360-14.00", "mw/rage", "mw/bullet", "mw/bink"],
+  "inherits_sections": ["ppc/msvc-x360", "ppc/msvc-x360-14.00", "mw/rage", "mw/bullet", "mw/euphoria", "mw/bink"],
   "oracles": ["asm-contrast", "difftest"],
   "upstream_repo": "OZORDI/LibertyRecomp",
   "source_status": "Static Recompilation (GPL-3.0 ReXGlue / MarathonRecomp PPC -> C++)",

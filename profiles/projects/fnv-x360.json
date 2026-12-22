@@ -1,0 +1,38 @@
+{
+  "id": "fnv-x360",
+  "title": "Fallout: New Vegas (Xbox 360 Xenon) Shelf",
+  "subtitle": "The Open Decompilation Library — Xbox 360 Xenon MSVC 16.00.10224 · Gamebryo + Havok + SpeedTree + FaceGen + Bink",
+  "mode": "project",
+  "public_read": true,
+  "default_isa": "ppc-mwcc",
+  "isa_packs": ["ppc-mwcc"],
+  "inherits_sections": ["ppc/msvc-x360", "mw/gamebryo", "mw/havok", "mw/bink", "mw/facegen", "mw/speedtree"],
+  "oracles": ["asm-contrast", "byte-match"],
+  "upstream_repo": "",
+  "sections": [
+    {"slug": "ppc/msvc-x360", "kind": "toolchain", "title": "Xbox 360 Xenon MSVC 16.00 (cl 16.00.10224)", "arch": "ppc", "compiler": "msvc", "version": "16.00.10224", "isa_pack": "ppc-mwcc"},
+    {"slug": "mw/gamebryo", "kind": "middleware", "title": "Gamebryo 2.6 Engine", "arch": "ppc", "compiler": "msvc", "isa_pack": "ppc-mwcc"},
+    {"slug": "mw/havok", "kind": "middleware", "title": "Havok Physics & Animation SDK", "arch": "ppc", "compiler": "msvc", "isa_pack": "ppc-mwcc"},
+    {"slug": "mw/speedtree", "kind": "middleware", "title": "SpeedTree Foliage SDK", "arch": "ppc", "compiler": "msvc", "isa_pack": "ppc-mwcc"},
+    {"slug": "mw/facegen", "kind": "middleware", "title": "FaceGen SDK", "arch": "ppc", "compiler": "msvc", "isa_pack": "ppc-mwcc"},
+    {"slug": "proj/fnv-x360", "kind": "project", "title": "Fallout: New Vegas (Xbox 360)", "arch": "ppc", "compiler": "msvc", "version": "16.00.10224", "isa_pack": "ppc-mwcc", "parent_slug": "ppc/msvc-x360"}
+  ],
+  "flag_variants": {
+    "default": "/O2 /Oi /Ot /Oy /GS- /fp:fast /QVMX128",
+    "accepted": [
+      "/O2 /Oi /Ot /Oy /GS- /fp:fast /QVMX128",
+      "/O2 /Oi /Ot /Oy /GS- /fp:precise /QVMX128"
+    ]
+  },
+  "policy": {
+    "forbidden_note": "Never post retail Xbox 360 binary bytes, disassembly listings, or copyrighted source code. Share clean-room Xenon MSVC / Gamebryo / Havok probes and symbol-table metadata only."
+  },
+  "rubric": {
+    "version": "fnv-x360-v1",
+    "summary": "Clean-room verification rubric for Fallout: New Vegas Xbox 360 (Xenon MSVC 16.00.10224).",
+    "checks": [
+      {"id": "FNV360-1", "severity": "blocker", "title": "Xenon MSVC 16.00 codegen", "rule": "Verify big-endian PowerPC/VMX128 codegen against Xbox 360 Xenon MSVC 16.00."},
+      {"id": "FNV360-2", "severity": "blocker", "title": "Clean-room provenance", "rule": "Zero binary bytes or disassembly; cross-reference Gamebryo/Havok twins cleanly across FNV PC/X360/F3/F4."}
+    ]
+  }
+}

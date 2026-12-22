@@ -50,7 +50,12 @@
     {"slug": "mw/c2-backend", "kind": "middleware", "title": "Visual C++ Backend (c2.dll Passes & Coloring)", "arch": "x86", "compiler": "msvc", "isa_pack": "x86-msvc"},
     {"slug": "mw/idtech3", "kind": "middleware", "title": "id Tech 3 / Raven Engine (OpenJK · Ghoul2)", "arch": "x86", "compiler": "msvc", "isa_pack": "x86-msvc"},
     {"slug": "mw/rage", "kind": "middleware", "title": "Rockstar RAGE Engine (GTA IV · Xbox 360 Xenon)", "arch": "ppc", "compiler": "msvc", "isa_pack": "ppc-mwcc"},
-    {"slug": "mw/bullet", "kind": "middleware", "title": "Bullet Physics & Broadphase (AxisSweep3 · VMX128)", "arch": "any", "compiler": "", "isa_pack": "base"}
+    {"slug": "mw/bullet", "kind": "middleware", "title": "Bullet Physics & Broadphase (AxisSweep3 · VMX128)", "arch": "any", "compiler": "", "isa_pack": "base"},
+    {"slug": "mw/euphoria", "kind": "middleware", "title": "NaturalMotion Euphoria / Morpheme Physics", "arch": "any", "compiler": "", "isa_pack": "base"},
+    {"slug": "mw/wwise", "kind": "middleware", "title": "Audiokinetic Wwise Sound Engine", "arch": "any", "compiler": "", "isa_pack": "base"},
+    {"slug": "mw/speedtree", "kind": "middleware", "title": "SpeedTree Foliage SDK", "arch": "any", "compiler": "", "isa_pack": "base"},
+    {"slug": "mw/facegen", "kind": "middleware", "title": "Singular Inversions FaceGen SDK", "arch": "any", "compiler": "", "isa_pack": "base"},
+    {"slug": "mw/unreal", "kind": "middleware", "title": "Unreal Engine (UE4 / UE5)", "arch": "x64", "compiler": "msvc", "isa_pack": "x64-msvc"}
   ],
   "policy": {
     "forbidden_note": "Never post copyrighted binary bytes, disassembly listings, API keys/tokens, or proprietary third-party code. Synthetic probes must be minimal clean-room C/C++."

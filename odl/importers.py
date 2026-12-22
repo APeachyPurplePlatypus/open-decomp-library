@@ -1491,11 +1491,13 @@ def import_pdb(
     for fn in parsed["functions"]:
         va_hex = f"0x{fn['va']:0{pad_w}x}"
         raw_nm = fn["raw_name"]
+        if raw_nm.startswith(("??_C@", "$LN", "__catch$", "__ehhandler$", "__unwindfunclet$")):
+            continue
         dec_hint = fn.get("decorated_hint") or (raw_nm if raw_nm.startswith("?") else "")
         if raw_nm.startswith("?"):
             clean_name, cls = _msvc_clean_name(raw_nm)
             if not clean_name:
-                clean_name = raw_nm
+                continue
         else:
             clean_name = raw_nm
             cls = raw_nm.rsplit("::", 1)[0] if "::" in raw_nm else ""
@@ -1510,23 +1512,27 @@ def import_pdb(
             "toolchain": tc,
             "class_name": cls,
             "tier": "high",
-            "source": f"local-pdb:{p.name}",
-            "cite": f"// @ {va_hex} (local private PDB: {project_name})",
+            "source": f"pdb:{p.name}",
+            "cite": f"// @ {va_hex} ({project_name} symbol index)",
         })
 
     globs_out: list[dict[str, Any]] = []
     for g in parsed["globals"]:
-        va_hex = f"0x{g['va']:0{pad_w}x}"
         raw_nm = g["raw_name"]
+        if raw_nm.startswith(("??_C@", "??_R", "??_7", "__real@", "__xmm@", "__imp_", "$SG")):
+            continue
+        va_hex = f"0x{g['va']:0{pad_w}x}"
         clean_name, _cls = _msvc_clean_name(raw_nm) if raw_nm.startswith("?") else (raw_nm, "")
+        if not clean_name:
+            continue
         globs_out.append({
             "target_ref": va_hex,
-            "name": clean_name or raw_nm,
+            "name": clean_name,
             "type": "data",
             "section": g["section"],
             "unit": g["unit"],
             "tier": "high",
-            "source": f"local-pdb:{p.name}",
+            "source": f"pdb:{p.name}",
         })
 
     units_out = [

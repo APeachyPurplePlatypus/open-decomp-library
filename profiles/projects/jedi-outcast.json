@@ -1,7 +1,7 @@
 {
   "id": "jedi-outcast",
   "title": "Jedi Knight II: Jedi Outcast (1.04) Shelf",
-  "subtitle": "Official GPLv2 Source Reference (Raven Software, 2013) — VC++ 6.0 SP5 & id Tech 3 / Ghoul2 Ground-Truth Profile",
+  "subtitle": "Official GPLv2 Source Reference (Raven Software, 2013) — Win32 VC++ 6.0 SP5 & Mac PowerPC CodeWarrior (PEF/MSL) · id Tech 3 / Ghoul2",
   "mode": "project",
   "public_read": true,
   "default_isa": "x86-msvc",

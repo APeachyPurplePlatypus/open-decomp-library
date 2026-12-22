@@ -107,6 +107,9 @@ _PROJECT_TITLES = {
     "zeldaret-tp": "Zelda: Twilight Princess",
     "zeldaret-tww": "Zelda: The Wind Waker",
     "gta4-libertyrecomp": "GTA IV (LibertyRecomp X360)",
+    "fnv-x360": "Fallout: New Vegas (Xbox 360)",
+    "oblivion-remastered": "Oblivion Remastered (2025 x64)",
+    "spore-2008": "Spore (2008-02 VC7.1)",
 }
 
 
