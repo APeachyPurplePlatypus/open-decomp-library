@@ -156,11 +156,12 @@ def handle_rpc_message(
         return _rpc(id_, error={"code": -32602, "message": "params must be an object"})
 
     if method == "initialize":
+        from . import __version__
         want = params.get("protocolVersion")
         return _rpc(id_, {
             "protocolVersion": want if want in SUPPORTED else PROTOCOL,
             "capabilities": {"tools": {"listChanged": False}},
-            "serverInfo": {"name": f"odl-{profile_id}", "version": "0.5.0"},
+            "serverInfo": {"name": f"odl-{profile_id}", "version": __version__},
             "instructions": f"Read-only access to {profile_title} (The Open Decompilation Library). {forbidden_note}",
         })
     if method == "ping":

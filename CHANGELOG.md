@@ -2,6 +2,19 @@
 
 All notable changes to **The Open Decompilation Library (`odl`)** are documented in this file.
 
+## [0.5.1] — 2026-12-22
+
+Compact Home / Projects directory polish, GCC 15 & Clang 21 probe hardening, and multi-arch GHCR container sync.
+
+### Home / Projects Terminal Layout (`/` & `/shelves`)
+- Bounded the 29-project directory list (`#odl-proj-scroll`, `22rem`) to align flush with the right-hand dossier so `> OPEN PROJECT` and the `// CLAIMS` holotape rack stay immediately visible above the fold with zero dead vertical void.
+- Added platform filter tabs (**All**, **PC**, **GC/Wii/360**, **N64/PS1**, **GBA/DS/3DS**, **Switch**) integrated cleanly with the live `> FILTER:` bar and `↑`/`↓` keyboard scrolling.
+- Bounded the bottom **`// COMPILERS & ABIS`** and **`// MIDDLEWARE`** indexes into matching `21.5rem` pinned-header scroll panes.
+
+### CLI & CI Probe Hardening
+- Hardened `x64_gcc_ffast_math_factor.json` (SSE2 + AVX `v?addss`/`v?mulss`), `x64_clang_restrict_alias.json`, and `aarch64_clang_restrict_alias.json` for GCC 15 and Clang 21 cross-version compatibility.
+- Fixed JSON serialization of `CheckResult` dataclasses in `odl prove --json`.
+
 ## [0.5.0] — 2026-12-22
 
 Major C++ header generation, browser flag bisector, Switch/PS1/NDS/3DS symbol atlas, 251-probe coverage, and OpenAPI 3.1 release for **The Open Decompilation Library (`odl`)**.
