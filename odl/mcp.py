@@ -8,6 +8,8 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from . import mcp_compact as compactm
+
 PROTOCOL = "2025-03-26"
 SUPPORTED = ("2025-06-18", "2025-03-26", "2024-11-05")
 GENERIC = {"type": "object", "additionalProperties": True}
@@ -17,26 +19,45 @@ TOOL_DOCS: dict[str, tuple[str, dict[str, Any]]] = {
     "list_sections": ("List compiler, middleware, and project sections with claim counts.", {
         "type": "object", "properties": {"kind": {"type": "string", "enum": ["toolchain", "middleware", "project"]}},
     }),
-    "list_claims": ("List claims filtered by section/toolchain, isa, status, kind, tag, symptom, or sort='results'.", GENERIC),
-    "get_claim": ("Get full claim details including clean-room probe, confirmations, challenges, and hit-rate.", {
-        "type": "object", "properties": {"id": {"type": "string", "description": "Library ID (L0001) or team:label"}}, "required": ["id"],
-    }),
-    "find_fix": ("Rank proven compiler/decomp recipes by symptom/pattern overlap, toolchain section, and field hit-rate. Never send binary bytes or disassembly.", {
-        "type": "object",
-        "properties": {
-            "isa": {"type": "string"},
-            "toolchain": {"type": "string"},
-            "section": {"type": "string"},
-            "symptoms": {"type": "array", "items": {"type": "string"}},
-            "patterns": {"type": "array", "items": {"type": "string"}},
-            "terms": {"type": "array", "items": {"type": "string"}},
-            "limit": {"type": "integer"},
+    "list_claims": ("Browse claims by exact filter. To solve a mismatch use find_fix instead.", {
+        "type": "object", "properties": {
+            "section": {"type": "string", "description": "Exact section slug, e.g. x64/msvc-17.00 or mw/havok"},
+            "isa": {"type": "string", "description": "ISA pack, e.g. x64-msvc"},
+            "symptom": {"type": "string"}, "tag": {"type": "string"}, "status": {"type": "string"},
+            "kind": {"type": "string", "enum": ["measured", "inferred", "belief"]},
+            "sort": {"type": "string", "enum": ["results"], "description": "results = most matches in the field first"},
+            "limit": {"type": "integer", "description": "Default 20"},
         },
     }),
-    "search_library": ("Full-text FTS5 search across claims, roadmaps, match records, and sections.", {
-        "type": "object", "properties": {"q": {"type": "string"}, "limit": {"type": "integer"}}, "required": ["q"],
+    "get_claim": ("One claim in full: explanation, the A/B probe sources and flags, symptoms, field results.", {
+        "type": "object", "properties": {"id": {"type": "string", "description": "Library ID (L0001) or team:label"}}, "required": ["id"],
     }),
-    "search_terms": ("Return vocabulary identifiers present in live claims for local diff term intersection.", GENERIC),
+    "find_fix": (
+        "Start here for a mismatch: describe what differs and get source-level fixes proven for your compiler. "
+        "Plain words work ('operand order swapped', 'stack slots moved') and so do vocabulary IDs ('register-swap'). "
+        "Only claims for the given toolchain and isa are returned. An empty list with a note means nothing is recorded. "
+        "Send words only, never bytes or disassembly.", {
+            "type": "object",
+            "properties": {
+                "symptoms": {"type": "array", "items": {"type": "string"}, "description": "What differs, one short phrase each"},
+                "toolchain": {"type": "string", "description": "Your compiler, slug or free text: 'x64/msvc-17.00', 'VS2012 x64'"},
+                "isa": {"type": "string", "description": "Optional ISA pack such as x64-msvc; worked out from toolchain if omitted"},
+                "patterns": {"type": "array", "items": {"type": "string"}, "description": "Optional pattern IDs, e.g. lea-arith, cmov-vs-branch"},
+                "section": {"type": "string", "description": "Optional middleware section to prefer, e.g. mw/havok"},
+                "terms": {"type": "array", "items": {"type": "string"}, "description": "Optional library identifiers to look for in the text"},
+                "limit": {"type": "integer", "description": "Default 5"},
+            },
+        }),
+    "search_library": (
+        "Search claims, roadmaps, match records, and sections by words or a short question. "
+        "Tries every word, then the main words, then the symptom the question describes; `mode` says which one worked.", {
+            "type": "object", "properties": {
+                "q": {"type": "string"},
+                "toolchain": {"type": "string", "description": "Optional: leave out claims for other compilers"},
+                "limit": {"type": "integer", "description": "Default 8"},
+            }, "required": ["q"],
+        }),
+    "search_terms": ("Most common identifiers in live claims (used by `odl diff` to pick safe search terms; rarely useful to call yourself).", GENERIC),
     "brief": ("Single-call token-budgeted briefing for one function target (facts, toolchain/flags, roadmaps, likely claims, tried dead-ends, reviews; never bytes).", {
         "type": "object", "properties": {
             "target": {"type": "string", "description": "0x<hex> address or unit:<obj>::<sym>"},
@@ -101,14 +122,14 @@ TOOL_DOCS: dict[str, tuple[str, dict[str, Any]]] = {
         "type": "object", "properties": {"toolchain": {"type": "string"}, "limit": {"type": "integer"}},
     }),
     "list_workers": ("List live air-gapped compiler verification farm nodes, registered toolchains, and recent checks.", GENERIC),
-    "list_c2_passes": ("Map verified MSVC x86/x64 claims to Visual C++ 2012 backend (c2.dll 17.00.61030) compiler passes, .obj units, and MS-PDB anchor entry points.", {
+    "list_c2_passes": ("Which Visual C++ 2012 backend (c2.dll 17.00.61030) pass causes an effect. Without arguments: a short index. With claim_id or pass_id: summary, .obj units, and entry points.", {
         "type": "object",
         "properties": {
             "claim_id": {"type": "string", "description": "Optional claim ID (e.g. L0001) to inspect its matching c2.dll backend passes"},
             "pass_id": {"type": "string", "description": "Optional pass slug (e.g. regalloc-ncolor, eh-unwind, question-cmov)"},
         },
     }),
-    "list_compiler_passes": ("Multi-Compiler Pass Atlas mapping verified ODL claims to backend compiler passes across MSVC c2.dll, Xbox 360 Xenon MSVC, CodeWarrior PPC (mwcc), SGI IDO MIPS, GBA agbcc, and modern GCC/LLVM.", {
+    "list_compiler_passes": ("Which backend pass causes an effect, for MSVC, Xbox 360 MSVC, CodeWarrior PPC, SGI IDO, agbcc, and GCC/LLVM. Without arguments: a short index; filter by family. With claim_id or pass_id: details.", {
         "type": "object",
         "properties": {
             "family": {"type": "string", "description": "Optional compiler family filter: msvc, xenon, mwcc, ido, agbcc, gcc-llvm"},
@@ -128,10 +149,15 @@ def _rpc(id_: Any, result: Any = None, error: dict[str, Any] | None = None) -> d
     return msg
 
 
+_DETAIL = {"type": "string", "enum": ["short", "full"], "description": "short (default) or full for every stored field"}
+
+
 def _tools_list(read_tools: set[str]) -> list[dict[str, Any]]:
     out = []
     for name in sorted(read_tools):
         desc, schema = TOOL_DOCS.get(name, (f"Read tool {name}", GENERIC))
+        if name in compactm.COMPACT_TOOLS:
+            schema = {**schema, "properties": {**(schema.get("properties") or {}), "detail": _DETAIL}}
         out.append({"name": name, "description": desc, "inputSchema": schema})
     return out
 
@@ -162,7 +188,12 @@ def handle_rpc_message(
             "protocolVersion": want if want in SUPPORTED else PROTOCOL,
             "capabilities": {"tools": {"listChanged": False}},
             "serverInfo": {"name": f"odl-{profile_id}", "version": __version__},
-            "instructions": f"Read-only access to {profile_title} (The Open Decompilation Library). {forbidden_note}",
+            "instructions": (
+                f"Read-only access to {profile_title}: compiler-checked rules for matching decompilation. "
+                "Stuck on a diff: find_fix(toolchain, symptoms) in plain words, then get_claim(id) for the A/B probe. "
+                "New target: brief(target, project). Replies are short; add detail='full' for every field. "
+                f"{forbidden_note}"
+            ),
         })
     if method == "ping":
         return _rpc(id_, {})
@@ -174,9 +205,13 @@ def handle_rpc_message(
         targs = {} if targs is None else targs
         if tname not in read_tools or not isinstance(targs, dict):
             return _rpc(id_, error={"code": -32602, "message": f"unknown or non-read tool {tname!r}"})
+        full = str(targs.get("detail") or "").strip().lower() == "full"
+        targs = targs if full else compactm.with_default_limit(tname, targs)
         status, obj = executor(tname, targs)
+        if status == 200:
+            obj = {"ok": True, **compactm.compact(tname, targs, obj)}
         return _rpc(id_, {
-            "content": [{"type": "text", "text": json.dumps(obj, ensure_ascii=False)}],
+            "content": [{"type": "text", "text": json.dumps(obj, ensure_ascii=False, separators=(",", ":"))}],
             "isError": status != 200,
         })
     return _rpc(id_, error={"code": -32601, "message": f"method {method!r} not found"})

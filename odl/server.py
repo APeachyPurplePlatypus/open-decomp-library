@@ -144,14 +144,15 @@ python -m odl skill --install .agents/skills/odl-decomp
 
 ## 3. Standard Agent Loop
 1. **Brief first:** call `brief(target, project="f4decomp"|"spore"|"f3decomp"|"fnvdecomp"|"msvc2012-c2")` (e.g. `0x008d9990`, `0x10042540`, or `unit:obj::sym`) to fetch symbol provenance, exact compiler/toolchain flags, covering roadmaps, top verified claims, and prior `tried` dead-ends.
-2. **Search locally without leaking bytes:** run `odl diff`, `odl watch`, or `odl decompme` on your machine so only fixed symptom/pattern words cross the wire (or paste locally in `{base}/search`):
+2. **Ask in plain words:** `find_fix(toolchain="x64/msvc-17.00", symptoms=["operand order swapped"])`, then `get_claim(id)` for the A/B probe. Only claims for that compiler are returned, and an empty list with a note means nothing is recorded. MCP replies are short; add `detail="full"` for every field.
+3. **Search locally without leaking bytes:** run `odl diff`, `odl watch`, or `odl decompme` on your machine so only fixed symptom/pattern words cross the wire (or paste locally in `{base}/search`):
    ```sh
    python -m odl diff --isa {profile.default_isa} path/to/diff.json --query --url {base}
    python -m odl watch src/foo.cpp --isa {profile.default_isa} --cmd "python tools/check.py 0x..." --url {base}
    python -m odl decompme https://decomp.me/scratch/<slug> --url {base}
    ```
-3. **Verify with the project oracle** (`{', '.join(profile.oracles)}`) and run adversarial self-review against `GET {base}/rubric` before human review.
-4. **Close the loop:** record `applied` (`MATCH` / `closer` / `no effect`), `record_match` on success, or words-only `tried` notes on dead ends.
+4. **Verify with the project oracle** (`{', '.join(profile.oracles)}`) and run adversarial self-review against `GET {base}/rubric` before human review.
+5. **Close the loop:** record `applied` (`MATCH` / `closer` / `no effect`), `record_match` on success, or words-only `tried` notes on dead ends.
 
 ## 4. Active Roadmaps
 {chr(10).join(rm_lines)}
@@ -574,9 +575,10 @@ class LibraryApp:
         if tool == "get_claim":
             return {"claim": store.get_claim(conn, str(data.get("id") or ""))}
         if tool == "find_fix":
-            return {"results": store.find_fix(conn, data)}
+            return store.find_fix_report(conn, data)
         if tool == "search_library":
-            return {"hits": store.search_library(conn, str(data.get("q") or ""), int(data.get("limit") or 20))}
+            return store.search_report(
+                conn, str(data.get("q") or ""), int(data.get("limit") or 20), toolchain=str(data.get("toolchain") or ""))
         if tool == "search_terms":
             return {"terms": store.search_terms(conn)}
         if tool == "brief":
@@ -875,12 +877,14 @@ class LibraryApp:
         isa_sel = (query.get("isa") or [self.profile.default_isa])[0].strip()
         fts_hits: list[dict[str, Any]] = []
         fts_err = ""
+        fts_note = ""
         conn = self._conn()
         try:
             secs = store.list_sections(conn)
             if q_str:
                 try:
-                    fts_hits = store.search_library(conn, q_str, limit=30)
+                    rep = store.search_report(conn, q_str, limit=30)
+                    fts_hits, fts_note = rep["hits"], rep["note"]
                 except store.StoreError as e:
                     fts_err = e.message
         finally:
@@ -917,7 +921,8 @@ class LibraryApp:
                 fts_section = f'<div class="notice warn">{ui.esc(fts_err)}</div>'
             else:
                 fts_section = (
-                    '<div class="tablewrap"><table class="grid"><thead><tr><th>Kind</th><th>Ref</th><th>Match</th></tr></thead>'
+                    (f'<div class="notice">{ui.esc(fts_note)}</div>' if fts_note else "")
+                    + '<div class="tablewrap"><table class="grid"><thead><tr><th>Kind</th><th>Ref</th><th>Match</th></tr></thead>'
                     f'<tbody>{"".join(fts_rows) or "<tr><td colspan=3 class=muted>No full-text hits for that query.</td></tr>"}</tbody></table></div>'
                 )
 
