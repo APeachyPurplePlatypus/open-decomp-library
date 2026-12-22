@@ -1,0 +1,43 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "msvc17_inline_does_not_shift_caller_locals",
+  "title": "On MSVC 2012 x64, adding inlined calls does not shift the numbering of the caller's own locals",
+  "isa": "x64-msvc",
+  "sections": [
+    "x64/msvc-17.00",
+    "x64/msvc"
+  ],
+  "symptoms": [
+    "operand-order",
+    "inlining"
+  ],
+  "patterns": [],
+  "tags": [
+    "msvc",
+    "x64",
+    "symbol-numbering",
+    "operand-order",
+    "inlining",
+    "null-result"
+  ],
+  "fix": "If the wrong operand order is on the caller's own locals, stop editing the inlined calls. Change the caller's locals and their first initialisation. Inlined calls only shift bodies inlined after them.",
+  "body": "Measured null result: 40 inlined calls with one local each, placed before `t`, leave `t * gf` unchanged, although 31 are enough to flip the same multiply when it sits in a later inlined helper (see msvc17_earlier_inline_flips_later_inline). The caller's own locals are numbered before any call is expanded. Background on the mechanism: the MIT-licensed c2scope notes (vs2005-cpp contributors); the behaviour stated here is what this probe measures.",
+  "probe": {
+    "toolchain": "x64/msvc-17.00",
+    "symbol": "probe_fn",
+    "flags": "/O2 /GS- /fp:fast",
+    "source_a": "extern \"C\" { extern float gf; float next(); }\nstatic __forceinline void pad1() { int pad = 1; }\nstatic __forceinline void pad10() { pad1(); pad1(); pad1(); pad1(); pad1(); pad1(); pad1(); pad1(); pad1(); pad1(); }\nfloat probe_fn() {\n    float t = next();\n    return t * gf;\n}\n",
+    "source_b": "extern \"C\" { extern float gf; float next(); }\nstatic __forceinline void pad1() { int pad = 1; }\nstatic __forceinline void pad10() { pad1(); pad1(); pad1(); pad1(); pad1(); pad1(); pad1(); pad1(); pad1(); pad1(); }\nfloat probe_fn() {\n    pad10(); pad10(); pad10(); pad10();\n    float t = next();\n    return t * gf;\n}\n",
+    "expect": {
+      "asm_differs": false,
+      "asm_same": true,
+      "a_contains": [
+        "^mulss\\s+xmm1,\\s*xmm0"
+      ],
+      "b_contains": [
+        "^mulss\\s+xmm1,\\s*xmm0"
+      ]
+    }
+  }
+}

@@ -46,7 +46,7 @@ def seed_synthetic_probes(
             continue
         pr = dict(doc["probe"])
         pr["mode"] = "synthetic"
-        body = (doc.get("notes") or "") + "\n\n" + ((pr.get("expect") or {}).get("summary") or "")
+        body = (doc.get("body") or doc.get("notes") or "") + "\n\n" + ((pr.get("expect") or {}).get("summary") or "")
         store.post_claim(conn, profile, actor, {
             "title": doc["title"],
             "body": body.strip() or doc["title"],
@@ -56,7 +56,7 @@ def seed_synthetic_probes(
             "symptoms": doc.get("symptoms") or [],
             "patterns": doc.get("patterns") or [],
             "fix": doc.get("fix") or "",
-            "tags": ["synthetic-probe", doc["isa"]],
+            "tags": ["synthetic-probe", doc["isa"], *(doc.get("tags") or [])],
             "team": "seed",
             "labels": [lbl],
             "probe": pr,

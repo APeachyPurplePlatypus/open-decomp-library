@@ -306,6 +306,8 @@ def validate_probe_doc(doc: dict[str, Any]) -> dict[str, Any]:
         ("title", doc.get("title")),
         ("fix", doc.get("fix")),
         ("notes", doc.get("notes")),
+        ("body", doc.get("body")),
+        ("tags", " ".join(str(t) for t in doc.get("tags") or [])),
         ("source_a", src_a),
         ("source_b", src_b),
         ("expect.summary", (pr.get("expect") or {}).get("summary")),
@@ -318,6 +320,8 @@ def validate_probe_doc(doc: dict[str, Any]) -> dict[str, Any]:
     expect = pr["expect"]
     if not isinstance(expect, dict):
         raise ProbeError("probe.expect must be an object")
+    if expect.get("asm_same") and expect.get("asm_differs", True):
+        raise ProbeError("expect.asm_same (measured null result) requires \"asm_differs\": false")
     return doc
 
 
@@ -726,13 +730,26 @@ def _compile_side(
     raise ProbeError(f"unsupported toolchain driver {tc.driver!r}")
 
 
+_MSVC_LABEL_REF = re.compile(r"\$[A-Za-z]+\d+@[A-Za-z0-9_@?$]+")
+
+
+def _neutral_labels(instructions: list[str]) -> list[str]:
+    """Rename MSVC `$LN12@fn` labels by first use, so an extra inlined call cannot fake a difference."""
+    seen: dict[str, str] = {}
+    return [_MSVC_LABEL_REF.sub(lambda m: seen.setdefault(m.group(0), f"$L{len(seen)}"), i) for i in instructions]
+
+
 def _eval_expect(expect: dict[str, Any], a: CompiledAsm, b: CompiledAsm) -> tuple[bool, list[CheckResult]]:
     checks: list[CheckResult] = []
     a_text = "\n".join(a.instructions)
     b_text = "\n".join(b.instructions)
     asm_differs = a.instructions != b.instructions or a.full_text.strip() != b.full_text.strip()
 
-    if expect.get("asm_differs", True):
+    if expect.get("asm_same"):
+        # Null result: the edit is measured to change nothing (labels carry compiler-internal counters).
+        na, nb = _neutral_labels(a.instructions), _neutral_labels(b.instructions)
+        checks.append(CheckResult("asm_same", na == nb, f"A={len(na)} insns, B={len(nb)} insns"))
+    elif expect.get("asm_differs", True):
         passed = a.instructions != b.instructions
         if not passed and expect.get("allow_metadata_diff"):
             passed = asm_differs

@@ -159,6 +159,9 @@ class CrossProjectTwinMatcherTests(unittest.TestCase):
         payload = json.loads(rpc["result"]["content"][0]["text"])
         self.assertEqual(payload["twin_count"], 1)
         self.assertEqual(payload["twins"][0]["project_count"], 3)
+        hit = payload["twins"][0]["projects"]["f3decomp"]
+        self.assertTrue(hit["address"] and hit["toolchain"])
+        self.assertNotIn("source", hit)  # short reply; detail="full" keeps provenance per row
 
     def test_mwcc_demangler_and_dtk_console_twins(self):
         # CodeWarrior C++ mangling decode + normalization

@@ -2,6 +2,30 @@
 
 All notable changes to **The Open Decompilation Library (`odl`)** are documented in this file.
 
+## [Unreleased]
+
+Fixes from the first real use of the library through MCP on a hard matching job.
+
+### Search and `find_fix`
+- `find_fix` now treats `toolchain` (slug or free text such as `msvc 17.00 x64`) and `isa` as filters. Claims for other compilers are counted in `other_toolchains`, not listed.
+- Plain-word symptoms are mapped to vocabulary IDs (shown in `understood`). Generic words such as "order", "after", or "swapped" no longer make a match on their own, and phrases with no answer are listed in `nothing_for`.
+- `search_library` tries every word, then the main words, then the symptom the question describes. Both tools say plainly when nothing is recorded. New optional `toolchain` filter.
+- Claims whose own text is about the symptom rank above claims that only show it as a side effect.
+
+### Short MCP replies
+- `facts_twins` drops from 37 KB to about 6 KB for `NiNode`.
+- MCP tools return id, title, fix, status, and confidence by default; `detail="full"` returns every field. `list_c2_passes` drops from about 59 KB to 2 KB and `list_claims` from 55 KB to 7 KB. `/api/v1` replies keep every field they had.
+
+### Operand order and symbol numbering (VC++ 2012 x64)
+- New symptom `operand-order`, detected by `odl diff` and the browser analyzer.
+- 7 new probes on how first initialisation, dead locals, and inlined calls decide the operand order of commutative operations (`251 → 258`), three of them measured null results.
+- Probes can assert `asm_same` to prove that an edit changes nothing.
+
+### Fixes
+- Seeding now imports each probe's `body` and `tags`. Before, 26 shipped claims showed their title in place of the explanation. Existing databases keep the old text until those claims are amended.
+- Probe validation also checks `body` and `tags` for clean-room content.
+- Rewrote `SKILL.md`: half the length, no stale counts, and a table of which tool to call.
+
 ## [0.5.1] — 2026-12-22
 
 Compact Home / Projects directory polish, GCC 15 & Clang 21 probe hardening, and multi-arch GHCR container sync.

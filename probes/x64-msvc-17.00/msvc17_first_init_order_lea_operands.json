@@ -1,0 +1,49 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "msvc17_first_init_order_lea_operands",
+  "title": "On MSVC 2012 x64, which local is initialised first decides base and index order in lea for a + b",
+  "isa": "x64-msvc",
+  "sections": [
+    "x64/msvc-17.00",
+    "x64/msvc"
+  ],
+  "symptoms": [
+    "operand-order"
+  ],
+  "patterns": [
+    "lea-arith"
+  ],
+  "tags": [
+    "msvc",
+    "x64",
+    "symbol-numbering",
+    "operand-order",
+    "lea",
+    "commutative"
+  ],
+  "fix": "If only the base and index registers of a lea are swapped, change which of the two locals gets its first value first (int b = n, a = 1; instead of int a = 1, b = n;). Do not swap a + b in the expression.",
+  "body": "Two locals live across a loop are added and passed to a call. Initialising `a` before `b` gives `lea ecx, [rbx+rdi]`; initialising `b` first gives `lea ecx, [rdi+rbx]`, and no other instruction changes. The compiler numbers a local when it first gets a value and orders the operands of a commutative operation by that number. Background on the mechanism: the MIT-licensed c2scope notes (vs2005-cpp contributors); the behaviour stated here is what this probe measures.",
+  "probe": {
+    "toolchain": "x64/msvc-17.00",
+    "symbol": "probe_fn",
+    "flags": "/O2 /GS- /fp:fast",
+    "source_a": "extern \"C\" void use(int);\nint probe_fn(int n) {\n    int a = 1, b = n;\n    while (b > 0) { use(a + b); a += 3; --b; }\n    return a;\n}\n",
+    "source_b": "extern \"C\" void use(int);\nint probe_fn(int n) {\n    int b = n, a = 1;\n    while (b > 0) { use(a + b); a += 3; --b; }\n    return a;\n}\n",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "^lea\\s+ecx,\\s*dword ptr \\[rbx\\+rdi\\]"
+      ],
+      "a_absent": [
+        "\\[rdi\\+rbx\\]"
+      ],
+      "b_contains": [
+        "^lea\\s+ecx,\\s*dword ptr \\[rdi\\+rbx\\]"
+      ],
+      "b_absent": [
+        "\\[rbx\\+rdi\\]"
+      ]
+    }
+  }
+}

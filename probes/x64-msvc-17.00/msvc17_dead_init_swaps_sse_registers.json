@@ -1,0 +1,46 @@
+{
+  "schema": "odl.probe.v1",
+  "mode": "synthetic",
+  "id": "msvc17_dead_init_swaps_sse_registers",
+  "title": "On MSVC 2012 x64, a dead initialiser (float b = 0;) before another local swaps the two locals' SSE registers",
+  "isa": "x64-msvc",
+  "sections": [
+    "x64/msvc-17.00",
+    "x64/msvc"
+  ],
+  "symptoms": [
+    "register-swap",
+    "operand-order"
+  ],
+  "patterns": [],
+  "tags": [
+    "msvc",
+    "x64",
+    "symbol-numbering",
+    "operand-order",
+    "register-swap",
+    "mulss",
+    "addss",
+    "dead-store"
+  ],
+  "fix": "If two float locals sit in each other's xmm registers, add or remove a dead initialiser on the one declared first (float b = 0; float a = f(); b = f();), or reorder which gets a value first.",
+  "body": "`float b = 0;` emits no instruction because it is overwritten, but it makes `b` the first numbered local. The function keeps the same instruction count and mnemonics while `a` and `b` trade xmm6 and xmm7 everywhere. Background on the mechanism: the MIT-licensed c2scope notes (vs2005-cpp contributors); the behaviour stated here is what this probe measures.",
+  "probe": {
+    "toolchain": "x64/msvc-17.00",
+    "symbol": "probe_fn",
+    "flags": "/O2 /GS- /fp:fast",
+    "source_a": "extern \"C\" { extern float gf; float next(); void usef(float); }\nfloat probe_fn(int n) {\n    float a = next();\n    float b = next();\n    while (n-- > 0) { usef(a * b); a += gf; b -= gf; }\n    return a + b;\n}\n",
+    "source_b": "extern \"C\" { extern float gf; float next(); void usef(float); }\nfloat probe_fn(int n) {\n    float b = 0;\n    float a = next();\n    b = next();\n    while (n-- > 0) { usef(a * b); a += gf; b -= gf; }\n    return a + b;\n}\n",
+    "expect": {
+      "asm_differs": true,
+      "a_contains": [
+        "^addss\\s+xmm7,\\s*dword ptr gf",
+        "^subss\\s+xmm6,\\s*dword ptr gf"
+      ],
+      "b_contains": [
+        "^addss\\s+xmm6,\\s*dword ptr gf",
+        "^subss\\s+xmm7,\\s*dword ptr gf"
+      ]
+    }
+  }
+}
