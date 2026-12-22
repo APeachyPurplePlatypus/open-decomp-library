@@ -24,7 +24,7 @@ import secrets
 import sqlite3
 from typing import Any
 
-from . import guard, isa as isam, profiles as profm
+from . import guard, isa as isam, matching as matchm, profiles as profm
 
 KINDS = ("measured", "inferred", "belief")
 STATUSES = ("proposed", "confirmed", "disputed", "retired", "superseded")
@@ -1607,61 +1607,105 @@ def get_claim(conn: sqlite3.Connection, ref: str) -> dict[str, Any]:
 
 
 def find_fix(conn: sqlite3.Connection, data: dict[str, Any]) -> list[dict[str, Any]]:
-    """Rank live claims by symptom overlap, pattern overlap, section affinity, and empirical hit-rate."""
-    ask_syms = [str(s).strip().lower() for s in (data.get("symptoms") or []) if str(s).strip()]
-    ask_pats = [str(p).strip().lower() for p in (data.get("patterns") or []) if str(p).strip()]
-    ask_terms = [str(t).strip().lower() for t in (data.get("terms") or []) if str(t).strip()][:30]
-    ask_sec = str(data.get("section") or data.get("toolchain") or "").strip().lower()
-    ask_isa = str(data.get("isa") or "").strip().lower()
+    """Ranked claims only; see `find_fix_report` for how the question was understood."""
+    return find_fix_report(conn, data)["results"]
+
+
+def _str_list(v: Any) -> list[str]:
+    items = [v] if isinstance(v, str) else (v or [])
+    return [str(x).strip().lower() for x in items if str(x).strip()]
+
+
+def _listing(items: list[str], limit: int = 8) -> str:
+    return ", ".join(items[:limit]) + (", ..." if len(items) > limit else "")
+
+
+def find_fix_report(conn: sqlite3.Connection, data: dict[str, Any]) -> dict[str, Any]:
+    """Rank live claims for a symptom list, and say plainly how the question was read and what was left out.
+
+    - `symptoms` / `patterns` take vocabulary IDs or plain words; plain words are mapped to IDs where possible.
+    - `toolchain` (slug or free text) and `isa` are filters: claims for another compiler or architecture never appear.
+    - A claim needs a symptom, pattern, or term hit, or most of the informative words of one phrase. Generic words
+      ("order", "after", "swapped") never make a match on their own.
+    """
+    ask_terms = _str_list(data.get("terms"))[:30]
+    ask_tc = str(data.get("toolchain") or "").strip().lower()
+    ask_sec = str(data.get("section") or "").strip().lower()
+    if ask_sec and not ask_tc and matchm.parse_toolchain(ask_sec):
+        ask_tc = ask_sec
     limit = min(50, max(1, int(data.get("limit") or 10)))
+    tcid = matchm.parse_toolchain(ask_tc)
+    ask_isa = str(data.get("isa") or "").strip().lower()
+    eff_isa = ask_isa or matchm.isa_for(tcid)
 
-    # Resolve parent section of ask_sec for partial section boost
-    parent_sec = ""
-    if ask_sec:
-        srow = conn.execute("SELECT parent_slug FROM sections WHERE slug = ?", (ask_sec,)).fetchone()
-        if srow and srow["parent_slug"]:
-            parent_sec = srow["parent_slug"].lower()
+    # Each phrase is read once; every ID keeps the weight of its strongest reading.
+    phrases = [matchm.understand(x, eff_isa) for x in dict.fromkeys(
+        _str_list(data.get("symptoms")) + _str_list(data.get("patterns")))]
+    sym_w: dict[str, float] = {}
+    pat_w: dict[str, float] = {}
+    for a in phrases:
+        for ids, table, exact_w in ((a.symptoms, sym_w, 1.0), (a.patterns, pat_w, 0.3)):
+            for i in ids:
+                table[i] = max(table.get(i, 0.0), exact_w * (1.0 if a.exact else 0.8))
+    # Plain words are also compared with the claim text, except a phrase that is just one informative word for a
+    # symptom already understood ("operand order swapped"): that would match every claim that says "operand".
+    plain = [
+        (a, info, generic)
+        for a in phrases if not a.exact
+        for info, generic in (matchm.query_stems(a.phrase),)
+        if len(info) >= 2 or not a.symptoms
+    ]
+    asked_anything = bool(phrases or ask_terms)
 
-    rows = conn.execute("SELECT * FROM claims WHERE status NOT IN ('retired','superseded')").fetchall()
     fmap = fold_map(conn)
+    secs_by_claim: dict[str, list[str]] = {}
+    for r in conn.execute("SELECT claim_id, section_slug FROM claim_sections"):
+        secs_by_claim.setdefault(r["claim_id"], []).append(r["section_slug"].lower())
+    tags_by_claim: dict[str, list[str]] = {}
+    for r in conn.execute("SELECT claim_id, tag FROM claim_tags"):
+        tags_by_claim.setdefault(r["claim_id"], []).append(r["tag"])
+    rows = conn.execute("SELECT * FROM claims WHERE status NOT IN ('retired','superseded')").fetchall()
     row_by_id = {r["id"]: r for r in rows}
+
     best_by_canon: dict[str, dict[str, Any]] = {}
+    matched_phrases: set[str] = set()
+    elsewhere: set[str] = set()
     for r in rows:
-        c = _hydrate_claim(conn, r, full=False)
-        csyms = set(c["symptoms"])
-        cpats = set(c["patterns"])
-        csecs = {s.lower() for s in c["sections"]}
-        if ask_isa and c["isa_pack"].lower() != ask_isa and not (ask_sec and ask_sec in csecs):
+        secs = secs_by_claim.get(r["id"], [])
+        tier = matchm.toolchain_tier(tcid, secs) if tcid else 0
+        isa_ok = not ask_isa or r["isa_pack"].lower() == ask_isa or r["isa_pack"].lower().startswith(ask_isa + "-")
+        eligible = (tier > 0 if tcid else True) and (isa_ok or tier == 3 or bool(ask_sec and ask_sec in secs))
+        csyms = json.loads(r["symptoms"] or "[]")
+        cpats = json.loads(r["patterns"] or "[]")
+        sym_hits = [x for x in sym_w if x in csyms]
+        pat_hits = [x for x in pat_w if x in cpats]
+        term_hits: list[str] = []
+        text_hits: list[tuple[str, matchm.TextMatch]] = []
+        if ask_terms or plain:
+            hay = " ".join([r["title"], r["fix"], r["body"], *tags_by_claim.get(r["id"], []), *csyms, *cpats]).lower()
+            term_hits = [t for t in ask_terms if t in hay]
+            if plain:
+                stems = matchm.stems_of(hay)
+                for a, info, generic in plain:
+                    tm = matchm.text_match(info, generic, stems)
+                    if tm.ok:
+                        text_hits.append((a.phrase, tm))
+        if asked_anything and not (sym_hits or pat_hits or term_hits or text_hits):
             continue
-
-        sym_hits = [s for s in ask_syms if s in csyms]
-        pat_hits = [p for p in ask_pats if p in cpats]
-        hay = (
-            c["title"] + " " + c["fix"] + " " + r["body"] + " "
-            + " ".join(c["tags"]) + " " + " ".join(c["symptoms"]) + " " + " ".join(c["patterns"])
-        ).lower()
-        term_hits = [t for t in ask_terms if t in hay]
-
-        # Graceful token fallback when a caller/agent passes natural symptom slugs (e.g. "eh-unwind")
-        # that aren't exact ISA pack IDs: ranked strictly below exact symptom/pattern matches.
-        fuzzy_hits: list[str] = []
-        if not sym_hits and not pat_hits and not term_hits and (ask_syms or ask_pats):
-            _stop = {"the", "and", "for", "with", "from", "into", "not"}
-            toks = []
-            for raw_slug in (*ask_syms, *ask_pats):
-                for tok in re.split(r"[-_\s]+", raw_slug):
-                    if len(tok) >= 3 and tok not in _stop and tok not in toks:
-                        toks.append(tok)
-            fuzzy_hits = [t for t in toks if re.search(rf"\b{re.escape(t)}", hay)]
-
-        if (ask_syms or ask_pats or ask_terms) and not (sym_hits or pat_hits or term_hits or fuzzy_hits):
+        eff_id = fmap.get(r["id"], r["id"])
+        if not eligible:
+            if asked_anything:
+                elsewhere.add(eff_id)
+            continue
+        crow = row_by_id.get(eff_id)
+        if not crow:
             continue
 
         score = (
-            float(len(sym_hits))
-            + 0.3 * len(pat_hits)
+            sum(sym_w[x] for x in sym_hits)
+            + sum(pat_w[x] for x in pat_hits)
             + min(0.3, 0.1 * len(term_hits))
-            + min(0.5, 0.2 * len(fuzzy_hits))
+            + min(0.6, sum(0.4 * tm.coverage for _p, tm in text_hits))
         )
         why = []
         if sym_hits:
@@ -1670,46 +1714,81 @@ def find_fix(conn: sqlite3.Connection, data: dict[str, Any]) -> list[dict[str, A
             why.append(f"patterns: {', '.join(pat_hits)}")
         if term_hits:
             why.append(f"terms: {', '.join(term_hits)}")
-        if fuzzy_hits:
-            why.append(f"fuzzy: {', '.join(fuzzy_hits)}")
-
-        # Section affinity boost (exact toolchain > parent toolchain)
-        if ask_sec and ask_sec in csecs:
+        if text_hits:
+            why.append("words: " + ", ".join(dict.fromkeys(
+                w for p, tm in text_hits for w in matchm.raw_words(p) if matchm.stem(w) in tm.matched)))
+        # Symptoms are measured from the A/B listing, so a sign-extension claim can carry "register-swap".
+        # Prefer claims whose own words are about the symptom.
+        if sym_hits:
+            tags = " ".join(t.replace("-", " ") for t in tags_by_claim.get(r["id"], []))
+            if set(sym_hits) & matchm.about(r["isa_pack"], f"{r['title']} {tags}", r["body"], r["fix"]):
+                score += 0.1
+                why.append("about this symptom")
+        if tier == 3 or (ask_sec and ask_sec in secs):
             score += 0.15
-            why.append(f"exact section {ask_sec}")
-        elif parent_sec and parent_sec in csecs:
+            why.append(f"exact section {ask_sec or ask_tc}")
+        elif tier == 2:
             score += 0.05
-            why.append(f"parent section {parent_sec}")
+            why.append("same compiler family")
+        elif tier == 1:
+            why.append("another version of this compiler")
 
+        c = _hydrate_claim(conn, r, full=False)
         # Empirical hit-rate refinement (never outvotes a symptom step)
         rw = c["results"]["result_weight"]
         if rw > 0:
             score += rw
             why.append(f"matched {c['results']['match_others']} for others")
+        if eff_id != r["id"]:
+            c = _hydrate_claim(conn, crow, full=False)
+            why.append(f"folded from duplicate {r['id']}")
 
-        eff_id = fmap.get(c["id"], c["id"])
-        if eff_id != c["id"]:
-            crow = row_by_id.get(eff_id)
-            if not crow:
-                continue
-            target_c = _hydrate_claim(conn, crow, full=False)
-            why.append(f"folded from duplicate {c['id']}")
-        else:
-            target_c = c
-
-        target_c["overlap"] = round(score, 3)
-        target_c["matched_symptoms"] = sym_hits
-        target_c["matched_patterns"] = pat_hits
-        target_c["matched_terms"] = term_hits
-        target_c["why"] = "; ".join(why)
-
+        for a in phrases:
+            if set(a.symptoms) & set(sym_hits) or set(a.patterns) & set(pat_hits):
+                matched_phrases.add(a.phrase)
+        matched_phrases.update(p for p, _tm in text_hits)
+        if "null-result" in tags_by_claim.get(r["id"], []):
+            score -= 0.25
+            why.append("null result: says what does not help")
+        c["overlap"] = round(score, 3)
+        c["matched_symptoms"] = sym_hits
+        c["matched_patterns"] = pat_hits
+        c["matched_terms"] = term_hits
+        c["match"] = "symptom" if sym_hits else ("text" if text_hits else ("pattern" if pat_hits else "term"))
+        c["why"] = "; ".join(why)
         prev = best_by_canon.get(eff_id)
-        if prev is None or target_c["overlap"] > prev["overlap"]:
-            best_by_canon[eff_id] = target_c
+        if prev is None or c["overlap"] > prev["overlap"]:
+            best_by_canon[eff_id] = c
 
-    scored = list(best_by_canon.values())
-    scored.sort(key=lambda x: (-x["overlap"], -x["confirmations_count"], -x["results"]["matched"], x["id"]))
-    return scored[:limit]
+    scored = sorted(best_by_canon.values(), key=lambda x: (
+        -x["overlap"], -x["confirmations_count"], -x["results"]["matched"],
+        len(x["symptoms"]),  # a claim about fewer symptoms is the more specific answer
+        x["id"],
+    ))
+    if plain and scored:  # plain words can graze many claims; keep only those near the best answer
+        scored = [c for c in scored if c["overlap"] >= 0.3 * scored[0]["overlap"]]
+    out: dict[str, Any] = {
+        "results": scored[:limit],
+        "total": len(scored),
+        "understood": {a.phrase: [*a.symptoms, *a.patterns] for a in phrases if not a.exact and (a.symptoms or a.patterns)},
+        "nothing_for": [a.phrase for a in phrases if a.phrase not in matched_phrases],
+        "other_toolchains": len(elsewhere - set(best_by_canon)),
+    }
+    notes = []
+    if ask_tc and not tcid:
+        known = sorted(x["slug"] for x in list_sections(conn, kind="toolchain"))
+        notes.append(f"Toolchain {ask_tc!r} was not recognised, so it was ignored. Known: {', '.join(known)}.")
+    if asked_anything and not scored:
+        where = f" for {ask_tc or ask_isa}" if (tcid or ask_isa) else ""
+        notes.append(f"Nothing relevant is recorded{where}.")
+        if not (sym_w or pat_w):
+            notes.append(f"Symptom words that work here: {', '.join(matchm.vocabulary(eff_isa))}.")
+    elif out["nothing_for"]:
+        notes.append(f"Nothing recorded for: {_listing(out['nothing_for'])}.")
+    if out["other_toolchains"] and len(scored) < 3:
+        notes.append(f"{out['other_toolchains']} claims for other compilers were left out; ask without toolchain and isa to see them.")
+    out["note"] = " ".join(notes)
+    return out
 
 
 def search_terms(conn: sqlite3.Connection) -> list[dict[str, Any]]:
@@ -1723,18 +1802,88 @@ def search_terms(conn: sqlite3.Connection) -> list[dict[str, Any]]:
 
 
 def search_library(conn: sqlite3.Connection, q: str, limit: int = 20) -> list[dict[str, Any]]:
+    """Hits only; see `search_report` for how they were found."""
+    return search_report(conn, q, limit)["hits"]
+
+
+def search_report(conn: sqlite3.Connection, q: str, limit: int = 20, toolchain: str = "") -> dict[str, Any]:
+    """Full-text search: every word first, then the informative words of a natural question, then a plain "nothing"."""
     words = re.findall(r"[A-Za-z0-9_]{2,}", q or "")
     if not words:
         raise StoreError(400, "query 'q' must contain at least one searchable word")
-    fts_q = " AND ".join(f'"{w}"*' if i == len(words) - 1 else f'"{w}"' for i, w in enumerate(words))
     lim = min(100, max(1, int(limit or 20)))
-    rows = conn.execute(
-        "SELECT kind, ref_id, title, snippet(search_index, 4, '[', ']', '...', 18) AS snippet, "
+    tcid = matchm.parse_toolchain(toolchain)
+    sql = (
+        "SELECT kind, ref_id, title, extra, body, snippet(search_index, 4, '[', ']', '...', 18) AS snippet, "
         "-bm25(search_index, 0.0, 0.0, 8.0, 3.0, 1.0) AS score "
-        "FROM search_index WHERE search_index MATCH ? ORDER BY score DESC LIMIT ?",
-        (fts_q, lim),
-    ).fetchall()
-    return [dict(r) for r in rows]
+        "FROM search_index WHERE search_index MATCH ? ORDER BY score DESC"
+    )
+    claims = {r["id"]: r for r in conn.execute("SELECT id, status, kind, fix FROM claims")}
+    secs: dict[str, list[str]] = {}
+    if tcid:
+        for r in conn.execute("SELECT claim_id, section_slug FROM claim_sections"):
+            secs.setdefault(r["claim_id"], []).append(r["section_slug"])
+
+    def visible(r: sqlite3.Row) -> bool:
+        return not tcid or r["kind"] != "claim" or matchm.toolchain_tier(tcid, secs.get(r["ref_id"], ())) > 0
+
+    def hit(r: sqlite3.Row, score: float, matched: tuple[str, ...] = ()) -> dict[str, Any]:
+        h = {"kind": r["kind"], "ref_id": r["ref_id"], "title": r["title"], "snippet": r["snippet"], "score": score}
+        c = claims.get(r["ref_id"]) if r["kind"] == "claim" else None
+        if c:
+            h.update(status=c["status"], claim_kind=c["kind"], fix=c["fix"])
+        if matched:
+            h["matched_words"] = list(matched)
+        return h
+
+    strict = " AND ".join(f'"{w}"*' if i == len(words) - 1 else f'"{w}"' for i, w in enumerate(words))
+    found = [hit(r, r["score"]) for r in conn.execute(sql, (strict,)) if visible(r)]
+    out: dict[str, Any] = {"hits": found[:lim], "total": len(found), "mode": "all words", "note": ""}
+    if found:
+        return out
+
+    info, generic = matchm.query_stems(q)
+    out["mode"] = "main words"
+    if info:
+        ranked = []
+        for r in conn.execute(sql, (" OR ".join(f'"{t}"' for t in matchm.fts_terms(q)),)):
+            if not visible(r) or (r["kind"] == "claim" and claims.get(r["ref_id"]) is not None
+                                  and claims[r["ref_id"]]["status"] in ("retired", "superseded")):
+                continue
+            head = matchm.text_match(info, generic, matchm.stems_of(r["title"] + " " + r["extra"]))
+            tm = matchm.text_match(info, generic, matchm.stems_of(f"{r['title']} {r['extra']} {r['body']}"))
+            if tm.ok:
+                ranked.append((tm.coverage + 0.5 * head.coverage, hit(r, round(tm.coverage + 0.5 * head.coverage, 3), tm.matched)))
+        ranked.sort(key=lambda x: -x[0])  # stable: bm25 order decides ties
+        ranked = [x for x in ranked if x[0] >= 0.7 * ranked[0][0]]
+        out["hits"] = [h for _s, h in ranked[:lim]]
+        out["total"] = len(ranked)
+    where = f" for {toolchain}" if tcid else ""
+    if out["hits"]:
+        out["note"] = "No entry has every word; these have most of the main words."
+        return _note_toolchain(out, toolchain, tcid)
+    # Last step: read the question as a symptom ("register swap after inlining") and list claims about it.
+    by_sym = find_fix_report(conn, {"symptoms": [q], "toolchain": toolchain if tcid else "", "limit": min(lim, 5)})
+    if by_sym["results"]:
+        out["mode"] = "by symptom"
+        out["total"] = by_sym["total"]
+        out["hits"] = [
+            {"kind": "claim", "ref_id": c["id"], "title": c["title"], "snippet": "", "score": c["overlap"],
+             "status": c["status"], "claim_kind": c["kind"], "fix": c["fix"]}
+            for c in by_sym["results"]
+        ]
+        ids = [i for v in by_sym["understood"].values() for i in v]
+        out["note"] = f"No entry has these words; these are claims about {', '.join(ids) or 'the same symptom'}."
+    else:
+        out["mode"] = "none"
+        out["note"] = f"Nothing is recorded on this{where}. Symptom words the library uses: {', '.join(matchm.vocabulary())}."
+    return _note_toolchain(out, toolchain, tcid)
+
+
+def _note_toolchain(out: dict[str, Any], toolchain: str, tcid: matchm.ToolchainId) -> dict[str, Any]:
+    if toolchain and not tcid:
+        out["note"] = (out["note"] + f" Toolchain {toolchain!r} was not recognised and was ignored.").strip()
+    return out
 
 
 def pending_checks(conn: sqlite3.Connection, toolchain: str = "", limit: int = 50) -> list[dict[str, Any]]:
