@@ -10,7 +10,7 @@ from typing import Any
 from . import matching as matchm
 
 # Rows returned when the caller gives no limit (the HTTP API keeps its own defaults).
-DEFAULT_LIMITS = {"find_fix": 5, "search_library": 8, "list_claims": 20, "pending_checks": 20}
+DEFAULT_LIMITS = {"find_fix": 5, "search_library": 8, "list_claims": 20, "pending_checks": 20, "facts_twins": 15}
 TERMS_SHOWN = 200
 PASS_CLAIMS_SHOWN = 15
 
@@ -106,6 +106,19 @@ def _workers(o: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _twins(o: dict[str, Any]) -> dict[str, Any]:
+    keep = ("address", "size", "unit", "toolchain")
+    return {
+        "query": o["query"],
+        "twin_count": o["twin_count"],
+        "twins": [{
+            "display": t["display"],
+            "project_count": t["project_count"],
+            "projects": {pid: {k: h[k] for k in keep if h.get(k)} for pid, h in t["projects"].items()},
+        } for t in o["twins"]],
+    }
+
+
 def with_default_limit(tool: str, args: dict[str, Any]) -> dict[str, Any]:
     if tool in DEFAULT_LIMITS and not args.get("limit"):
         return {**args, "limit": DEFAULT_LIMITS[tool]}
@@ -137,6 +150,8 @@ def compact(tool: str, args: dict[str, Any], obj: dict[str, Any]) -> dict[str, A
                             for p in obj["pending"]]}
     if tool == "search_terms":
         return {"terms": [t["term"] for t in obj["terms"][:TERMS_SHOWN]], "total": len(obj["terms"])}
+    if tool == "facts_twins":
+        return _twins(obj)
     if tool == "list_workers":
         return _workers(obj)
     if tool == "whoami":
@@ -146,5 +161,5 @@ def compact(tool: str, args: dict[str, Any], obj: dict[str, Any]) -> dict[str, A
 
 COMPACT_TOOLS = frozenset({
     "find_fix", "search_library", "get_claim", "list_claims", "list_c2_passes", "list_compiler_passes", "list_sections",
-    "pending_checks", "search_terms", "list_workers", "whoami",
+    "pending_checks", "search_terms", "list_workers", "whoami", "facts_twins",
 })

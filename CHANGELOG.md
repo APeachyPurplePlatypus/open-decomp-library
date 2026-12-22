@@ -13,6 +13,7 @@ Fixes from the first real use of the library through MCP on a hard matching job.
 - Claims whose own text is about the symptom rank above claims that only show it as a side effect.
 
 ### Short MCP replies
+- `facts_twins` drops from 37 KB to about 6 KB for `NiNode`.
 - MCP tools return id, title, fix, status, and confidence by default; `detail="full"` returns every field. `list_c2_passes` drops from about 59 KB to 2 KB and `list_claims` from 55 KB to 7 KB. `/api/v1` replies keep every field they had.
 
 ### Operand order and symbol numbering (VC++ 2012 x64)

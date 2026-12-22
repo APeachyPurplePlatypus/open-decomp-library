@@ -104,7 +104,7 @@ TOOL_DOCS: dict[str, tuple[str, dict[str, Any]]] = {
         "properties": {
             "query": {"type": "string", "description": "Class or symbol prefix such as NiNode, NiAVObject::Update, hkReferencedObject, TESForm, Scaleform::String"},
             "min_projects": {"type": "integer", "description": "Minimum distinct projects required (default 2)"},
-            "limit": {"type": "integer", "description": "Max twin rows returned (default 40)"},
+            "limit": {"type": "integer", "description": "Max twin rows returned (default 15)"},
         },
         "required": ["query"],
     }),
